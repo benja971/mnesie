@@ -180,6 +180,8 @@
             pageRendererTest
             appTest
             binaryAcquirer
+            pkgs.cargo-deny
+            pkgs.cargo-machete
           ];
         };
         # Séparé du shell principal : GTK et WebKitGTK n'y sont téléchargés que pour la fenêtre.
