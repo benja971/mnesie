@@ -28,7 +28,9 @@ pub(super) const THEMES: &[&str] = &[
     "Autre",
 ];
 const OTHER_THEME: &str = "Autre";
+pub(super) const PRIVATE_ADDRESS: &str = "Cette adresse n'est pas publique.";
 const MAX_TITLE_CHARS: usize = 90;
+const MAX_TEXT_CHARS: usize = 50_000;
 const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
 const PLAIN_FRAME_RATIO: u64 = 4;
@@ -40,6 +42,9 @@ pub(super) struct Entry {
     pub(super) id: String,
     pub(super) capture_id: String,
     url: String,
+    kind: Kind,
+    /// Domaine d'une page web, sans `www.`.
+    site: Option<String>,
     platform: Option<String>,
     author: Option<String>,
     handle: Option<String>,
@@ -57,6 +62,8 @@ pub(super) struct Entry {
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
+    /// Texte lu dans une page web, coupé à `MAX_TEXT_CHARS`.
+    text: Option<String>,
     duration_secs: Option<f64>,
     media: Vec<Media>,
     has_thumbnail: bool,
@@ -64,6 +71,15 @@ pub(super) struct Entry {
     /// Les Énoncés comparés par la recherche, dans l'ordre de l'Index.
     statements: Vec<Statement>,
     search_terms: Vec<String>,
+}
+
+/// Nature de la Source. L'app traite une valeur inconnue comme un reel : une
+/// nouvelle nature s'ajoute sans casser les appareils déjà installés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Reel,
+    Page,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +106,7 @@ enum Origin {
     Caption,
     Transcript,
     Screen,
+    Text,
     Other,
 }
 
@@ -137,6 +154,7 @@ pub(super) fn entries() -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
+#[allow(clippy::too_many_lines)]
 fn entry(
     identity: &str,
     manifests: &[Manifest],
@@ -169,6 +187,17 @@ fn entry(
     let summary = described("description-resume");
     let visual = described("description-visuel");
     let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
+    let text = extraction_text(&directory, manifest, |id| id == "extraction-markdown")?
+        .map(|text| text.chars().take(MAX_TEXT_CHARS).collect::<String>());
+    let url = remote
+        .and_then(|remote| remote.canonical_url.clone())
+        .unwrap_or_else(|| manifest.source.locator.clone());
+    let platform = remote.and_then(|remote| remote.platform.clone());
+    let site = Url::parse(&url)
+        .ok()
+        .filter(|_| platform.is_none())
+        .and_then(|url| url.host_str().map(ToString::to_string))
+        .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_string());
     let author = remote.and_then(|remote| remote.author.clone());
     let handle = remote.and_then(|remote| remote.account_handle.clone());
     let title = newest
@@ -176,6 +205,7 @@ fn entry(
         .filter(|title| !title.trim().is_empty())
         .or_else(|| summary.as_deref().and_then(title_from))
         .or_else(|| caption.as_deref().and_then(title_from))
+        .or_else(|| title_from(text.as_deref()?.trim_start_matches(['#', ' '])))
         .or_else(|| author.as_ref().map(|author| format!("Post de {author}")))
         .unwrap_or_else(|| manifest.source.locator.clone());
     let search_terms = cards
@@ -197,10 +227,14 @@ fn entry(
     Ok(Entry {
         id,
         capture_id: manifest.capture_id.clone(),
-        url: remote
-            .and_then(|remote| remote.canonical_url.clone())
-            .unwrap_or_else(|| manifest.source.locator.clone()),
-        platform: remote.and_then(|remote| remote.platform.clone()),
+        url,
+        kind: if site.is_some() {
+            Kind::Page
+        } else {
+            Kind::Reel
+        },
+        site,
+        platform,
         author,
         handle,
         published_at: remote.and_then(|remote| remote.published_at.clone()),
@@ -219,6 +253,7 @@ fn entry(
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        text,
         duration_secs: duration(&directory, manifest),
         media: media(manifest),
         has_thumbnail: thumbnail_source(manifest).is_some(),
@@ -247,16 +282,112 @@ fn entry_id(identity: &str) -> String {
         .collect()
 }
 
-/// Identifiant de l'Entrée d'un lien Instagram, connu avant sa Capture.
+/// Identifiant de l'Entrée d'un lien, connu avant sa Capture. `None` pour un post
+/// dont seule la Capture lit l'identité.
 pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
-    let canonical = Url::parse(&canonical_batch_source(url.to_string())).ok()?;
-    if canonical.host_str() != Some("www.instagram.com") {
-        return None;
+    match shared_source(url).ok()? {
+        SharedSource::Instagram { post, .. } => Some(entry_id(&format!("social:instagram:{post}"))),
+        SharedSource::LinkedIn { .. } => None,
+        SharedSource::Page { url } => Some(entry_id(&format!(
+            "source:{}",
+            sha256_bytes(url.as_bytes())
+        ))),
     }
-    let mut segments = canonical.path_segments()?;
-    let kind = segments.next()?;
-    let post = segments.next().filter(|post| !post.is_empty())?;
-    matches!(kind, "p" | "reel" | "tv").then(|| entry_id(&format!("social:instagram:{post}")))
+}
+
+/// Identifiant de l'Entrée d'un Envoi. Sa Capture fait foi dès qu'elle existe.
+pub(super) fn entry_id_for_send(url: &str, capture_id: Option<&str>) -> Option<String> {
+    capture_id
+        .and_then(|capture_id| capture(capture_id).ok())
+        .map(|(_, manifest)| entry_id(&knowledge_source_identity(&manifest)))
+        .or_else(|| entry_id_for_url(url))
+}
+
+/// Ce qu'un lien partagé désigne. Une nouvelle sorte de lien s'ajoute ici.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SharedSource {
+    Instagram { url: String, post: String },
+    LinkedIn { url: String },
+    Page { url: String },
+}
+
+impl SharedSource {
+    /// Adresse confiée à la Capture, la même pour toutes les formes d'un lien.
+    pub(super) fn into_url(self) -> String {
+        match self {
+            Self::Instagram { url, .. } | Self::LinkedIn { url } | Self::Page { url } => url,
+        }
+    }
+}
+
+/// Reconnaît un lien partagé, ou dit en français pourquoi il est refusé. Ne lit
+/// pas le DNS : la Capture vérifie elle-même où mène l'adresse.
+pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'static str> {
+    let canonical = canonical_batch_source(link.trim().to_string());
+    let mut url = Url::parse(&canonical).map_err(|_| "Ce lien n'est pas une adresse web.")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Ce lien n'est pas une adresse web.");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Ce lien contient un identifiant ou un mot de passe.");
+    }
+    if crate::web::has_private_host(&url) {
+        return Err(PRIVATE_ADDRESS);
+    }
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let belongs_to = |domain: &str| {
+        host.strip_suffix(domain)
+            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+    };
+    if belongs_to("instagram.com") {
+        let mut segments = url.path_segments().into_iter().flatten();
+        let post = match (segments.next(), segments.next()) {
+            (Some("p" | "reel" | "tv"), Some(post)) if !post.is_empty() => post.to_string(),
+            _ => return Err("Sur Instagram, seuls les posts et les reels sont acceptés."),
+        };
+        return Ok(SharedSource::Instagram {
+            url: canonical,
+            post,
+        });
+    }
+    if belongs_to("youtube.com") || belongs_to("youtu.be") {
+        return Err("Les vidéos YouTube ne sont pas encore acceptées.");
+    }
+    let is_linkedin = matches!(host, "linkedin.com" | "www.linkedin.com");
+    // Une fragment `#/` ou `#!` choisit la page dans certaines apps web.
+    if !url
+        .fragment()
+        .is_some_and(|fragment| fragment.starts_with(['/', '!']))
+    {
+        url.set_fragment(None);
+    }
+    remove_tracking(&mut url);
+    let url = url.to_string();
+    Ok(if is_linkedin {
+        SharedSource::LinkedIn { url }
+    } else {
+        SharedSource::Page { url }
+    })
+}
+
+/// Retire les paramètres de suivi, qui changent à chaque partage de la même page.
+/// Les autres sont gardés tels quels, sans être réencodés.
+fn remove_tracking(url: &mut Url) {
+    let Some(query) = url.query() else {
+        return;
+    };
+    let is_tracking = |pair: &str| {
+        let name = pair.split('=').next().unwrap_or_default();
+        name.starts_with("utm_") || matches!(name, "fbclid" | "gclid" | "igsh" | "mc_eid")
+    };
+    let kept = query
+        .split('&')
+        .filter(|pair| !is_tracking(pair))
+        .collect::<Vec<_>>()
+        .join("&");
+    if kept.len() != query.len() {
+        url.set_query((!kept.is_empty()).then_some(kept.as_str()));
+    }
 }
 
 fn points(card: &KnowledgeCardRecord) -> Vec<String> {
@@ -287,6 +418,8 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
         Origin::Transcript
     } else if artifact_id.ends_with("-ocr") {
         Origin::Screen
+    } else if artifact_id == "extraction-markdown" {
+        Origin::Text
     } else {
         Origin::Other
     }
@@ -581,7 +714,9 @@ fn annotation_path(entry_id: &str) -> Result<PathBuf> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{entry_id, entry_id_for_url, inferred_theme, title_from};
+    use super::{
+        SharedSource, entry_id, entry_id_for_url, inferred_theme, shared_source, title_from,
+    };
 
     #[test]
     fn the_same_post_has_one_identifier_whatever_its_link() {
@@ -600,7 +735,52 @@ mod tests {
             entry_id_for_url("https://www.instagram.com/reels/audio/123/"),
             None
         );
-        assert_eq!(entry_id_for_url("https://example.com/reel/EXAMPLE/"), None);
+    }
+
+    #[test]
+    fn a_page_has_one_address_whatever_its_tracking_parameters() {
+        for (link, expected) in [
+            (
+                "https://example.com/a?utm_source=x&id=2&fbclid=y#part",
+                "https://example.com/a?id=2",
+            ),
+            (
+                "https://example.com/a?q=a+b%20c",
+                "https://example.com/a?q=a+b%20c",
+            ),
+            ("https://example.com/?igsh=abc", "https://example.com/"),
+            (
+                "https://example.com/app#/page/2",
+                "https://example.com/app#/page/2",
+            ),
+            (
+                "https://notinstagram.com/reel/EXAMPLE/",
+                "https://notinstagram.com/reel/EXAMPLE/",
+            ),
+        ] {
+            let page = SharedSource::Page {
+                url: expected.to_string(),
+            };
+            assert_eq!(shared_source(link).unwrap(), page);
+            assert_eq!(entry_id_for_url(link), entry_id_for_url(expected));
+        }
+        assert_eq!(entry_id_for_url("https://www.linkedin.com/posts/a"), None);
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_captured_is_refused_with_its_reason() {
+        for (link, reason) in [
+            ("ftp://example.com/", "adresse web"),
+            ("https://user:secret@example.com/", "mot de passe"),
+            ("http://localhost:8420/", "publique"),
+            ("http://192.168.1.1/", "publique"),
+            ("http://[::ffff:10.0.0.1]/", "publique"),
+            ("https://www.instagram.com/someone/", "Instagram"),
+            ("https://youtu.be/abc", "YouTube"),
+            ("https://m.youtube.com/watch?v=abc", "YouTube"),
+        ] {
+            assert!(shared_source(link).unwrap_err().contains(reason), "{link}");
+        }
     }
 
     #[test]

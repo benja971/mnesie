@@ -1,0 +1,6 @@
+# Les lints anti-panique visent le code de production. Dans un test, un `unwrap` qui échoue
+# fait échouer le test : c'est le comportement voulu.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

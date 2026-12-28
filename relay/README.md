@@ -134,7 +134,7 @@ Du téléphone au laptop :
 
 | `type` | Champs | Sens |
 | --- | --- | --- |
-| `share` | `text`, `shared_at` | Un reel partagé. `text` est le texte reçu d'Android. Le `message_id` est l'identifiant de l'envoi |
+| `share` | `text`, `shared_at` | Un reel ou une page web partagés. `text` est le texte reçu d'Android : le laptop prend le premier lien. Le `message_id` est l'identifiant de l'envoi |
 | `annotate` | `share_id` ou `record_id`, `note`, `theme`, `updated_at` | Note et thème d'un envoi ou d'une fiche. Un champ absent garde sa valeur, un champ vide l'efface |
 | `retry` | `share_id` | Relance un envoi en échec |
 | `resync` | aucun | Redemande toute la bibliothèque |

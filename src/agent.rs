@@ -1639,7 +1639,9 @@ fn complete_knowledge_batch_job(job_id: &str, partial: bool) -> Result<()> {
     unlock_job(&lock)
 }
 
+/// Garde le code précis d'un refus quand l'erreur en porte un.
 fn batch_item_error(code: &str, error: &anyhow::Error) -> StructuredError {
+    let code = coded_reason(error).unwrap_or(code);
     batch_message_error(code, format!("{error:#}"))
 }
 
@@ -3914,15 +3916,15 @@ fn fail_job(job_id: &str, error: &anyhow::Error) -> Result<()> {
 }
 
 fn error_code(error: &anyhow::Error) -> String {
-    error
-        .chain()
-        .find_map(|cause| {
-            cause
-                .downcast_ref::<CodedError>()
-                .map(|error| error.code.as_str())
-        })
-        .unwrap_or("capture_failed")
-        .to_string()
+    coded_reason(error).unwrap_or("capture_failed").to_string()
+}
+
+fn coded_reason(error: &anyhow::Error) -> Option<&'static str> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<CodedError>()
+            .map(|error| error.code.as_str())
+    })
 }
 
 fn print_job(job_id: &str) -> Result<()> {

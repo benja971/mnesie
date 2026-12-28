@@ -42,8 +42,20 @@ images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
 ## App
 
 `scriptor serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
-inspirations et envois. Elle n'est visible que depuis cet ordinateur. Pour la garder
-dans une fenêtre à part, utilisez « Installer » dans Chrome.
+inspirations et envois. Elle n'est visible que depuis cet ordinateur.
+
+`scriptor-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
+lanceur. Il attend `scriptor serve`, qui doit tourner à côté :
+
+```bash
+nix build github:benja971/scriptor#desktop -o ~/.local/share/scriptor/desktop
+ln -s ~/.local/share/scriptor/desktop/bin/scriptor-desktop ~/.local/bin/scriptor-desktop
+ln -s ~/.local/share/scriptor/desktop/share/applications/dev.niddam.scriptor.desktop ~/.local/share/applications/
+ln -s ~/.local/share/scriptor/desktop/share/icons/hicolor/scalable/apps/dev.niddam.scriptor.svg ~/.local/share/icons/hicolor/scalable/apps/
+```
+
+Un lien vers Instagram s'ouvre dans le navigateur par défaut. Raccourcis : `Ctrl K` pour
+chercher, `Ctrl +` et `Ctrl -` pour le zoom, `F11` pour le plein écran, `Ctrl Q` pour quitter.
 
 Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
@@ -80,6 +92,8 @@ cargo clippy --all-targets -- -D warnings
 cargo build
 cargo test
 scriptor-app-test
+cargo machete
+cargo deny check
 ```
 
 Le devShell fournit `ffmpeg`, `whisper-cpp`, `yt-dlp`, les outils Rust et les
@@ -93,3 +107,7 @@ nouvelle version que si cette empreinte change. Pour voir l'app avec ces reels :
 node app/test/demo.mjs /tmp/demo
 XDG_DATA_HOME=/tmp/demo scriptor serve
 ```
+
+La fenêtre du PC a son propre shell, `nix develop .#desktop`. Après `cargo build` à la
+racine, `scriptor-desktop-test` pilote la vraie fenêtre et garde ses captures d'écran dans
+`target/desktop/`.

@@ -1,24 +1,62 @@
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
-import { connect, isIP } from "node:net";
+import { BlockList, connect, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
+import { networkInterfaces } from "node:os";
 
-const privateV4 = (parts) => parts[0] === 10 || parts[0] === 127 || parts[0] === 0 || (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) || (parts[0] === 169 && parts[1] === 254) || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) || parts[0] >= 224;
-export const privateIp = (address) => {
-  if (isIP(address) === 4) return privateV4(address.split(".").map(Number));
-  const value = address.toLowerCase();
-  const mappedV4 = value.match(/^(?:::|(?:0{1,4}:){5})ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
-  if (mappedV4) return privateV4(mappedV4.split(".").map(Number));
-  const mappedHex = value.match(/^(?:::|(?:0{1,4}:){5})ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) { const high = Number.parseInt(mappedHex[1], 16); const low = Number.parseInt(mappedHex[2], 16); return privateV4([high >> 8, high & 255, low >> 8, low & 255]); }
-  const compatibleHex = value.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (compatibleHex) { const high = Number.parseInt(compatibleHex[1], 16); const low = Number.parseInt(compatibleHex[2], 16); return privateV4([high >> 8, high & 255, low >> 8, low & 255]); }
-  return value === "::1" || value === "::" || value.startsWith("fc") || value.startsWith("fd") || value.startsWith("fe80:") || value.startsWith("ff");
+const privateNetworks = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15],
+  ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3],
+]) privateNetworks.addSubnet(network, prefix, "ipv4");
+for (const [network, prefix] of [
+  ["::", 128], ["::1", 128], ["64:ff9b:1::", 48], ["100::", 64], ["2001:db8::", 32],
+  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+]) privateNetworks.addSubnet(network, prefix, "ipv6");
+
+const ipv6Groups = (address) => {
+  const [head, tail] = new URL(`http://[${address}]/`).hostname.slice(1, -1).split("::");
+  const groups = (part) => (part ? part.split(":").map((group) => Number.parseInt(group, 16)) : []);
+  const left = groups(head);
+  const right = groups(tail);
+  return [...left, ...Array(8 - left.length - right.length).fill(0), ...right];
+};
+// IPv4 address reached through an IPv6 one: compatible, mapped, NAT64 or 6to4.
+const embeddedIpv4 = (address) => {
+  const groups = ipv6Groups(address);
+  const prefix = groups.slice(0, 6).map((group) => group.toString(16)).join(":");
+  const isEmbedded = ["0:0:0:0:0:0", "0:0:0:0:0:ffff", "64:ff9b:0:0:0:0"].includes(prefix);
+  if (!isEmbedded && groups[0] !== 0x2002) return undefined;
+  const [high, low] = isEmbedded ? groups.slice(6) : groups.slice(1, 3);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+};
+export const privateIp = (value) => {
+  const address = value.split("%")[0];
+  if (isIP(address) === 4) return privateNetworks.check(address, "ipv4");
+  if (isIP(address) !== 6 || privateNetworks.check(address, "ipv6")) return true;
+  const ipv4 = embeddedIpv4(address);
+  return ipv4 !== undefined && privateNetworks.check(ipv4, "ipv4");
+};
+// Devices of a home network often have public IPv6 addresses: those that share a
+// prefix with this machine are local too.
+export const sameNetwork = (value, interfaces = networkInterfaces()) => {
+  const address = value.split("%")[0];
+  const family = isIP(address) === 4 ? "ipv4" : "ipv6";
+  const networks = new BlockList();
+  for (const { address: own, cidr } of Object.values(interfaces).flat()) {
+    const local = own.split("%")[0];
+    const ownFamily = isIP(local) === 4 ? "ipv4" : "ipv6";
+    networks.addAddress(local, ownFamily);
+    const prefix = Number(cidr?.split("/")[1] ?? (ownFamily === "ipv4" ? 32 : 128));
+    networks.addSubnet(local, ownFamily === "ipv6" ? Math.min(prefix, 64) : prefix, ownFamily);
+  }
+  return networks.check(address, family);
 };
 const resolvedTarget = async (hostname, port) => {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (!host || host.toLowerCase() === "localhost" || host.toLowerCase().endsWith(".localhost")) throw new Error("web_private_target_refused");
-  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some(({ address }) => privateIp(address))) throw new Error("web_private_target_refused");
+  const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true }).catch((error) => { throw new Error(`web_dns_resolution_failed: ${error.code ?? error.message}`); });
+  if (!addresses.length || addresses.some(({ address }) => privateIp(address) || sameNetwork(address))) throw new Error("web_private_target_refused");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("web_port_refused");
   return addresses[0].address;
 };

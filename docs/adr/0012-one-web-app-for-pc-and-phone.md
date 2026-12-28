@@ -12,7 +12,7 @@ L'adresse du relais sert aussi de site : la largeur de l'écran choisit la mise 
 
 - Des écrans natifs sur Android et sur le PC : rejeté, car il faudrait écrire et publier trois fois les mêmes écrans.
 - Seulement une app web installée depuis le navigateur : insuffisant. Chrome la rend visible dans le menu de partage d'Android, mais Brave ne crée qu'un raccourci. `android/` met donc les mêmes fichiers dans un APK, qui reçoit les partages et envoie les messages en attente.
-- Tauri : rejeté pour la même raison côté Android. Il reste possible plus tard sur le PC, autour des mêmes fichiers.
+- Tauri : rejeté pour la même raison côté Android. Sur le PC, une fenêtre affiche les mêmes fichiers : voir l'[ADR 0013](0013-native-window-on-the-pc.md).
 - Chercher sur le PC par la CLI : rejeté, car le téléphone doit chercher sans le PC, et les deux doivent donner le même classement.
 
 ## Consequences

@@ -27,6 +27,37 @@ jobs:
       - run: nix develop -c cargo fmt --manifest-path relay/Cargo.toml --check
       - run: nix develop -c cargo clippy --manifest-path relay/Cargo.toml --all-targets -- -D warnings
       - run: nix develop -c cargo test --manifest-path relay/Cargo.toml
+      - run: nix develop -c cargo machete
+      - name: Failles, licences et provenance des dépendances
+        run: |
+          for crate in . relay desktop; do
+            nix develop -c cargo deny --manifest-path "$crate/Cargo.toml" --config deny.toml check
+          done
+
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-gha-cache: false
+      - run: nix develop .#desktop -c cargo fmt --manifest-path desktop/Cargo.toml --check
+      # Depuis la crate, pour que clippy lise son `clippy.toml`.
+      - run: nix develop ..#desktop -c cargo clippy --all-targets -- -D warnings
+        working-directory: desktop
+      - run: nix develop .#desktop -c cargo test --manifest-path desktop/Cargo.toml
+      - run: nix build .#desktop
+      - run: nix develop -c cargo build
+      # La vue web s'isole avec des espaces de noms, qu'Ubuntu réserve par défaut à root.
+      - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: nix develop .#desktop -c scriptor-desktop-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screenshots
+          path: target/desktop
 
   android:
     runs-on: ubuntu-latest
@@ -72,7 +103,7 @@ jobs:
           path: target/android/screenshots
 
   release:
-    needs: [check, android]
+    needs: [check, desktop, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

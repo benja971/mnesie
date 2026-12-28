@@ -6,13 +6,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const rendererModule = process.env.SCRIPTOR_PAGE_RENDERER_MODULE ?? "./page-renderer.mjs";
-const { createPinnedProxy, launchBrowser, launchOptions, privateIp, protectContext, render } = await import(rendererModule);
+const { createPinnedProxy, launchBrowser, launchOptions, privateIp, protectContext, render, sameNetwork } = await import(rendererModule);
 const acquirerModule = process.env.SCRIPTOR_BINARY_ACQUIRER_MODULE ?? "./binary-acquirer.mjs";
 const { acquire } = await import(acquirerModule);
 
 assert.equal(privateIp("100.64.0.1"), true);
 assert.equal(privateIp("198.18.0.1"), true);
 assert.equal(privateIp("::7f00:1"), true);
+for (const address of ["0.0.0.0", "192.0.0.8", "255.255.255.255", "::ffff:192.168.1.1", "64:ff9b::a00:1", "64:ff9b:1::1", "2002:c0a8:101::1", "fd00::1", "fe80::1%eth0", "fe90::1", "ff02::1", "not-an-address"]) {
+  assert.equal(privateIp(address), true, `${address} must be refused`);
+}
+for (const address of ["93.184.216.34", "2606:2800:220:1::1", "::ffff:93.184.216.34", "64:ff9b::5db8:d822"]) {
+  assert.equal(privateIp(address), false, `${address} must be accepted`);
+}
+const interfaces = { wlan0: [{ address: "2a01:cb0c:1:2::10", cidr: "2a01:cb0c:1:2::10/128" }, { address: "192.168.1.20", cidr: "192.168.1.20/24" }] };
+assert.equal(sameNetwork("2a01:cb0c:1:2::53", interfaces), true, "a neighbour with a public IPv6 address is local");
+assert.equal(sameNetwork("2a01:cb0c:1:3::53", interfaces), false);
+assert.equal(sameNetwork("93.184.216.34", interfaces), false);
 
 const proxyServer = createServer((_request, response) => response.writeHead(502).end());
 await new Promise((resolve) => proxyServer.listen(0, "127.0.0.1", resolve));
@@ -135,11 +145,11 @@ for (const browserName of ["firefox", "chromium"]) {
   const browser = await launchBrowser(browserName, proxy);
   try {
     const context = await browser.newContext({ permissions: [] });
-    const rejection = await protectContext(context);
+    const protection = await protectContext(context);
     const page = await context.newPage();
     await page.setContent("<script>window.rtc = typeof RTCPeerConnection</script>");
     assert.equal(await page.evaluate(() => window.rtc), "undefined", `${browserName} must not expose WebRTC to page JavaScript`);
-    assert.equal(rejection(), undefined);
+    assert.equal(protection.rejection(), undefined);
 
     await context.close();
   } finally {
@@ -207,21 +217,53 @@ try {
 } finally {
   await rm(lightpandaOutput, { recursive: true, force: true });
 }
-const lazyPrivateOutput = await mkdtemp(join(tmpdir(), "scriptor-render-lazy-private-"));
-try {
-  await assert.rejects(
-    render(["--output-dir", lazyPrivateOutput, "--url", `${fixtureUrl}lazy-private`, "--browser", "firefox", "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], {
-      assertPublic: async (value) => { if (new URL(value).hostname !== "public.test") throw new Error("web_private_target_refused"); },
-      createPinnedProxy: (limit) => createPinnedProxy(limit, async (host) => {
-        if (host === "public.test") return "127.0.0.1";
-        throw new Error("web_private_target_refused");
-      }),
-    }),
-    /web_private_target_refused/,
-    "a private request triggered by lazy loading must fail the render",
-  );
-} finally {
-  await rm(lazyPrivateOutput, { recursive: true, force: true });
+let privateHits = 0;
+const privateServer = createServer((_request, response) => { privateHits += 1; response.end("secret"); });
+await new Promise((resolve) => privateServer.listen(0, "127.0.0.1", resolve));
+const privateUrl = `http://127.0.0.1:${privateServer.address().port}/`;
+const guarded = {
+  assertPublic: async (value) => { if (new URL(value).hostname !== "public.test") throw new Error("web_private_target_refused"); },
+  createPinnedProxy: (limit) => createPinnedProxy(limit, async (host) => {
+    if (host === "public.test") return "127.0.0.1";
+    throw new Error("web_private_target_refused");
+  }),
+};
+const hostileServer = createServer((request, response) => {
+  const pages = {
+    "/subresources": `<p>Readable page</p><a href="http://">bad link</a><img src="${privateUrl}"><img src="/redirect"><iframe src="${privateUrl}"></iframe><script>new WebSocket("ws://public.test:1/"); fetch("${privateUrl}").catch(() => 0)</script>`,
+    "/script-navigation": `<p>Readable page</p><script>location.href = "${privateUrl}"</script>`,
+    "/script-redirect": `<p>Readable page</p><script>location.href = "/redirect"</script>`,
+  };
+  if (request.url === "/redirect") response.writeHead(302, { location: privateUrl }).end();
+  else if (request.url === "/file") response.writeHead(200, { "content-type": "application/pdf" }).end("%PDF-1.4");
+  else response.writeHead(200, { "content-type": "text/html" }).end(pages[request.url]);
+});
+await new Promise((resolve) => hostileServer.listen(0, "127.0.0.1", resolve));
+for (const browserName of ["firefox", "chromium"]) {
+  const visit = async (path) => {
+    const outputDir = await mkdtemp(join(tmpdir(), "scriptor-render-hostile-"));
+    try {
+      await render(["--output-dir", outputDir, "--url", `http://public.test:${hostileServer.address().port}${path}`, "--browser", browserName, "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], guarded);
+      return {
+        text: await readFile(join(outputDir, "extractions/page.md"), "utf8"),
+        provenance: JSON.parse(await readFile(join(outputDir, "provenance.json"), "utf8")),
+      };
+    } finally {
+      await rm(outputDir, { recursive: true, force: true });
+    }
+  };
+  const page = await visit("/subresources");
+  assert.match(page.text, /Readable page/, `${browserName} must keep a page whose private resources are blocked`);
+  assert.ok(page.provenance.blocked_requests >= 3);
+  await assert.rejects(visit("/redirect"), /web_private_target_refused/);
+  await assert.rejects(visit("/script-navigation"), /web_private_target_refused/);
+  await visit("/script-redirect").then(({ text }) => assert.doesNotMatch(text, /secret/), () => undefined);
+  await assert.rejects(visit("/file"), /web_not_a_page/);
+}
+assert.equal(privateHits, 0, "no request may reach a private server");
+for (const server of [privateServer, hostileServer]) {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
 }
 const failedOutput = await mkdtemp(join(tmpdir(), "scriptor-render-failure-"));
 try {
