@@ -265,6 +265,8 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     const moving = () => page.waitForFunction(() => document.querySelectorAll('.shell').length === 2);
     const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving'));
     const list = page.locator('[data-scroll=list]');
+    const screen = page.viewportSize();
+    await page.setViewportSize({ width: screen.width, height: 500 });
     await list.evaluate((node) => (node.scrollTop = 60));
     await page.getByRole('link', { name: 'Rechercher' }).click();
     await moving();
@@ -274,6 +276,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await moving();
     await still();
     assert.equal(await list.evaluate((node) => node.scrollTop), 60);
+    await page.setViewportSize(screen);
     await page.getByRole('link', { name: 'Envois' }).last().click();
     await moving();
     await page.getByRole('link', { name: 'Rechercher' }).click();
