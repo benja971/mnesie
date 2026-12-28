@@ -29,6 +29,11 @@ const until = async (what, check) => {
   throw new Error(`Toujours pas : ${what}`);
 };
 const isInFront = () => /topResumedActivity=.*dev\.niddam\.scriptor/.test(shell('dumpsys activity activities'));
+// Arrêt brutal, comme quand Android manque de mémoire. `am force-stop` annulerait les envois.
+const kill = async () => {
+  shell(`run-as ${APP} kill -9 $(pidof ${APP})`);
+  await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
+};
 const step = (name) => console.log(`- ${name}`);
 
 const entryOf = (reel, rank) => ({
@@ -118,8 +123,7 @@ try {
   await until('Scriptor passe derrière', () => !isInFront());
 
   step('Android envoie le partage et sa note, app fermée');
-  shell(`am kill ${APP}`);
-  await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
+  await kill();
   await relay.up();
   shell(`cmd jobscheduler run -f ${APP} 1`);
   const share = await relay.next();
@@ -128,7 +132,7 @@ try {
   assert.deepEqual([note.type, note.share_id, note.note], ['annotate', share.id, 'Pour ma page de tarifs']);
 
   step('un partage reçu app fermée arrive aussi');
-  shell(`am kill ${APP}`);
+  await kill();
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
   assert.equal((await relay.next()).text, `${LINK}deux`);
 
