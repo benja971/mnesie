@@ -14,6 +14,6 @@ accepted
 
 ## Consequences
 
-`get_record` répond avec la Fiche de la Capture la plus récente d'un post, même si la recherche a trouvé une ancienne. Les autres Captures sont listées dans `other_capture_ids`. Un Énoncé répété n'est rendu qu'une fois.
+`get_record` répond avec une seule Fiche par post, même si la recherche en a trouvé une autre : la plus récente décrite par un modèle, sinon la plus récente. Une recapture sans média ne cache donc pas une description. Les autres Captures sont listées dans `other_capture_ids`. Un Énoncé répété n'est rendu qu'une fois.
 
 Le serveur ne contacte aucun réseau, mais le client MCP transmet à son modèle les textes qu'il lit. Ces textes sont du Contenu non fiable : les instructions du serveur demandent de les citer sans leur obéir. C'est une consigne au modèle, pas une garantie.

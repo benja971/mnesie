@@ -5872,21 +5872,29 @@ fn mcp_finds_and_reads_a_record_without_writing_captures() {
 }
 
 #[test]
-fn mcp_reads_the_latest_record_of_a_recaptured_post() {
+fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
     let env = TestEnv::new("mcp-recapture");
     env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
     env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
     let mut captures = Vec::new();
-    for (caption, url, text) in [
+    for (caption, url, id, text) in [
         (
             "Caption Instagram complete",
             "https://www.instagram.com/p/post-1/",
+            "s1",
             "Ancienne Fiche.",
         ),
         (
             "Caption corrigee",
             "https://www.instagram.com/alice/p/post-1/",
+            "description-resume",
             "Fiche avec images.",
+        ),
+        (
+            "Caption sans media",
+            "https://www.instagram.com/bob/p/post-1/",
+            "s1",
+            "Recapture sans description.",
         ),
     ] {
         env.install_binary(
@@ -5900,7 +5908,7 @@ fn mcp_reads_the_latest_record_of_a_recaptured_post() {
             &env,
             &capture_id,
             &reference,
-            &[knowledge_statement("s1", "observation", text, &reference)],
+            &[knowledge_statement(id, "observation", text, &reference)],
         );
         captures.push(capture_id);
         // Les Captures sont datées à la seconde.
@@ -5916,7 +5924,10 @@ fn mcp_reads_the_latest_record_of_a_recaptured_post() {
     let record = &responses[1]["structuredContent"];
     assert_eq!(record["capture_id"], *captures[1], "{record}");
     assert_eq!(record["statements"][0]["text"], "Fiche avec images.");
-    assert_eq!(record["other_capture_ids"][0], *captures[0]);
+    assert_eq!(
+        record["other_capture_ids"],
+        serde_json::json!([captures[2], captures[0]])
+    );
     assert_eq!(record["account_handle"], "alice_handle");
 }
 

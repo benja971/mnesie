@@ -46,8 +46,8 @@ pub(super) struct SearchResult {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Record {
-    /// Capture that this record describes: the latest described one of the post, which can differ
-    /// from the requested one when the post was captured again.
+    /// Capture that this record describes: the latest one that a model described, else the latest.
+    /// It can differ from the requested one when the post was captured again.
     pub capture_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -142,8 +142,20 @@ fn manifest(capture_id: &str) -> Result<Manifest> {
     read_json(&captures_dir()?.join(capture_id).join("manifest.json"))
 }
 
-/// Lit la Fiche d'une Source. Une Source recapturée garde ses anciennes Fiches,
-/// souvent plus pauvres : celle de la Capture la plus récente répond pour toutes.
+/// Rang d'une Fiche parmi celles de sa Source : la plus grande la représente.
+/// Une recapture sans média ne doit pas cacher la description d'une ancienne.
+pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, String) {
+    (
+        card.statements
+            .iter()
+            .any(|statement| statement.id == "description-resume"),
+        card.capture_published_at,
+        card.derivative.created_at,
+        card.derivative.reference.artifact_id.clone(),
+    )
+}
+
+/// Lit la Fiche qui représente une Source, d'après [`card_priority`].
 pub(super) fn record(capture_id: &str) -> Result<Record> {
     let requested = manifest(capture_id)?;
     let identity = knowledge_source_identity(&requested);
@@ -151,13 +163,7 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
         .into_iter()
         .filter(|card| card.source_identity == identity)
         .collect::<Vec<_>>();
-    cards.sort_by_key(|card| {
-        Reverse((
-            card.capture_published_at,
-            card.derivative.created_at,
-            card.derivative.reference.artifact_id.clone(),
-        ))
-    });
+    cards.sort_by_key(|card| Reverse(card_priority(card)));
     let mut cards = cards.into_iter();
     let Some(latest) = cards.next() else {
         return Ok(describe(requested, Vec::new(), Vec::new()));
