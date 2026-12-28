@@ -15,6 +15,8 @@ const fromBase64Url = (value) =>
 
 const importKey = (bytes) => crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
 
+export const isPairingLink = (link) => /^https?:\/\/[^#]+#pair=v1\.[\w-]+\.[\w-]+\.[\w-]{43}$/.test(link);
+
 // Lit `#pair=v1.<appareil>.<jeton>.<clé>`. La clé devient non exportable.
 export const readPairing = async (hash) => {
   const [, value] = /^#pair=(.+)$/.exec(hash) ?? [];
