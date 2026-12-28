@@ -873,6 +873,8 @@ struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
     #[serde(default)]
     search_terms: Vec<String>,
+    title: Option<String>,
+    theme: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -886,6 +888,8 @@ struct KnowledgeCardRecord {
     derivative: KnowledgeDerivativeManifest,
     statements: Vec<KnowledgeStatement>,
     search_terms: Vec<String>,
+    title: Option<String>,
+    theme: Option<String>,
     source_identity: String,
     supersession_key: String,
     source_locator: String,
@@ -4704,6 +4708,8 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 derivative,
                 statements: card.knowledge_core.statements,
                 search_terms: card.knowledge_core.search_terms,
+                title: card.knowledge_core.title,
+                theme: card.knowledge_core.theme,
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),

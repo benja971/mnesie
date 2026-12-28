@@ -51,7 +51,7 @@ claude mcp add --scope user scriptor -- scriptor mcp
 | Outil | Rôle |
 | --- | --- |
 | `search` | Recherche de connaissance, un Résultat par Source |
-| `get_record` | Fiche de la Capture la plus récente : auteur, date, Énoncés, liste des textes |
+| `get_record` | Fiche de la Capture la plus récente : titre, thème, auteur, date, Énoncés, liste des textes |
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
 
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi

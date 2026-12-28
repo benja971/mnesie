@@ -9,9 +9,10 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
 use super::{
-    KnowledgeCardRecord, Manifest, ReadRequest, RemoteProvenance, artifact_from_extraction,
-    artifact_from_proof, captures_dir, find_knowledge, is_text_mime, knowledge_card_records,
-    knowledge_source_identity, read_json, read_text_artifact, validate_id, validate_page_limit,
+    KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, ReadRequest,
+    RemoteProvenance, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
+    find_knowledge, is_text_mime, knowledge_card_records, knowledge_source_identity, read_json,
+    read_text_artifact, validate_id, validate_page_limit,
 };
 
 #[derive(Serialize, JsonSchema)]
@@ -28,6 +29,11 @@ pub(super) struct SearchResults {
 pub(super) struct SearchResult {
     /// Identifier to pass to `get_record`.
     pub capture_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Main subject, from a fixed list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// Address or local path of the post.
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,6 +49,11 @@ pub(super) struct Record {
     /// Capture that this record describes: the latest described one of the post, which can differ
     /// from the requested one when the post was captured again.
     pub capture_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Main subject, from a fixed list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
@@ -99,16 +110,31 @@ pub(super) fn search(query: &str, offset: usize, limit: usize) -> Result<SearchR
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|candidate| SearchResult {
-                capture_id: candidate.result.reference.capture_id,
-                source: candidate.result.source.locator,
-                published_at: candidate.remote_published_at,
-                kind: candidate.result.kind,
-                text: candidate.result.text,
+            .map(|candidate| {
+                let labels = card(&candidate.result.reference)?.knowledge_core;
+                Ok(SearchResult {
+                    capture_id: candidate.result.reference.capture_id,
+                    title: labels.title,
+                    theme: labels.theme,
+                    source: candidate.result.source.locator,
+                    published_at: candidate.remote_published_at,
+                    kind: candidate.result.kind,
+                    text: candidate.result.text,
+                })
             })
-            .collect(),
+            .collect::<Result<_>>()?,
         next_offset,
     })
+}
+
+/// L'Index ne contient ni titre ni thème : ils se lisent dans la Fiche.
+fn card(reference: &KnowledgeReference) -> Result<KnowledgeCard> {
+    let artifact = derive::artifact_for(&reference.capture_id, &reference.artifact_id)?
+        .context("unknown artifact identifier")?;
+    read_json(&derive::artifact_path(
+        &captures_dir()?.join(&reference.capture_id),
+        &artifact,
+    )?)
 }
 
 fn manifest(capture_id: &str) -> Result<Manifest> {
@@ -142,7 +168,11 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
         .map(|card| card.derivative.reference.capture_id)
         .filter(|id| seen.insert(id.clone()))
         .collect();
-    Ok(describe(manifest(&latest_id)?, statements(latest), others))
+    Ok(Record {
+        title: latest.title.clone(),
+        theme: latest.theme.clone(),
+        ..describe(manifest(&latest_id)?, statements(latest), others)
+    })
 }
 
 /// Le Provider local répète la même Incertitude pour chaque image sans texte.
@@ -180,6 +210,8 @@ fn describe(
     };
     Record {
         capture_id: manifest.capture_id,
+        title: None,
+        theme: None,
         source: manifest.source.locator,
         platform: from_remote(|remote| &remote.platform),
         author: from_remote(|remote| &remote.author),
