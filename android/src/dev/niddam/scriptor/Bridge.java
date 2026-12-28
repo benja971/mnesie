@@ -2,6 +2,8 @@ package dev.niddam.scriptor;
 
 import android.app.Activity;
 import android.util.Base64;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +70,17 @@ final class Bridge {
   @JavascriptInterface
   public String insets() throws JSONException {
     return new JSONObject().put("top", top).put("bottom", bottom).toString();
+  }
+
+  /** Ouvre le clavier sur le champ choisi par la page. */
+  @JavascriptInterface
+  public void showKeyboard() {
+    activity.runOnUiThread(
+        () -> {
+          View web = activity.getCurrentFocus();
+          if (web == null) return;
+          activity.getSystemService(InputMethodManager.class).showSoftInput(web, 0);
+        });
   }
 
   /** Rend la main à l'app d'où venait le partage. */

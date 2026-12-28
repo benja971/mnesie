@@ -11,6 +11,7 @@ export const installAndroid = (context) =>
       keep: (id, envelope) => write('kept', [...read('kept'), { id, envelope }]),
       delivered: (id) => without('kept', id),
       insets: () => '{"top":40,"bottom":24}',
+      showKeyboard: () => {},
       leave: () => localStorage.setItem('left', 'true'),
     };
   });
