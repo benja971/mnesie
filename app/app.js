@@ -1,6 +1,7 @@
 import { h, icon, progress } from './dom.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { openPhone, pairFromLink, pairing } from './phone.js';
+import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
+import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
 
 const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
@@ -265,6 +266,7 @@ const library = (selected) => {
     'section',
     { class: 'scroll list', 'aria-label': 'Reels', 'data-scroll': 'list' },
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
+    android && source.state.revoked && h('a', { class: 'banner only-phone', href: '#/appairer' }, 'Relier de nouveau ce téléphone'),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
     [...groups].map(([name, rows]) => [h('h2', { class: 'day' }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
@@ -713,6 +715,7 @@ const shareSheet = (id) => {
     const change = { ...(note.value.trim() && { note: note.value }), ...(theme && { theme }) };
     if (Object.keys(change).length) await source.annotateShare(id, change);
     location.replace('#/bibliotheque');
+    android?.leave();
   };
   const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "Le reel sera prêt dès que ton PC l'aura traité.";
   return h(
@@ -725,6 +728,55 @@ const shareSheet = (id) => {
   );
 };
 
+/* Appairage, dans l'app Android */
+
+const pairScreen = () => {
+  const output = h('output', { class: 'failed', role: 'status' });
+  const open = (link) => {
+    if (!android.pair(link)) return false;
+    location.href = link;
+    // Même adresse qu'avant : seul le fragment change, la page ne se rechargerait pas.
+    if (new URL(link).origin === location.origin) location.reload();
+    return true;
+  };
+  const camera = h('video', { class: 'scanner', muted: true, playsinline: true, hidden: true });
+  const start = h(
+    'button',
+    {
+      class: 'finish',
+      type: 'button',
+      onclick: async () => {
+        output.textContent = '';
+        start.hidden = true;
+        camera.hidden = false;
+        try {
+          await scanPairing(camera, open);
+        } catch {
+          camera.hidden = true;
+          start.hidden = false;
+          output.textContent = "La caméra n'est pas accessible. Autorise-la dans les réglages d'Android, ou colle le lien.";
+        }
+      },
+    },
+    'Scanner le QR code',
+  );
+  const input = h('input', { class: 'field', id: 'pairing', type: 'url', required: true, autocomplete: 'off', placeholder: 'https://…/#pair=…' });
+  const submit = (event) => {
+    event.preventDefault();
+    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Scriptor.";
+  };
+  return h(
+    'div',
+    { class: 'pairing' },
+    h('h1', {}, 'Relie ce téléphone à ton PC'),
+    h('p', {}, 'Sur ton PC, lance ', h('code', {}, 'scriptor phone pair s22'), ' puis scanne le QR code affiché.'),
+    camera,
+    start,
+    h('form', { onsubmit: submit }, h('label', { for: 'pairing' }, 'Ou colle le lien'), input, h('button', { class: 'pill', type: 'submit' }, 'Relier')),
+    output,
+  );
+};
+
 /* Affichage */
 
 const SCREENS = {
@@ -733,10 +785,11 @@ const SCREENS = {
   recherche: finder,
   inspirations,
   envois: sends,
+  appairer: pairScreen,
   partage: shareSheet,
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/envois/ajouter' }, 'Coller le lien à la main')),
 };
-const PLAIN = new Set(['recherche', 'reel', 'partage', 'partage-refuse']);
+const PLAIN = new Set(['recherche', 'reel', 'appairer', 'partage', 'partage-refuse']);
 let shown = '';
 
 const place = () => {
@@ -823,7 +876,8 @@ const listenToKeys = () => {
 };
 
 const registerWorker = async () => {
-  if (!('serviceWorker' in navigator)) return;
+  // L'app Android a déjà ses fichiers.
+  if (android || !('serviceWorker' in navigator)) return;
   const replaces = Boolean(navigator.serviceWorker.controller);
   let stale = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => (stale = replaces));
@@ -833,7 +887,14 @@ const registerWorker = async () => {
   await navigator.serviceWorker.register('/sw.js', { type: 'module' });
 };
 
-const gate = (title, text) => document.body.replaceChildren(h('main', { class: 'gate' }, empty(title, text)));
+const gate = (title, text, action) => document.body.replaceChildren(h('main', { class: 'gate' }, empty(title, text, action)));
+
+const openShares = async () => {
+  const target = await readAndroidShares();
+  if (!target) return;
+  source.push();
+  location.replace(target);
+};
 
 const start = async () => {
   try {
@@ -845,8 +906,18 @@ const start = async () => {
   if (await pairing()) {
     source = openPhone();
     registerWorker();
+  } else if (android) {
+    document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
+    return;
   } else if (await isLaptop()) {
     source = openLaptop();
+  } else if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    gate(
+      'Cette adresse est pour ton téléphone',
+      'Sur ton PC, Scriptor s\'ouvre à une autre adresse, visible seulement depuis cet ordinateur.',
+      h('a', { class: 'pill primary', href: 'http://localhost:8420' }, 'Ouvrir localhost:8420'),
+    );
+    return;
   } else {
     gate('Ce téléphone ne connaît pas encore ton PC', "Sur ton PC, affiche le QR code d'appairage de Scriptor, puis scanne-le avec l'appareil photo.");
     return;
@@ -856,6 +927,10 @@ const start = async () => {
   window.addEventListener('hashchange', showRoute);
   render();
   await source.start(update);
+  if (android) {
+    window.addEventListener('scriptor-share', openShares);
+    await openShares();
+  }
 };
 
 start();

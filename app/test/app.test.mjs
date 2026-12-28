@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { open, seal } from '../relay.js';
 import { buildIndex, search } from '../search.js';
 import { REELS, drawScreens, writeLibrary, writeSends } from './demo.mjs';
+import { installAndroid, receiveShare } from './android.mjs';
 import { startRelay } from './relay.mjs';
 
 const run = promisify(execFile);
@@ -226,6 +227,13 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   await context.close();
 });
 
+// Une vidéo du QR code, dessiné par `qrencode`, pour la fausse caméra de Chromium.
+const filmQrCode = async (link, video) => {
+  const picture = join(home, 'qr.png');
+  execFileSync('qrencode', ['-s', '6', '-m', '6', '-o', picture, link]);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-i', picture, '-vf', 'pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=yuvj420p', '-t', '1', '-r', '10', video]);
+};
+
 const shareFromAndroid = (page, text) =>
   page.evaluate((value) => {
     const form = Object.assign(document.createElement('form'), { method: 'post', action: '/partage', enctype: 'multipart/form-data' });
@@ -297,6 +305,73 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     assert.equal(await page.locator('.row').count(), entries.length - 1);
   } finally {
     await context.close();
+    await relay.down();
+  }
+});
+
+test("l'app Android : appairage par la caméra, partage gardé par le téléphone", async () => {
+  const relay = await startRelay();
+  const link = await relay.pair('s22');
+  const video = join(home, 'qr.mjpeg');
+  await filmQrCode(link, video);
+  const phone = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`],
+  });
+  const context = await phone.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    await installAndroid(context);
+    const page = await openPage(context, relay.origin);
+    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+    await page.getByLabel('Ou colle le lien').fill('https://example.com/');
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByRole('button', { name: 'Scanner le QR code' }).click();
+    await page.getByText('Rien sur ce téléphone pour le moment').waitFor();
+    assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistration()), undefined);
+
+    await relay.down();
+    const id = '0f1e2d3c-1111-4222-8333-444455556666';
+    await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
+    await page.getByText('Envoyé à Scriptor').waitFor();
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('kept')));
+    assert.deepEqual(kept.map((message) => message.id), [id]);
+    assert.match(Buffer.from(kept[0].envelope, 'base64').toString('latin1'), /^SCR1/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('shares')), '[]');
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.waitForFunction(() => localStorage.getItem('left') === 'true');
+
+    // Le même partage relu après un arrêt brutal ne part pas deux fois.
+    await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
+    await page.getByText('Envoyé à Scriptor').waitFor();
+    await relay.up();
+    await page.reload();
+    const share = await relay.next();
+    assert.deepEqual([share.id, share.type], [id, 'share']);
+    await page.waitForFunction(() => localStorage.getItem('kept') === '[]');
+
+    await receiveShare(page, 'sans-lien', 'Bonjour');
+    await page.getByText('Aucun lien dans ce partage.').waitFor();
+
+    await relay.revoke('s22');
+    await page.goto(`${relay.origin}/#/bibliotheque`);
+    await page.reload();
+    await page.getByRole('link', { name: 'Relier de nouveau ce téléphone' }).click();
+    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+  } finally {
+    await phone.close();
+    await relay.down();
+  }
+});
+
+test('ouverte sur un PC, la page du relais renvoie vers l’adresse locale', async () => {
+  const relay = await startRelay();
+  const page = await openPage(await browser.newContext(), relay.origin);
+  try {
+    await page.getByRole('heading', { name: 'Cette adresse est pour ton téléphone' }).waitFor();
+    assert.equal(await page.getByRole('link').getAttribute('href'), 'http://localhost:8420');
+  } finally {
+    await page.context().close();
     await relay.down();
   }
 });

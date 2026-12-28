@@ -2,6 +2,9 @@
 // relais. Le service worker utilise les mêmes fonctions pour recevoir un partage.
 import { RelayError, connect, readPairing } from './relay.js';
 
+// Présent dans l'app Android : voir android/src/dev/niddam/scriptor/Bridge.java.
+export const android = globalThis.ScriptorAndroid;
+
 const STORES = ['meta', 'records', 'thumbnails', 'sends', 'outbox'];
 const REFUSED = new Set([400, 404, 409, 413]);
 const RETRY_DELAY = 15_000;
@@ -45,6 +48,8 @@ const now = () => new Date().toISOString();
 
 export const pairing = () => get('meta', 'pairing');
 
+class ShareError extends Error {}
+
 const linkIn = (text) => /https?:\/\/[^\s"<>]+/.exec(text)?.[0] ?? null;
 
 // Même identifiant que `entries::entry_id_for_url` : il lie un partage à sa fiche.
@@ -55,6 +60,8 @@ const entryIdFor = async (link) => {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 32);
 };
 
+const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+
 // Chiffre puis range un message : il partira dès que le réseau le permet.
 const queue = async (message, id = crypto.randomUUID(), alongside = [], change = () => {}) => {
   const known = await pairing();
@@ -64,16 +71,33 @@ const queue = async (message, id = crypto.randomUUID(), alongside = [], change =
     store('outbox').put({ id, type: message.type, envelope, queued_at: Date.now() }, id);
     return change(store);
   });
+  android?.keep(id, toBase64(envelope));
   return id;
 };
 
-export const share = async (text) => {
+export const share = async (text, id = crypto.randomUUID()) => {
   const link = linkIn(text);
-  if (!link) throw new Error('Aucun lien dans ce partage.');
-  const id = crypto.randomUUID();
+  if (!link) throw new ShareError('Aucun lien dans ce partage.');
   const send = { id, url: link, entry_id: await entryIdFor(link), state: 'waiting_network', sent_at: Date.now() / 1000 };
   await queue({ type: 'share', text, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
   return id;
+};
+
+// Lit les partages gardés par Android. Un partage déjà rangé n'est pas chiffré deux fois :
+// le relais refuserait la seconde enveloppe. Rend la route du dernier.
+export const readAndroidShares = async () => {
+  let route = null;
+  for (const { id, text } of JSON.parse(android.shares())) {
+    try {
+      if (!(await get('sends', id))) await share(text, id);
+      route = `#/partage/${id}`;
+    } catch (error) {
+      if (!(error instanceof ShareError)) throw error;
+      route = `#/partage-refuse/${encodeURIComponent(error.message)}`;
+    }
+    android.shareRead(id);
+  }
+  return route;
 };
 
 // Le service worker envoie aussi : l'app ouverte apprend ainsi que l'état a changé.
@@ -108,6 +132,7 @@ export const flush = () =>
         send.error = refused ? { message: refused } : null;
         store('sends').put(send, id);
       });
+      android?.delivered(id);
     }
     if (waiting.length) announceSent();
   });

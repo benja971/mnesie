@@ -27,8 +27,50 @@ jobs:
       - run: nix develop -c cargo clippy --manifest-path relay/Cargo.toml --all-targets -- -D warnings
       - run: nix develop -c cargo test --manifest-path relay/Cargo.toml
 
+  android:
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_CHANNEL: chrome
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+      - run: android/build.sh target/android/scriptor-unsigned.apk
+      - name: Signer une version de test avec une clé jetable
+        run: |
+          android/build.sh target/android/test.apk --debug
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass scriptor -alias test -keyalg EC -dname CN=test
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:scriptor target/android/test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scriptor-android
+          path: target/android/scriptor-unsigned.apk
+          if-no-files-found: error
+      - run: npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          NODE_PATH: ${{ runner.temp }}/tests/node_modules
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: node app/test/android-device.mjs target/android/test.apk target/android/screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screenshots
+          path: target/android/screenshots
+
   release:
-    needs: check
+    needs: [check, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

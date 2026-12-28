@@ -52,7 +52,7 @@
       # À lancer à la racine du dépôt, après `cargo build`.
       appTest = pkgs.writeShellApplication {
         name = "scriptor-app-test";
-        runtimeInputs = [ pkgs.nodejs pkgs.ffmpeg ];
+        runtimeInputs = [ pkgs.nodejs pkgs.ffmpeg pkgs.qrencode ];
         text = ''
           export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"

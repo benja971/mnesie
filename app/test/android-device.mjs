@@ -1,0 +1,155 @@
+// Essaie l'APK dans un vrai Android, relié par `adb` : appairage, partage, envoi app fermée.
+// Usage : node app/test/android-device.mjs <apk de test signé> <dossier des captures d'écran>
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { REELS, drawScreens } from './demo.mjs';
+import { startRelay } from './relay.mjs';
+
+const { _android, chromium } = createRequire(import.meta.url)('playwright');
+const [apk, screenshots] = process.argv.slice(2);
+const APP = 'dev.niddam.scriptor';
+const ACTIVITY = `${APP}/.MainActivity`;
+const LINK = 'https://www.instagram.com/reel/NATIF/';
+
+const adb = (...args) => execFileSync('adb', args, { maxBuffer: 2 ** 26 });
+const shell = (command) => adb('shell', command).toString();
+const pause = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
+const screenshot = async (name) => {
+  await pause(600);
+  writeFileSync(join(screenshots, `${name}.png`), adb('exec-out', 'screencap', '-p'));
+};
+const until = async (what, check) => {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (await check()) return;
+    await pause(250);
+  }
+  throw new Error(`Toujours pas : ${what}`);
+};
+const isInFront = () => /topResumedActivity=.*dev\.niddam\.scriptor/.test(shell('dumpsys activity activities'));
+const step = (name) => console.log(`- ${name}`);
+
+const entryOf = (reel, rank) => ({
+  id: rank.toString(16).padStart(32, '0'),
+  capture_id: `capture-${rank}`,
+  url: `https://www.instagram.com/reel/${reel.post}/`,
+  platform: 'instagram',
+  handle: reel.handle,
+  added_at: Math.floor(Date.now() / 1000 - reel.ago * 86_400),
+  captured_at: 0,
+  title: reel.title ?? reel.caption.slice(0, 60),
+  theme: reel.theme ?? 'Autre',
+  described: Boolean(reel.summary),
+  summary: reel.summary,
+  points: reel.points ?? [],
+  tools: reel.tools?.join(', '),
+  visual: reel.visual,
+  caption: reel.caption,
+  transcript: reel.transcript,
+  duration_secs: reel.duration,
+  media: [{ artifact_id: 'media-0', mime: reel.duration ? 'video/mp4' : 'image/jpeg' }],
+  has_thumbnail: true,
+  statements: [{ id: 'description-visuel', text: reel.visual ?? reel.caption, origin: 'visual' }],
+  search_terms: reel.terms ?? [],
+});
+
+mkdirSync(screenshots, { recursive: true });
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
+const images = await drawScreens(browser);
+await browser.close();
+
+const relay = await startRelay();
+adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
+adb('install', '-r', apk);
+const [device] = await _android.devices();
+const openPage = async () => {
+  const view = await device.webView({ pkg: APP });
+  const page = await view.page();
+  page.setDefaultTimeout(15_000);
+  return page;
+};
+
+try {
+  step('Scriptor est proposé pour un partage de texte');
+  assert.match(shell('cmd package query-activities --brief -a android.intent.action.SEND -t text/plain'), /dev\.niddam\.scriptor/);
+
+  step('la caméra du scan démarre, puis le lien collé relie le téléphone');
+  shell(`pm grant ${APP} android.permission.CAMERA`);
+  shell(`am start -W -n ${ACTIVITY}`);
+  let page = await openPage();
+  await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+  await screenshot('1-appairage');
+  await page.getByRole('button', { name: 'Scanner le QR code' }).click();
+  await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
+  await page.getByLabel('Ou colle le lien').fill(await relay.pair('s22'));
+  await page.getByRole('button', { name: 'Relier' }).click();
+  await page.getByText('Rien sur ce téléphone pour le moment').waitFor();
+
+  step('les fiches arrivent, et un lien Instagram sort de l’app');
+  const entries = REELS.map(entryOf);
+  for (const [rank, entry] of entries.entries()) {
+    const known = { record_id: entry.id, updated_at: new Date().toISOString() };
+    await relay.send('s22', { type: 'record', ...known, record: entry });
+    await relay.send('s22', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
+  }
+  await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+  await screenshot('2-bibliotheque');
+  await page.locator('.row').first().click();
+  await page.locator('.card h2').waitFor();
+  await screenshot('3-fiche');
+  await page.getByRole('link', { name: 'Voir sur Instagram' }).first().click();
+  await until('Instagram ou le navigateur est devant', () => !isInFront());
+  shell(`am start -W -n ${ACTIVITY}`);
+  shell('input keyevent BACK');
+  await page.locator('.row').first().waitFor();
+
+  step('sans relais, un partage est gardé et rend la main');
+  await relay.down();
+  shell('input keyevent HOME');
+  shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
+  await page.getByText('Envoyé à Scriptor').waitFor();
+  await screenshot('4-partage');
+  await page.getByRole('textbox').click();
+  await screenshot('5-clavier');
+  await page.getByRole('textbox').fill('Pour ma page de tarifs');
+  await page.getByRole('button', { name: 'Terminé' }).click();
+  await until('Scriptor passe derrière', () => !isInFront());
+
+  step('Android envoie le partage et sa note, app fermée');
+  shell(`am kill ${APP}`);
+  await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
+  await relay.up();
+  shell(`cmd jobscheduler run -f ${APP} 1`);
+  const share = await relay.next();
+  assert.deepEqual([share.type, share.text], ['share', LINK]);
+  const note = await relay.next();
+  assert.deepEqual([note.type, note.share_id, note.note], ['annotate', share.id, 'Pour ma page de tarifs']);
+
+  step('un partage reçu app fermée arrive aussi');
+  shell(`am kill ${APP}`);
+  shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
+  assert.equal((await relay.next()).text, `${LINK}deux`);
+
+  step('les fiches restent consultables sans relais');
+  await relay.down();
+  shell(`am force-stop ${APP}`);
+  shell(`am start -W -n ${ACTIVITY}`);
+  page = await openPage();
+  await page.locator('.row').first().waitFor();
+  await page.locator('.synced', { hasText: 'Hors ligne' }).waitFor();
+  await page.getByRole('link', { name: 'Envois' }).last().click();
+  await page.getByText('En attente du PC').first().waitFor();
+  await screenshot('6-envois-hors-ligne');
+  await relay.up();
+  console.log('Tout passe.');
+} catch (error) {
+  await screenshot('echec');
+  console.error(shell('logcat -d -t 300 AndroidRuntime:E chromium:I *:S'));
+  throw error;
+} finally {
+  await device.close();
+  await relay.down().catch(() => {});
+}
+process.exit();
