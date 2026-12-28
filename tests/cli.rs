@@ -3745,6 +3745,14 @@ fn knowledge_search_matches_words_across_statements_and_word_forms() {
     // Les mots vides et le préfixe de mise en forme ne font rien correspondre.
     assert!(search_knowledge(&env, "la source").is_empty());
     assert!(search_knowledge(&env, "des tomates").is_empty());
+    // La phrase exacte passe devant, même avec un mot vide au milieu.
+    publish("words.txt", &["Le bord du tableau, le tableau du bord."]);
+    let phrase = publish("phrase.txt", &["Un tableau de bord à côté du bord de mer."]);
+    publish("later.txt", &["Le bord du tableau, le tableau du bord."]);
+    assert_eq!(
+        search_knowledge(&env, "tableau de bord")[0]["reference"]["capture_id"],
+        *phrase
+    );
     // L'Énoncé affiché est celui qui contient le plus de mots cherchés.
     assert_eq!(
         search_knowledge(&env, "graphiques React")[0]["statement_id"],

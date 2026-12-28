@@ -4158,7 +4158,7 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
     let words = knowledge_words(query);
-    let query = knowledge_query(&fields, &words);
+    let query = knowledge_query(&fields, &words, &tokens);
     let reader = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
@@ -4239,7 +4239,11 @@ fn knowledge_result_date(result: &KnowledgeCandidate) -> (Option<&str>, u64) {
 
 /// Chaque mot ajoute au score sans être obligatoire, mais une Source doit en
 /// contenir au moins la moitié : une Requête hors sujet reste presque vide.
-fn knowledge_query(fields: &KnowledgeFields, words: &[KnowledgeWord]) -> BooleanQuery {
+fn knowledge_query(
+    fields: &KnowledgeFields,
+    words: &[KnowledgeWord],
+    tokens: &[String],
+) -> BooleanQuery {
     let term = |field: Field, token: &str, boost: f32| -> Box<dyn tantivy::query::Query> {
         Box::new(BoostQuery::new(
             Box::new(TermQuery::new(
@@ -4265,11 +4269,12 @@ fn knowledge_query(fields: &KnowledgeFields, words: &[KnowledgeWord]) -> Boolean
     let matching = BooleanQuery::with_minimum_required_clauses(clauses, words.len().div_ceil(2));
     let mut ranked: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
         vec![(Occur::Must, Box::new(matching))];
-    if words.len() > 1 {
+    // La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
+    if tokens.len() > 1 {
         let phrase = PhraseQuery::new(
-            words
+            tokens
                 .iter()
-                .map(|word| Term::from_field_text(fields.text, &word.exact))
+                .map(|token| Term::from_field_text(fields.text, token))
                 .collect(),
         );
         ranked.push((
