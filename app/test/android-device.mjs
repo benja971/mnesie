@@ -107,6 +107,8 @@ try {
   await page.getByRole('link', { name: 'Voir sur Instagram' }).first().dispatchEvent('click');
   await until('Instagram ou le navigateur est devant', () => !isInFront());
   shell(`am start -W -n ${ACTIVITY}`);
+  await until('Scriptor est revenu devant', isInFront);
+  await page.waitForFunction(() => document.hasFocus());
   shell('input keyevent BACK');
   await page.locator('.row').first().waitFor();
 
@@ -150,6 +152,7 @@ try {
   console.log('Tout passe.');
 } catch (error) {
   await screenshot('echec');
+  console.error(shell('dumpsys activity activities | grep -E "ResumedActivity|mCurrentFocus"'));
   console.error(shell('logcat -d -t 300 AndroidRuntime:E chromium:I *:S'));
   throw error;
 } finally {
