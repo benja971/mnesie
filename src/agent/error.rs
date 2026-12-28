@@ -26,6 +26,7 @@ pub enum AgentErrorCode {
     ProxySchemeRefused,
     ProxyTargetRefused,
     DnsResolutionFailed,
+    NotAPage,
 }
 
 impl AgentErrorCode {
@@ -53,6 +54,7 @@ impl AgentErrorCode {
             Self::ProxySchemeRefused => "web_proxy_scheme_refused",
             Self::ProxyTargetRefused => "web_proxy_target_refused",
             Self::DnsResolutionFailed => "web_dns_resolution_failed",
+            Self::NotAPage => "web_not_a_page",
         }
     }
 
@@ -71,6 +73,8 @@ impl AgentErrorCode {
             "web_websocket_refused" => Some(Self::WebsocketRefused),
             "web_proxy_scheme_refused" => Some(Self::ProxySchemeRefused),
             "web_proxy_target_refused" => Some(Self::ProxyTargetRefused),
+            "web_dns_resolution_failed" => Some(Self::DnsResolutionFailed),
+            "web_not_a_page" => Some(Self::NotAPage),
             _ => None,
         }
     }

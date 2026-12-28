@@ -213,4 +213,4 @@ leur destinataire. Il ne peut pas les lire.
 Le message chiffré échangé entre deux Appareils par le Relais.
 
 **Envoi**:
-Le partage d’un post depuis un téléphone, suivi jusqu’à sa Fiche ou son échec.
+Le partage d’un post ou d’une page web depuis un appareil, suivi jusqu’à sa Fiche ou son échec.

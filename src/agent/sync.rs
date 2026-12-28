@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::entries::{self, Entry};
+use super::entries::{self, Entry, SharedSource};
 use super::sends::{self, Send, SendState};
-use super::{canonical_batch_source, now_secs, print_json, repository_dir, sha256_bytes};
+use super::{StructuredError, now_secs, print_json, repository_dir, sha256_bytes};
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
 };
@@ -127,6 +127,11 @@ struct Share {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refused_link: Option<String>,
     record_id: Option<String>,
+    /// Note et thème reçus avant que l'Entrée soit connue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
     received_at: u64,
     state: ShareState,
     error: Option<String>,
@@ -172,15 +177,87 @@ impl Share {
             SendState::Done => {
                 self.state = ShareState::Done;
                 self.error = None;
+                self.record_id.clone_from(&send.entry_id);
+                self.annotate();
             }
             SendState::Failed if self.state == ShareState::Running => {
-                let error = send.error.as_ref().map_or_else(
-                    || "La capture a échoué.".to_string(),
-                    |error| error.message.clone(),
+                let failure = send.error.as_ref().map_or_else(
+                    || Failure::temporary("La capture a échoué."),
+                    Failure::from_error,
                 );
-                self.fail(error, now);
+                if failure.is_final {
+                    self.attempts = usize::MAX;
+                }
+                self.fail(failure.message, now);
             }
             SendState::Failed => {}
+        }
+    }
+}
+
+impl Share {
+    /// Pose la note et le thème gardés, une fois l'Entrée connue.
+    fn annotate(&mut self) {
+        let Some(record_id) = &self.record_id else {
+            return;
+        };
+        let (note, theme) = (self.note.take(), self.theme.take());
+        if (note.is_some() || theme.is_some())
+            && let Err(error) = entries::annotate(record_id, note.as_deref(), theme.as_deref())
+        {
+            eprintln!("note de {} ignorée : {error:#}", self.phone);
+        }
+    }
+}
+
+/// Échec d'une Capture, tel que la personne le lit sur son téléphone.
+#[derive(Debug, PartialEq, Eq)]
+struct Failure {
+    message: String,
+    /// Une nouvelle tentative échouerait de la même façon.
+    is_final: bool,
+}
+
+impl Failure {
+    fn temporary(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            is_final: false,
+        }
+    }
+
+    fn last(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            is_final: true,
+        }
+    }
+
+    fn from_error(error: &StructuredError) -> Self {
+        match error.code.as_str() {
+            "web_private_target_refused" => Self::last(entries::PRIVATE_ADDRESS),
+            "web_not_a_page" => Self::last("Cette adresse mène à un fichier, pas à une page web."),
+            "web_dns_resolution_failed" => Self::temporary("Le site est introuvable."),
+            "web_navigation_failed" => {
+                let status = error
+                    .message
+                    .rsplit(": ")
+                    .next()
+                    .and_then(|status| status.trim().parse::<u16>().ok());
+                match status {
+                    Some(status @ (404 | 410)) => {
+                        Self::last(&format!("Cette page n'existe pas ou plus ({status})."))
+                    }
+                    Some(status @ (401 | 402 | 403 | 451)) => {
+                        Self::last(&format!("Le site a refusé la lecture ({status})."))
+                    }
+                    Some(status) => {
+                        Self::temporary(&format!("Le site a répondu par une erreur ({status})."))
+                    }
+                    None => Self::temporary("Le site ne répond pas."),
+                }
+            }
+            _ => Self::temporary(&error.message),
         }
     }
 }
@@ -376,7 +453,13 @@ impl Sync {
             } => {
                 let entry_id = match (record_id, share_id) {
                     (Some(record_id), _) => Some(record_id),
-                    (None, Some(share_id)) => match self.shares.get(&share_id) {
+                    (None, Some(share_id)) => match self.shares.get_mut(&share_id) {
+                        Some(share) if share.record_id.is_none() => {
+                            share.note = note.or_else(|| share.note.take());
+                            share.theme = theme.or_else(|| share.theme.take());
+                            self.save_shares()?;
+                            return Ok(Outcome::Handled);
+                        }
                         Some(share) => share.record_id.clone(),
                         // Son partage n'est pas encore arrivé.
                         None => return Ok(Outcome::Later),
@@ -403,13 +486,17 @@ impl Sync {
         if self.shares.contains_key(id) {
             return Ok(Outcome::Handled);
         }
-        let link = text.split_whitespace().find(|word| is_web_link(word));
-        let url = match link {
-            Some(link) => post_url(link)?,
-            None => None,
+        let link = text
+            .split_whitespace()
+            .find(|word| is_web_link(word))
+            .map(|link| link.trim_end_matches(['.', ',', '>', '"']));
+        let source = match link {
+            Some(link) => shared_url(link)?,
+            None => Err("Ce partage ne contient pas de lien."),
         };
-        let supported = url.is_some();
-        let url = url.unwrap_or_default();
+        let supported = source.is_ok();
+        let error = source.as_ref().err().map(ToString::to_string);
+        let url = source.unwrap_or_default();
         self.shares.insert(
             id.to_string(),
             Share {
@@ -423,8 +510,9 @@ impl Sync {
                 } else {
                     ShareState::Failed
                 },
-                error: (!supported)
-                    .then(|| "Ce lien n'est ni un post ni un reel Instagram.".to_string()),
+                error,
+                note: None,
+                theme: None,
                 attempts: 0,
                 not_before: 0,
                 started_at: 0,
@@ -459,7 +547,7 @@ impl Sync {
                 share.follow(send, now);
             }
         }
-        // Un reel déjà décrit n'est pas capturé de nouveau.
+        // Une Source déjà décrite n'est pas capturée de nouveau.
         for share in self.shares.values_mut() {
             let known = entries
                 .iter()
@@ -698,15 +786,10 @@ fn is_web_link(word: &str) -> bool {
     word.starts_with("https://") || word.starts_with("http://")
 }
 
-/// Adresse canonique du post visé par un lien partagé, ou `None` si ce n'en est
-/// pas un. Une panne de réseau est une erreur : le lien sera relu.
-fn post_url(link: &str) -> Result<Option<String>> {
-    let post = |link: &str| {
-        entries::entry_id_for_url(link).map(|_| canonical_batch_source(link.to_string()))
-    };
-    if let Some(url) = post(link) {
-        return Ok(Some(url));
-    }
+/// Adresse à capturer pour un lien partagé, ou la raison de son refus. Une panne
+/// de réseau est une erreur : le lien sera relu.
+fn shared_url(link: &str) -> Result<std::result::Result<String, &'static str>> {
+    let accepted = |link: &str| entries::shared_source(link).map(SharedSource::into_url);
     let is_share_link = Url::parse(link).is_ok_and(|url| {
         url.scheme() == "https"
             && matches!(url.host_str(), Some("instagram.com" | "www.instagram.com"))
@@ -714,7 +797,7 @@ fn post_url(link: &str) -> Result<Option<String>> {
             && url.path().starts_with("/share/")
     });
     if !is_share_link {
-        return Ok(None);
+        return Ok(accepted(link));
     }
     // Instagram redirige un lien `/share/` vers le post. Une seule redirection
     // est lue, sans la suivre : la requête ne quitte pas Instagram.
@@ -731,7 +814,10 @@ fn post_url(link: &str) -> Result<Option<String>> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    Ok(post(String::from_utf8_lossy(&output.stdout).trim()))
+    let target = String::from_utf8_lossy(&output.stdout);
+    let target = target.trim();
+    // Sans redirection, le lien d'origine est refusé avec sa raison.
+    Ok(accepted(if target.is_empty() { link } else { target }))
 }
 
 #[cfg(test)]
@@ -742,7 +828,7 @@ mod tests {
 
     use assert_fs::TempDir;
 
-    use super::{remove_stale_temporaries, stamp};
+    use super::{Failure, StructuredError, remove_stale_temporaries, stamp};
 
     #[test]
     fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
@@ -771,6 +857,58 @@ mod tests {
         }
         fs::write(relay.path().join("phones.json"), "[]").unwrap();
         assert_ne!(previous, read());
+    }
+
+    #[test]
+    fn a_failed_page_is_explained_and_retried_only_when_it_can_help() {
+        for (code, message, expected, is_final) in [
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 403",
+                "(403)",
+                true,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 404",
+                "(404)",
+                true,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 503",
+                "(503)",
+                false,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: timeout",
+                "ne répond pas",
+                false,
+            ),
+            ("web_private_target_refused", "", "publique", true),
+            (
+                "web_not_a_page",
+                "web_not_a_page: application/pdf",
+                "fichier",
+                true,
+            ),
+            (
+                "web_dns_resolution_failed",
+                "ENOTFOUND",
+                "introuvable",
+                false,
+            ),
+            ("capture_failed", "détail", "détail", false),
+        ] {
+            let failure = Failure::from_error(&StructuredError {
+                code: code.to_string(),
+                message: message.to_string(),
+                capability: None,
+            });
+            assert!(failure.message.contains(expected), "{failure:?}");
+            assert_eq!(failure.is_final, is_final, "{code} {message}");
+        }
     }
 
     #[test]

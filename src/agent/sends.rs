@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::{
     Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, REMOTE_DERIVE_POLICY_NAME,
-    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, entries, is_terminal,
-    jobs_dir, read_json, reconcile_interrupted,
+    REMOTE_DERIVE_PROVIDER, StructuredError, entries, is_terminal, jobs_dir, read_json,
+    reconcile_interrupted,
 };
 use crate::config::Config;
 
@@ -23,7 +23,7 @@ pub(super) struct Send {
     job_id: String,
     pub(super) url: String,
     pub(super) state: SendState,
-    entry_id: Option<String>,
+    pub(super) entry_id: Option<String>,
     capture_id: Option<String>,
     pub(super) error: Option<StructuredError>,
     pub(super) sent_at: u64,
@@ -79,7 +79,7 @@ fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
         job_id: batch.id.clone(),
         url: source.to_string(),
         state,
-        entry_id: entries::entry_id_for_url(source),
+        entry_id: entries::entry_id_for_send(source, capture_id.as_deref()),
         capture_id,
         error,
         sent_at: batch.created_at,
@@ -141,10 +141,9 @@ fn current_job(path: &Path) -> Result<Job> {
 /// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
 /// peut donc s'arrêter sans l'interrompre.
 pub(super) fn start(url: &str) -> Result<()> {
-    let source = canonical_batch_source(url.trim().to_string());
-    if entries::entry_id_for_url(&source).is_none() {
-        bail!("only Instagram post and reel links can be sent");
-    }
+    let source = entries::shared_source(url)
+        .map_err(anyhow::Error::msg)?
+        .into_url();
     let (provider, policy) = if Config::load()?.remote_derive.is_some() {
         (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME)
     } else {

@@ -13,7 +13,7 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use url::Url;
+use url::{Host, Url};
 
 use crate::agent::AgentErrorCode;
 use crate::resource::directory_size;
@@ -320,19 +320,13 @@ pub fn validate_public_url(value: &str) -> Result<()> {
     let host = url.host_str().ok_or_else(|| {
         crate::agent::coded_error(AgentErrorCode::UrlHostRefused, "URL has no host")
     })?;
-    if host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") {
+    if has_private_host(&url) {
         return Err(crate::agent::coded_error(
             AgentErrorCode::PrivateTargetRefused,
-            "localhost is not a public target",
+            format!("{host} is not a public target"),
         ));
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_private_ip(ip) {
-            return Err(crate::agent::coded_error(
-                AgentErrorCode::PrivateTargetRefused,
-                format!("{ip} is not public"),
-            ));
-        }
+    if !matches!(url.host(), Some(Host::Domain(_))) {
         return Ok(());
     }
     let port = url
@@ -360,6 +354,19 @@ pub fn validate_public_url(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Vrai si l'adresse vise cette machine ou un réseau local, sans lire le DNS.
+pub fn has_private_host(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_private_ip(IpAddr::V4(ip)),
+        Some(Host::Ipv6(ip)) => is_private_ip(IpAddr::V6(ip)),
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
 fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
@@ -368,12 +375,13 @@ fn is_private_ip(ip: IpAddr) -> bool {
                 || ip.is_loopback()
                 || ip.is_link_local()
                 || ip.is_broadcast()
-                || ip.is_unspecified()
                 || ip.is_documentation()
                 || ip.is_multicast()
+                || octets[0] == 0
+                || octets[0] >= 240
+                || octets[..3] == [192, 0, 0]
                 || (octets[0] == 100 && (64..=127).contains(&octets[1]))
                 || (octets[0] == 198 && matches!(octets[1], 18 | 19))
-                || ip == Ipv4Addr::UNSPECIFIED
         }
         IpAddr::V6(ip) => {
             ip.is_loopback()
@@ -381,24 +389,28 @@ fn is_private_ip(ip: IpAddr) -> bool {
                 || ip.is_multicast()
                 || ip.is_unique_local()
                 || ip.is_unicast_link_local()
+                || ip.segments()[0] & 0xffc0 == 0xfec0
                 || ip.segments().get(..2) == Some(&[0x2001, 0x0db8])
+                || ip.segments().get(..3) == Some(&[0x64, 0xff9b, 1])
                 || ipv6_embedded_private(ip)
         }
     }
 }
 
+/// Une adresse IPv4 se cache dans une IPv6 compatible, mappée, NAT64 ou 6to4.
 fn ipv6_embedded_private(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
-    let compatible = segments.get(..6) == Some(&[0; 6]);
-    let embedded = if compatible {
-        let [high, low] = [segments[6], segments[7]];
+    let embedded = match segments {
+        [0, 0, 0, 0, 0, 0 | 0xffff, high, low]
+        | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
+        | [0x2002, high, low, ..] => Some((high, low)),
+        _ => None,
+    };
+    embedded.is_some_and(|(high, low)| {
         let [first, second] = high.to_be_bytes();
         let [third, fourth] = low.to_be_bytes();
-        Some(Ipv4Addr::new(first, second, third, fourth))
-    } else {
-        ip.to_ipv4_mapped()
-    };
-    embedded.is_some_and(|address| is_private_ip(IpAddr::V4(address)))
+        is_private_ip(IpAddr::V4(Ipv4Addr::new(first, second, third, fourth)))
+    })
 }
 
 #[cfg(test)]
@@ -422,9 +434,19 @@ mod tests {
             "http://169.254.169.254/latest/meta-data/",
             "http://100.64.0.1/",
             "http://198.18.0.1/",
+            "http://0.1.2.3/",
+            "http://192.0.0.8/",
+            "http://255.255.255.255/",
+            "http://[64:ff9b::a00:1]/",
+            "http://[2002:c0a8:101::1]/",
+            "http://[fe90::1]/",
+            "http://2130706433/",
             "http://user:secret@example.com/",
         ] {
             assert!(validate_public_url(url).is_err(), "{url} must be refused");
+        }
+        for url in ["http://93.184.216.34/", "http://[2606:2800:220:1::1]/"] {
+            assert!(validate_public_url(url).is_ok(), "{url} must be accepted");
         }
     }
 

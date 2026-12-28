@@ -215,12 +215,20 @@ pub fn is_caption(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id == "extraction-caption")
 }
 
+pub fn is_page_text(input: &Input) -> bool {
+    artifact_id(input).is_some_and(|id| id == "extraction-markdown")
+}
+
 pub fn is_ocr(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id.ends_with("-ocr"))
 }
 
 pub fn is_capture_metadata(input: &Input) -> bool {
-    artifact_id(input).is_some_and(|id| id.starts_with("proof-instagram-"))
+    artifact_id(input).is_some_and(|id| {
+        // Le texte d'une page est dans son Extraction Markdown.
+        id.starts_with("proof-instagram-")
+            || matches!(id, "proof-dom" | "discoveries" | "provenance")
+    })
 }
 
 fn text_excerpt(text: &str) -> Option<String> {

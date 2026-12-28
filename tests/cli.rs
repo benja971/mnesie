@@ -6279,6 +6279,66 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
 }
 
 #[test]
+fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
+    let env = TestEnv::new("sync-page");
+    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "Un article\nhttps://93.184.216.34/article?utm_source=x#suite"}),
+    );
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "à relire"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("dernier message");
+    assert_eq!(status["url"], "https://93.184.216.34/article");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche reçue")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "page");
+    assert_eq!(record["site"], "93.184.216.34");
+    // L'adresse finale, lue par la Capture.
+    assert_eq!(record["url"], "https://93.184.216.34/");
+    assert_eq!(record["note"], "à relire");
+    assert!(record["text"].as_str().expect("texte").contains("contenu"));
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .all(|statement| statement["origin"] == "text"
+                && !statement["text"].as_str().expect("texte").contains('<')),
+        "seul le texte lisible de la page est cherché : {statements:#?}"
+    );
+}
+
+#[test]
+fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
+    let env = TestEnv::new("sync-page-private");
+    env.install_binary(
+        "scriptor-page-renderer",
+        "#!/bin/sh\necho web_private_target_refused >&2\nexit 1\n",
+    );
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://93.184.216.34/redirige"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Cette adresse n'est pas publique."
+    );
+}
+
+#[test]
 fn a_failed_capture_is_retried_before_the_phone_hears_of_a_failure() {
     let env = instagram_env("sync-failure");
     env.install_binary(
@@ -6323,7 +6383,7 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
     phone.send(
         &env,
         "envoi-1",
-        &json!({"v": 1, "type": "share", "text": "https://example.com/reel/caption-only/"}),
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
     );
     let received = sync_until(&env, &phone, "envoi-1", "failed");
     assert!(received.last().expect("état")["error"].is_string());
@@ -6383,7 +6443,7 @@ fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
     phone.send(
         &env,
         "envoi-2",
-        &json!({"v": 1, "type": "share", "text": "https://example.com/reel/refuse/"}),
+        &json!({"v": 1, "type": "share", "text": "http://localhost:8420/"}),
     );
     sync_until(&env, &phone, "envoi-2", "failed");
     assert!(of_type(&browser.receive(), "share_status").is_empty());
