@@ -1,5 +1,5 @@
 export const REPO = 'https://github.com/benja971/scriptor';
-export const WEB_APP = 'https://scriptor.benjamin-niddam.dev';
+export const WEB_APP = 'https://app-scriptor.benjamin-niddam.dev';
 
 /**
  * Les adresses des fichiers de la dernière version publiée, ou `null` pour un fichier qu'elle n'a pas.
