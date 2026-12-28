@@ -1,6 +1,6 @@
 import { h, icon, progress } from './dom.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeSearch, isMoving, markerOf, openSearch, settle, slide, wantsMotion } from './motion.js';
+import { closeSearch, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
@@ -167,10 +167,22 @@ const isCurrent = (name) => {
   return name === current || (name === 'bibliotheque' && current === 'reel');
 };
 
+// Filtre ou trie la liste affichée, qui repart du haut.
+const refine = (change) => {
+  const move = wantsMotion() ? rearrange() : null;
+  Object.assign(ui, change);
+  render();
+  for (const node of document.querySelectorAll('[data-scroll="board"], [data-scroll="list"]')) node.scrollTop = 0;
+  move?.(() => pending && !isBusy() && render());
+};
+
 const showTheme = (theme) => {
-  ui.theme = ui.theme === theme ? null : theme;
-  if (route().name === 'bibliotheque') render();
-  else location.hash = '#/bibliotheque';
+  const change = { theme: ui.theme === theme ? null : theme };
+  if (route().name === 'bibliotheque') refine(change);
+  else {
+    Object.assign(ui, change);
+    location.hash = '#/bibliotheque';
+  }
 };
 
 const side = () => {
@@ -275,7 +287,7 @@ const visibleEntries = () =>
 const row = (entry, current) =>
   h(
     'a',
-    { class: 'row', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id },
+    { class: 'row', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id, 'data-move': entry.id },
     thumbnail(entry),
     h(
       'span',
@@ -291,10 +303,7 @@ const row = (entry, current) =>
 const filterMenu = () => {
   const option = (label, active, choose) =>
     h('button', { class: 'nav', type: 'button', 'aria-pressed': String(active), onclick: choose }, icon('check'), label);
-  const choose = (change) => () => {
-    Object.assign(ui, change);
-    render();
-  };
+  const choose = (change) => () => refine(change);
   return h(
     'details',
     { class: 'menu' },
@@ -324,7 +333,7 @@ const library = (selected) => {
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
-    [...groups].map(([name, rows]) => [h('h2', { class: 'day' }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
+    [...groups].map(([name, rows]) => [h('h2', { class: 'day', 'data-move': name }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
     source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ce filtre.'),
   );
@@ -637,10 +646,7 @@ const inspirations = () => {
   if (!categories.includes(ui.category)) ui.category = 'Tout';
   const shown = inspiring.filter((entry) => ui.category === 'Tout' || entry.theme === ui.category);
   if (ui.oldest) shown.reverse();
-  const choose = (change) => () => {
-    Object.assign(ui, change);
-    render();
-  };
+  const choose = (change) => () => refine(change);
   return panel(
     'Inspirations',
     inspiring.length > 1 && h('button', { class: 'pill', type: 'button', onclick: choose({ oldest: !ui.oldest }) }, icon('clock'), ui.oldest ? 'Plus anciennes' : 'Plus récentes'),
@@ -653,16 +659,16 @@ const inspirations = () => {
             { class: 'board' },
             h(
               'div',
-              { class: 'chips', role: 'group', 'aria-label': "Type d'écran" },
+              { class: 'chips', role: 'group', 'aria-label': "Type d'écran", 'data-move': 'chips' },
               categories.map((category) =>
-                h('button', { class: 'chip', type: 'button', 'aria-pressed': String(category === ui.category), onclick: choose({ category }) }, category),
+                h('button', { class: 'chip', type: 'button', 'data-id': category, 'aria-pressed': String(category === ui.category), onclick: choose({ category }) }, category),
               ),
             ),
             h(
               'div',
               { class: 'tiles' },
               shown.map((entry) =>
-                h('a', { class: 'tile', href: entryLink(entry) }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
+                h('a', { class: 'tile', href: entryLink(entry), 'data-move': entry.id }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
               ),
             ),
           )
@@ -949,7 +955,8 @@ const render = () => {
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
   for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
-  const focused = document.activeElement?.closest?.('[data-id]')?.dataset.id;
+  // Une puce touchée du doigt n'a pas à montrer le contour du clavier.
+  const focused = document.activeElement?.closest?.('[data-id]:not(.chip), .chip[data-id]:focus-visible')?.dataset.id;
   const shell = h(
     'div',
     { class: 'shell' },

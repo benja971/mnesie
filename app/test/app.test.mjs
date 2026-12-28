@@ -216,7 +216,21 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
 
   await page.getByRole('link', { name: 'Inspirations' }).click();
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
-  assert.equal(await page.locator('.tile').count(), 2);
+  assert.equal(await page.locator('.tiles .tile').count(), 2);
+  // Les vignettes gardées glissent, les autres s'effacent, même si on change d'avis en route.
+  const leaving = await page.evaluate(() => {
+    const press = (name) => [...document.querySelectorAll('main button')].find((button) => button.textContent === name).click();
+    press('Liste');
+    const count = document.querySelectorAll('.ghosts .tile').length;
+    press('Plus récentes');
+    press('Tout');
+    return count;
+  });
+  assert.equal(leaving, 2);
+  await page.waitForFunction(() => !document.querySelector('.ghosts') && !document.getAnimations().length);
+  assert.ok((await page.locator('.tiles .tile').count()) > 2);
+  assert.match(await page.locator('.tiles .tile').first().innerText(), /Trois graphiques/);
+  await page.getByRole('button', { name: 'Plus anciennes' }).click();
   await page.getByRole('link', { name: 'Envois' }).first().click();
   await page.getByText('Description des images').waitFor();
   await page.getByText('Post privé ou supprimé.').waitFor();
