@@ -156,13 +156,49 @@ pub fn directory_size(path: &Path) -> Result<u64> {
         .with_context(|| format!("reading Capture directory {}", path.display()))?
         .try_fold(0_u64, |size, entry| {
             let entry = entry.context("reading Capture entry")?;
-            size.checked_add(directory_size(&entry.path())?)
+            let entry_size = match directory_size(&entry.path()) {
+                // Un Provider en cours peut supprimer ses fichiers temporaires pendant ce parcours.
+                Err(error) if is_not_found(&error) => 0,
+                result => result?,
+            };
+            size.checked_add(entry_size)
                 .context("summing Capture disk usage")
         })
+}
+
+fn is_not_found(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    use anyhow::Result;
+    use assert_fs::TempDir;
+
+    use super::directory_size;
+
+    fn size_with_a_missing_entry() -> Result<u64> {
+        let root = TempDir::new()?;
+        std::fs::write(root.path().join("kept"), "12345")?;
+        // Un lien cassé donne la même erreur qu'un fichier supprimé pendant le parcours.
+        symlink(root.path().join("gone"), root.path().join("vanished"))?;
+        directory_size(root.path())
+    }
+
+    #[test]
+    fn directory_size_ignores_an_entry_that_disappeared() {
+        assert_eq!(size_with_a_missing_entry().ok(), Some(5));
+        assert!(directory_size(Path::new("/nonexistent/scriptor")).is_err());
+    }
 }
