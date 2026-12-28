@@ -57,7 +57,7 @@ mod tests {
 
     use super::duration_secs;
 
-    fn part(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    fn part(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
         let size = u32::try_from(content.len()).unwrap().saturating_add(8);
         [&size.to_be_bytes(), kind.as_slice(), content].concat()
     }
@@ -71,9 +71,9 @@ mod tests {
         ]
         .concat();
         let file = [
-            part(b"ftyp", b"isom"),
-            part(b"mdat", &[7; 50]),
-            part(b"moov", &part(b"mvhd", &header)),
+            part(*b"ftyp", b"isom"),
+            part(*b"mdat", &[7; 50]),
+            part(*b"moov", &part(*b"mvhd", &header)),
         ]
         .concat();
 
