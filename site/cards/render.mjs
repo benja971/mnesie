@@ -1,0 +1,33 @@
+// Dessine chaque visuel de `art.mjs` en image. À relancer après une retouche.
+// Usage : node site/cards/render.mjs
+import { createRequire } from 'node:module';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ART } from './art.mjs';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const output = fileURLToPath(new URL('../public/cards/', import.meta.url));
+const font = readFileSync(new URL('../../app/fonts/inter.woff2', import.meta.url)).toString('base64');
+// Un grain léger évite l'aspect trop lisse du vectoriel.
+const grain = `<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 .5 0"/></filter>`;
+
+mkdirSync(output, { recursive: true });
+const browser = await chromium.launch();
+const page = await browser.newPage({ deviceScaleFactor: 1.35 });
+for (const [name, [height, drawing]] of Object.entries(ART)) {
+  await page.setViewportSize({ width: 360, height });
+  await page.setContent(`<style>@font-face{font-family:Inter;src:url(data:font/woff2;base64,${font});font-weight:100 900}body{margin:0}svg{display:block;font-family:Inter}</style>
+    <svg width="360" height="${height}" viewBox="0 0 360 ${height}">${grain}${drawing}<rect width="360" height="${height}" filter="url(#grain)" opacity=".1" style="mix-blend-mode:overlay"/></svg>`);
+  await page.evaluate(() => document.fonts.ready);
+  const png = (await page.screenshot()).toString('base64');
+  const webp = await page.evaluate(async (source) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${source}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    return canvas.toDataURL('image/webp', 0.6).split(',')[1];
+  }, png);
+  writeFileSync(`${output}${name}.webp`, Buffer.from(webp, 'base64'));
+}
+await browser.close();

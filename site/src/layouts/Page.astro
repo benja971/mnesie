@@ -1,0 +1,35 @@
+---
+import '../styles/site.css';
+const { title, description, current } = Astro.props;
+const image = new URL('/partage.png', Astro.site);
+---
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, interactive-widget=resizes-content" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={image} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#060708" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <header>
+      <a class="brand" href="/" aria-current={current === 'accueil' ? 'page' : undefined}><img src="/icon.svg" alt="" width="24" height="24" />Scriptor</a>
+      <nav aria-label="Pages">
+        <a href="/le-projet.html" aria-current={current === 'projet' ? 'page' : undefined}>Le projet</a>
+        <a href="https://github.com/benja971/scriptor">GitHub</a>
+      </nav>
+    </header>
+    <main id="contenu"><slot /></main>
+    <footer>
+      <span>Scriptor, un projet personnel sous licence MIT.</span>
+      <a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a>
+    </footer>
+  </body>
+</html>

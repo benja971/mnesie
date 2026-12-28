@@ -1,0 +1,117 @@
+// Essaie le site construit dans un navigateur. Usage : npm run build && npm test
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { MEMORIES, layWall } from '../src/data/memories.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const root = fileURLToPath(new URL('../dist/', import.meta.url));
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, 'http://site').pathname;
+  try {
+    const data = await readFile(join(root, path === '/' ? 'index.html' : path));
+    response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/html' }).end(data);
+  } catch {
+    response.writeHead(404).end();
+  }
+}).listen(0);
+const url = `http://localhost:${server.address().port}`;
+
+const QUERIES = {
+  'courbe violette': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
+  'la recette de crêpes': 'crepe', 'nageur bonnet jaune': 'piscine', 'trouver un bug avec git': 'terminal', 'photo des étoiles': 'etoiles',
+  'prix d’un logo': 'tarifs', 'réunion imprimeur': 'carnet', 'réparer mon vélo': 'velo', 'mal dormir': 'lune', 'plante dans un verre': 'bouture',
+  'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'assemblage en bois': 'queue', 'trois jours à lisbonne': 'lisbonne',
+};
+
+const browser = await chromium.launch();
+const open = async (options, path = '/') => {
+  const page = await browser.newPage(options);
+  page.on('pageerror', (error) => assert.fail(error.message));
+  page.on('response', (response) => assert.ok(response.ok(), `${response.status()} ${response.url()}`));
+  await page.goto(url + path, { waitUntil: 'networkidle' });
+  return page;
+};
+const lit = (page) => page.locator('.lit').getAttribute('src');
+const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+const checks = {
+  'chaque souvenir a sa place au centre du mur': async () => {
+    const { places } = layWall();
+    assert.deepEqual(MEMORIES.filter(({ id }) => !places.has(id)), []);
+  },
+  'chaque recherche allume le bon souvenir': async () => {
+    const page = await open({ viewport: { width: 1440, height: 810 } });
+    for (const [query, id] of Object.entries(QUERIES)) {
+      await page.fill('input', query);
+      await page.waitForFunction((title) => document.querySelector('h1').textContent === title, `« ${query} »`);
+      await page.waitForFunction((src) => document.querySelector('.lit').getAttribute('src') === src, `/cards/${id}.webp`, { timeout: 3000 })
+        .catch(async () => assert.fail(`« ${query} » allume ${await lit(page)}, pas ${id}`));
+    }
+    await page.fill('input', 'xyzzy');
+    await page.waitForSelector('.story.dark.none');
+    await page.fill('input', '');
+    await page.waitForSelector('.story:not(.dark)');
+    assert.equal(await lit(page), '/cards/courbe.webp');
+  },
+  'la carte allumée recouvre la sienne sur le mur': async () => {
+    for (const viewport of [{ width: 1440, height: 810 }, { width: 390, height: 844 }, { width: 1920, height: 1080 }]) {
+      const page = await open({ viewport });
+      await page.fill('input', 'plan bleu');
+      await page.waitForTimeout(1900);
+      const gap = await page.evaluate(() => {
+        const middle = (node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; };
+        const [x, y] = middle(document.querySelector('.lit'));
+        return Math.min(...[...document.querySelectorAll('.story .wall img[src="/cards/plan.webp"]')].map((node) => Math.hypot(middle(node)[0] - x, middle(node)[1] - y)));
+      });
+      assert.ok(gap < 12, `écart de ${gap} px à ${viewport.width}`);
+      assert.ok(await fits(page));
+      await page.close();
+    }
+  },
+  'le trajet montre ses trois étapes l’une après l’autre': async () => {
+    const page = await open({ viewport: { width: 1440, height: 810 } });
+    for (const [at, name] of [[0.25, 'one'], [0.56, 'two'], [0.95, 'three']]) {
+      const seen = await page.evaluate(async (share) => {
+        scrollTo(0, (document.querySelector('.story').offsetHeight - innerHeight) * share);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return [...document.querySelectorAll('.step')].filter((step) => getComputedStyle(step.querySelector('.caption')).opacity > 0.5).map((step) => step.classList[1]);
+      }, at);
+      assert.deepEqual(seen, [name]);
+    }
+  },
+  'animations réduites : tout est visible sans défilement lié': async () => {
+    const page = await open({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
+    const hidden = await page.evaluate(() => [...document.querySelectorAll('.caption, .record, .phone, .pieces > div')].filter((node) => getComputedStyle(node).opacity !== '1').length);
+    assert.equal(hidden, 0);
+    await page.fill('input', 'tram jaune');
+    await page.waitForFunction(() => document.querySelector('.lit').getAttribute('src').includes('tram'));
+  },
+  'sans JavaScript, la page se lit': async () => {
+    const page = await open({ javaScriptEnabled: false });
+    assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Le code est ouvert/);
+    await page.close();
+  },
+  'le projet tient sur un téléphone': async () => {
+    const page = await open({ viewport: { width: 360, height: 740 } }, '/le-projet.html');
+    assert.ok(await fits(page));
+  },
+};
+
+let failed = 0;
+for (const [name, check] of Object.entries(checks)) {
+  try {
+    await check();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`ÉCHEC ${name}\n     ${error.message}`);
+  }
+}
+await browser.close();
+server.close();
+process.exitCode = failed ? 1 : 0;

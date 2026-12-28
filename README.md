@@ -111,3 +111,12 @@ XDG_DATA_HOME=/tmp/demo scriptor serve
 La fenêtre du PC a son propre shell, `nix develop .#desktop`. Après `cargo build` à la
 racine, `scriptor-desktop-test` pilote la vraie fenêtre et garde ses captures d'écran dans
 `target/desktop/`.
+
+Le site vitrine vit dans `site/`, à part de l'app. Il reprend sa recherche
+(`app/search.js`) et sa police, avec des souvenirs inventés. L'essai demande Playwright :
+
+```bash
+cd site && npm ci
+npm run dev
+npm run build && npm test
+```
