@@ -123,6 +123,15 @@
         cargoLock.lockFile = ./desktop/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 pkgs.desktop-file-utils ];
         buildInputs = desktopLibraries;
+        # Le pilote du système peut dépendre d'une glibc plus récente que celle du paquet, qui ne
+        # le chargerait pas : voir l'ADR 0013. `src/main.rs` retire ces variables au navigateur.
+        preFixup = ''
+          gappsWrapperArgs+=(
+            --set LIBGL_DRIVERS_PATH "${pkgs.mesa}/lib/dri"
+            --set GBM_BACKENDS_PATH "${pkgs.mesa}/lib/gbm"
+            --set __EGL_VENDOR_LIBRARY_FILENAMES "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+          )
+        '';
         postInstall = ''
           install -Dm644 data/dev.niddam.scriptor.desktop -t "$out/share/applications"
           desktop-file-validate "$out/share/applications/dev.niddam.scriptor.desktop"
@@ -148,10 +157,6 @@
           export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
           export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
-          # Hors de NixOS, le pilote graphique vient aussi de Nix.
-          export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
-          export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
-          export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
           export SCRIPTOR_DESKTOP_BIN="''${SCRIPTOR_DESKTOP_BIN:-${desktop}/bin/scriptor-desktop}"
           exec dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
             node --test desktop/test/window.test.mjs

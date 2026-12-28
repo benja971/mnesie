@@ -112,7 +112,7 @@ const useReelVideo = () => {
 // Un faux navigateur par défaut, qui note l'adresse reçue.
 const useFakeBrowser = () => {
   const browser = join(home, 'browser');
-  writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`);
+  writeFileSync(browser, `#!/bin/sh\nenv > '${opened}.env'\nprintf '%s\\n' "$1" >> '${opened}'\n`);
   chmodSync(browser, 0o755);
   mkdirSync(join(env.XDG_DATA_HOME, 'applications'), { recursive: true });
   writeFileSync(join(env.XDG_DATA_HOME, 'applications', 'browser.desktop'), `[Desktop Entry]\nType=Application\nName=Browser\nExec=${browser} %u\nMimeType=x-scheme-handler/https;x-scheme-handler/http;\n`);
@@ -162,6 +162,8 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await until("l'adresse reçue par le navigateur", () => existsSync(opened));
   assert.equal(readFileSync(opened, 'utf8'), 'https://www.instagram.com/reel/DEMO1/\n');
   await see(/^Instagram$/);
+  // Le pilote graphique de la fenêtre n'est pas imposé au navigateur.
+  assert.doesNotMatch(readFileSync(`${opened}.env`, 'utf8'), /^(LIBGL_DRIVERS_PATH|GBM_BACKENDS_PATH|__EGL_VENDOR_LIBRARY_FILENAMES)=/m);
 
   // La vidéo passe du rouge au bleu : elle est décodée et elle avance.
   const link = await see(/^Instagram$/);

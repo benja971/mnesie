@@ -20,6 +20,12 @@ const APP_ID: &str = "dev.niddam.scriptor";
 const LOG_DOMAIN: &str = "scriptor-desktop";
 /// Port par défaut de `scriptor serve`.
 const DEFAULT_PORT: u16 = 8420;
+/// Posées par le lanceur du paquet Nix pour `WebKitGTK`, et pour lui seul.
+const GRAPHICS_VARIABLES: [&str; 3] = [
+    "LIBGL_DRIVERS_PATH",
+    "GBM_BACKENDS_PATH",
+    "__EGL_VENDOR_LIBRARY_FILENAMES",
+];
 
 fn main() -> glib::ExitCode {
     // Sous X11, la fenêtre prend ce nom ; sous Wayland, celui de l'application.
@@ -69,10 +75,15 @@ fn refuse(reason: &str) -> ControlFlow<glib::ExitCode> {
     ControlFlow::Break(glib::ExitCode::FAILURE)
 }
 
-/// Ouvre une adresse web dans le navigateur de l'utilisateur.
+/// Ouvre une adresse web dans le navigateur de l'utilisateur, avec son pilote graphique à lui.
 fn open_in_browser(window: &gtk::ApplicationWindow, address: &str) {
-    gtk::UriLauncher::new(address).launch(
-        Some(window),
+    let context = RootExt::display(window).app_launch_context();
+    for name in GRAPHICS_VARIABLES {
+        context.unsetenv(name);
+    }
+    gio::AppInfo::launch_default_for_uri_async(
+        address,
+        Some(&context),
         gio::Cancellable::NONE,
         glib::clone!(
             #[weak]
