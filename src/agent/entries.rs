@@ -27,6 +27,7 @@ pub(super) const THEMES: &[&str] = &[
     "Conseil SaaS",
     "Autre",
 ];
+const SUMMARY_STATEMENT: &str = "description-resume";
 const OTHER_THEME: &str = "Autre";
 const MAX_TITLE_CHARS: usize = 90;
 const MAX_NOTE_CHARS: usize = 2_000;
@@ -146,10 +147,14 @@ fn entry(
         .iter()
         .max_by_key(|manifest| manifest.published_at)
         .context("Library Entry has no Capture")?;
-    // Même Fiche que `library::record` : celle de la Capture la plus récente.
-    let newest = cards
-        .iter()
-        .max_by_key(|card| (card.capture_published_at, card.derivative.created_at));
+    // Une recapture sans description ne cache pas celle d'une Capture antérieure.
+    let newest = cards.iter().max_by_key(|card| {
+        (
+            is_described(card),
+            card.capture_published_at,
+            card.derivative.created_at,
+        )
+    });
     let manifest = newest
         .and_then(|card| {
             manifests
@@ -168,7 +173,7 @@ fn entry(
             .find(|statement| statement.id == id)
             .map(|statement| knowledge_statement_content(&statement.text).to_string())
     };
-    let summary = described("description-resume");
+    let summary = described(SUMMARY_STATEMENT);
     let visual = described("description-visuel");
     let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
     let author = remote.and_then(|remote| remote.author.clone());
@@ -261,6 +266,12 @@ pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     matches!(kind, "p" | "reel" | "tv").then(|| entry_id(&format!("social:instagram:{post}")))
 }
 
+fn is_described(card: &KnowledgeCardRecord) -> bool {
+    card.statements
+        .iter()
+        .any(|statement| statement.id == SUMMARY_STATEMENT)
+}
+
 fn points(card: &KnowledgeCardRecord) -> Vec<String> {
     card.statements
         .iter()
@@ -271,7 +282,7 @@ fn points(card: &KnowledgeCardRecord) -> Vec<String> {
 
 fn origin(statement: &KnowledgeStatement) -> Origin {
     match statement.id.as_str() {
-        "description-resume" => return Origin::Summary,
+        SUMMARY_STATEMENT => return Origin::Summary,
         "description-outils" => return Origin::Tools,
         "description-visuel" => return Origin::Visual,
         id if id.starts_with("description-point-") => return Origin::Point,

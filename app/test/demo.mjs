@@ -68,7 +68,7 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
   mkdirSync(join(root, 'jobs'), { recursive: true });
   for (const reel of reels) {
     const url = `https://www.instagram.com/reel/${reel.post}/`;
-    const captureId = id('capture', reel.post);
+    const captureId = id('capture', reel.capture ?? reel.post);
     const directory = join(root, 'captures', captureId);
     const at = Math.floor(now - reel.ago * DAY);
     const file = (path, data) => {
@@ -142,7 +142,7 @@ const writeCard = ({ reel, directory, captureId, extractions, at }) => {
     recipe: 'knowledge-card',
     knowledge_core: { coverage: [], statements: [...described, ...quoted], search_terms: reel.terms ?? [], ...(reel.title && { title: reel.title, theme: reel.theme }) },
   });
-  const deriveId = id('derive', reel.post);
+  const deriveId = id('derive', reel.capture ?? reel.post);
   const path = `derivatives/${deriveId}/content`;
   mkdirSync(join(directory, 'derivatives', deriveId), { recursive: true });
   writeFileSync(join(directory, path), content);

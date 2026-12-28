@@ -103,6 +103,18 @@ test('la recherche classe comme `scriptor knowledge search`', async () => {
   }
 });
 
+test('une recapture sans média ni description garde la fiche décrite', async () => {
+  const [reel] = REELS;
+  const recaptured = { post: reel.post, capture: 'RECAPTURE', screen: reel.screen, handle: reel.handle, caption: reel.caption, ago: 0 };
+  mkdirSync(join(home, 'recapture'));
+  writeLibrary(join(home, 'recapture'), images, [reel, recaptured]);
+  const child = await serve('recapture', PORT + 2);
+  const { entries } = await (await fetch(`http://localhost:${PORT + 2}/api/library`)).json();
+  child.kill();
+  assert.equal(entries.length, 1);
+  assert.deepEqual([entries[0].described, entries[0].title, entries[0].has_thumbnail], [true, reel.title, true]);
+});
+
 test("l'enveloppe chiffrée suit le vecteur de test du relais", async () => {
   const bytes = Uint8Array.from({ length: 32 }, (_, position) => position);
   const nonce = Uint8Array.from({ length: 12 }, (_, position) => 0xa0 + position);
