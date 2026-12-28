@@ -263,7 +263,7 @@ dialog::backdrop { background: #000c; }
   .detail { height: 100%; overflow-y: auto; }
   .detail .card { border: 0; padding: 0 20px calc(32px + var(--bottom)); gap: 16px; overflow: visible; }
   .lead { flex-direction: column; gap: 18px; }
-  :is(.detail, .finder)::before { content: ''; position: fixed; z-index: 1; inset: 0 0 auto; height: calc(var(--top) * 1.3); background: linear-gradient(#0d0d0dd9 55%, transparent); pointer-events: none; }
+  :is(.detail, .finder)::before { content: ''; position: fixed; z-index: 1; inset: 0 0 auto; height: calc(var(--top) * 1.3); background: linear-gradient(#0d0d0d99 40%, transparent); pointer-events: none; }
   .cover { width: auto; height: calc(330px + var(--top)); padding-top: var(--top); margin: 0 -20px; border: 0; border-radius: 0; background: #23262e; }
   .cover:has(.missing) { height: calc(170px + var(--top)); }
   .cover .thumb { object-fit: contain; background: none; }

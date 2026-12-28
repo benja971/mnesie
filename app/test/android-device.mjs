@@ -34,6 +34,23 @@ const kill = async () => {
   shell(`run-as ${APP} kill -9 $(pidof ${APP})`);
   await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
 };
+// Une image chargée n'est pas forcément peinte : seule la capture de l'écran le prouve.
+const paintedThumbnails = async (page) => {
+  const picture = adb('exec-out', 'screencap', '-p').toString('base64');
+  return page.evaluate(async (encoded) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0))]));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return [...document.querySelectorAll('.row .thumb')].slice(0, 6).map((image) => {
+      const { x, y, width, height } = image.getBoundingClientRect();
+      const area = [x + 8, y + 8, width - 16, height - 16].map((value) => Math.round(value * devicePixelRatio));
+      const { data } = context.getImageData(...area);
+      const colors = new Set();
+      for (let at = 0; at < data.length; at += 4) colors.add((data[at] << 16) | (data[at + 1] << 8) | data[at + 2]);
+      return { colors: colors.size, loaded: image.complete, width: image.naturalWidth, src: image.src.slice(0, 24) };
+    });
+  }, picture);
+};
 const step = (name) => console.log(`- ${name}`);
 
 const entryOf = (reel, rank) => ({
@@ -44,7 +61,7 @@ const entryOf = (reel, rank) => ({
   handle: reel.handle,
   added_at: Math.floor(Date.now() / 1000 - reel.ago * 86_400),
   captured_at: 0,
-  title: reel.title ?? reel.caption.slice(0, 60),
+  title: reel.title ?? reel.caption.split('\n')[0],
   theme: reel.theme ?? 'Autre',
   described: Boolean(reel.summary),
   summary: reel.summary,
@@ -105,6 +122,16 @@ try {
   }
   await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
   await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 6).every((image) => image.naturalWidth > 0));
+  let painted;
+  const since = Date.now();
+  await until('les vignettes sont peintes', async () => {
+    painted = await paintedThumbnails(page);
+    return painted.every(({ colors }) => colors > 8);
+  }).catch(async (error) => {
+    await screenshot('2-bibliotheque');
+    throw new Error(JSON.stringify(painted), { cause: error });
+  });
+  console.log(`  vignettes peintes après ${Date.now() - since} ms`);
   await screenshot('2-bibliotheque');
   await page.locator('.row').first().click();
   await page.locator('.card h2').waitFor();
