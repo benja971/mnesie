@@ -138,6 +138,8 @@ try {
   await screenshot('3-fiche');
   await page.getByRole('link', { name: 'Voir sur Instagram' }).first().dispatchEvent('click');
   await until('Instagram ou le navigateur est devant', () => !isInFront());
+  // Chrome ouvre encore son écran d'accueil et repasserait devant.
+  shell('am force-stop com.android.chrome');
   shell(`am start -W -n ${ACTIVITY}`);
   await until('Scriptor est revenu devant', isInFront);
   await page.waitForFunction(() => document.hasFocus());
