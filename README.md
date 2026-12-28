@@ -35,6 +35,10 @@ La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle
 insensible à la casse.
 
+`scriptor knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
+connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
+images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
+
 ## Développement
 
 ```bash

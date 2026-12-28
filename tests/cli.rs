@@ -931,6 +931,22 @@ fn create_instagram_photo_capture(env: &TestEnv, locator: &str) -> String {
         .to_string()
 }
 
+fn search_knowledge(env: &TestEnv, query: &str) -> Vec<Value> {
+    let found: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "search", query])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("résultats JSON valides");
+    found["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("Résultats de connaissance attendus : {found}"))
+        .clone()
+}
+
 fn publish_knowledge_card(env: &TestEnv, capture_id: &str, statements: &[Value]) -> (Value, Value) {
     let capture = inspect_agent_capture(env, capture_id);
     let reference = serde_json::json!({
@@ -3635,18 +3651,13 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     let results = found["results"]
         .as_array()
         .expect("Résultats de connaissance");
-    assert_eq!(results.len(), kinds.len());
-    assert_eq!(
-        results
-            .iter()
-            .map(|result| result["kind"].as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
-        kinds
-            .iter()
-            .map(|(_, kind)| Some(*kind))
-            .collect::<std::collections::BTreeSet<_>>()
-    );
+    assert_eq!(results.len(), 1, "une Source ne donne qu'un Résultat");
     assert_eq!(results[0]["statement_id"], "declaration");
+    for (id, kind) in kinds.iter().skip(1) {
+        let typed = search_knowledge(&env, &format!("type {id}"));
+        assert_eq!(typed[0]["statement_id"], *id);
+        assert_eq!(typed[0]["kind"], *kind);
+    }
     for result in results {
         assert!(
             result["text"]
@@ -3684,21 +3695,244 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     assert_eq!(published, expected);
     assert!(published["knowledge_core"]["statements"][0]["anchors"].is_array());
 
-    let all_words: Value = serde_json::from_slice(
-        &env.command()
-            .args(["knowledge", "search", "ecole absente"])
-            .assert()
-            .success()
-            .get_output()
-            .stdout,
-    )
-    .expect("page vide JSON valide");
-    assert!(all_words["results"].as_array().is_some_and(Vec::is_empty));
+    assert!(search_knowledge(&env, "ecole absente introuvable").is_empty());
     env.command()
         .args(["knowledge", "search", "!!!"])
         .assert()
         .success()
         .stdout(predicate::str::contains("\"code\":\"invalid_request\""));
+}
+
+#[test]
+fn knowledge_search_matches_words_across_statements_and_word_forms() {
+    let env = TestEnv::new("knowledge-search-forms");
+    let publish = |name: &str, texts: &[&str]| {
+        let capture_id = create_text_capture_with_content(&env, name, name);
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "proof-source");
+        let statements = texts
+            .iter()
+            .enumerate()
+            .map(|(rank, text)| {
+                knowledge_statement(&format!("s{rank}"), "observation", text, &reference)
+            })
+            .collect::<Vec<_>>();
+        publish_knowledge_card(&env, &capture_id, &statements);
+        capture_id
+    };
+    let charts = publish(
+        "charts.txt",
+        &[
+            "Une bibliothèque nommée Nivo.",
+            "Elle dessine des graphiques animés pour React.",
+        ],
+    );
+    let other = publish("other.txt", &["La Source indique : Des vidéos pour React."]);
+
+    for query in [
+        "nivo graphique",
+        "bibliotheque de graphiques React",
+        "graphique animée",
+        "le graphique",
+    ] {
+        let results = search_knowledge(&env, query);
+        assert_eq!(results[0]["reference"]["capture_id"], *charts, "{query}");
+    }
+    assert_eq!(
+        search_knowledge(&env, "vidéo")[0]["reference"]["capture_id"],
+        *other
+    );
+    // Les mots vides et le préfixe de mise en forme ne font rien correspondre.
+    assert!(search_knowledge(&env, "la source").is_empty());
+    assert!(search_knowledge(&env, "des tomates").is_empty());
+    // L'Énoncé affiché est celui qui contient le plus de mots cherchés.
+    assert_eq!(
+        search_knowledge(&env, "graphiques React")[0]["statement_id"],
+        "s1"
+    );
+}
+
+const FAKE_REMOTE_CURL: &str = r#"#!/bin/sh
+set -eu
+here="${0%/*}"
+copy() { line=""; read -r line < "$1" || true; printf '%s\n' "$line" > "$2"; }
+printf '%s\n' "$@" > "$here/curl-arguments"
+copy /dev/stdin "$here/curl-stdin"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift 2 ;;
+    --data-binary) copy "${2#@}" "$here/curl-body"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+copy "$here/curl-response" "$output"
+read -r status < "$here/curl-status" || true
+exit "$status"
+"#;
+
+fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
+    env.write_config(&env.work_dir);
+    let key = env.work_dir.join("llm.key");
+    fs::write(&key, "clef-de-test\n").expect("écriture de la clé de test");
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
+    let content = format!(
+        "{base}\n[remote_derive]\nbase_url = \"https://llm.example/v1\"\nmodel = \"vision-test\"\napi_key_file = \"{}\"\n",
+        key.display()
+    );
+    fs::write(&config, content).expect("écriture de la configuration de test");
+    env.install_binary("curl", FAKE_REMOTE_CURL);
+    fs::write(env.bin_dir.join("curl-status"), status).expect("écriture du statut");
+    fs::write(env.bin_dir.join("curl-response"), response).expect("écriture de la réponse");
+}
+
+fn remote_response(finish_reason: &str) -> String {
+    let description = serde_json::json!({
+        "resume": "La Source présente une bibliothèque de graphiques.",
+        "points_cles": ["Elle dessine des courbes."],
+        "outils": ["Nivo"],
+        "visuel": "",
+        "termes_fr": ["librairie de graphiques"],
+        "termes_en": ["react chart library"],
+    });
+    serde_json::json!({
+        "choices": [{
+            "finish_reason": finish_reason,
+            "message": {"content": description.to_string()},
+        }],
+    })
+    .to_string()
+}
+
+fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args([
+                "derive",
+                capture_id,
+                "--recipe",
+                "knowledge-card",
+                "--provider",
+                "scriptor-remote-derive",
+                "--policy",
+                "remote-derive@1",
+                "--whole-capture",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de Derive distant JSON valide");
+    wait_for_agent_job(
+        env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    )
+}
+
+#[test]
+fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() {
+    let env = TestEnv::new("remote-derive");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let capture_id = create_text_capture(&env);
+    let finished = run_remote_derive(&env, &capture_id);
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+
+    let results = search_knowledge(&env, "react chart library");
+    assert_eq!(results[0]["reference"]["capture_id"], *capture_id);
+    assert_eq!(results[0]["statement_id"], "description-resume");
+    assert_eq!(results[0]["kind"], "interpretation");
+
+    let read = |name: &str| fs::read_to_string(env.bin_dir.join(name)).expect("trace de curl");
+    assert!(read("curl-stdin").contains("Authorization: Bearer clef-de-test"));
+    assert!(!read("curl-arguments").contains("clef-de-test"));
+    assert!(read("curl-arguments").contains("https://llm.example/v1/chat/completions"));
+    assert!(read("curl-body").contains("Une preuve locale."));
+
+    let capture_dir = env.xdg_data.join("scriptor/v2/captures").join(&capture_id);
+    let derivative = capture_dir.join("derivatives").join(
+        finished["derive_id"]
+            .as_str()
+            .expect("identifiant de Dérivé"),
+    );
+    let mut files = fs::read_dir(&derivative)
+        .expect("lecture du Dérivé")
+        .map(|entry| {
+            let path = entry.expect("fichier du Dérivé").path();
+            let content = fs::read_to_string(&path).expect("fichier texte du Dérivé");
+            assert!(!content.contains("clef-de-test"), "{}", path.display());
+            path.file_name()
+                .expect("nom de fichier")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(
+        files,
+        ["content", "context.json", "manifest.json", "prompt.txt"]
+    );
+}
+
+#[test]
+fn remote_provider_fails_without_publishing_on_refused_or_truncated_calls() {
+    for (label, status, response, expected) in [
+        (
+            "remote-derive-refused",
+            "22",
+            "{\"error\":\"clef-de-test refusee\"}".to_string(),
+            "remote model call failed",
+        ),
+        (
+            "remote-derive-truncated",
+            "0",
+            remote_response("length"),
+            "truncated",
+        ),
+    ] {
+        let env = TestEnv::new(label);
+        configure_remote_derive(&env, status, &response);
+        let capture_id = create_text_capture(&env);
+        let finished = run_remote_derive(&env, &capture_id);
+        assert_eq!(finished["state"], "failed", "{finished}");
+        let message = finished["error"]["message"]
+            .as_str()
+            .expect("erreur du Job");
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("clef-de-test"), "{message}");
+        let capture = inspect_agent_capture(&env, &capture_id);
+        assert_eq!(capture["derivatives"].as_array().map(Vec::len), Some(0));
+    }
+}
+
+#[test]
+fn remote_provider_requires_its_own_policy() {
+    let env = TestEnv::new("remote-derive-policy");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let capture_id = create_text_capture(&env);
+    for (provider, policy) in [
+        ("scriptor-remote-derive", "safe-local@1"),
+        ("scriptor-remote-derive", "safe-web@1"),
+        ("scriptor-local-derive", "remote-derive@1"),
+    ] {
+        env.command()
+            .args([
+                "derive",
+                &capture_id,
+                "--recipe",
+                "knowledge-card",
+                "--provider",
+                provider,
+                "--policy",
+                policy,
+                "--whole-capture",
+            ])
+            .assert()
+            .stdout(predicate::str::contains("not_allowed"));
+    }
+    assert!(!env.bin_dir.join("curl-arguments").exists());
 }
 
 #[test]
@@ -4166,20 +4400,25 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
 #[test]
 fn knowledge_search_paginates_stably_and_rebuilds_its_projection() {
     let env = TestEnv::new("knowledge-search-pagination");
-    let capture_id = create_text_capture_with_content(&env, "pagination.txt", "Source brute.\n");
-    let capture = inspect_agent_capture(&env, &capture_id);
-    let reference = artifact_reference(&capture_id, &capture, "proof-source");
-    let statements: Vec<Value> = (0..21)
-        .map(|number| {
-            knowledge_statement(
+    for number in 0..21 {
+        let capture_id = create_text_capture_with_content(
+            &env,
+            &format!("pagination-{number:02}.txt"),
+            &format!("Source brute {number:02}.\n"),
+        );
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "proof-source");
+        publish_knowledge_card(
+            &env,
+            &capture_id,
+            &[knowledge_statement(
                 &format!("statement-{number:02}"),
                 "observation",
                 &format!("Pagination stable needle {number:02}."),
                 &reference,
-            )
-        })
-        .collect();
-    publish_knowledge_card(&env, &capture_id, &statements);
+            )],
+        );
+    }
 
     let first: Value = serde_json::from_slice(
         &env.command()
@@ -4409,7 +4648,16 @@ fn knowledge_search_social_variants_supersede_only_when_their_proofs_match() {
             .stdout,
     )
     .expect("résultats social modifiés JSON valides");
-    assert_eq!(changed_state["results"].as_array().map(Vec::len), Some(2));
+    assert_eq!(changed_state["results"].as_array().map(Vec::len), Some(1));
+    // Les deux États restent retrouvables, dans l'unique Résultat du post.
+    for (query, capture_id) in [
+        ("preuve modifié", &changed_id),
+        ("variante récente", &second_id),
+    ] {
+        let results = search_knowledge(&env, query);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["reference"]["capture_id"], **capture_id);
+    }
 }
 
 #[test]

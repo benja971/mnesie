@@ -119,6 +119,8 @@ struct RecipeOutput {
 struct KnowledgeCore {
     coverage: Vec<CoverageEntry>,
     statements: Vec<KnowledgeStatement>,
+    #[serde(default)]
+    search_terms: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -225,9 +227,6 @@ pub(super) fn admit(
                 policy.id, policy.version
             ),
         ));
-    }
-    if policy.snapshot.allows_remote_calls {
-        bail!("local Derive Policy cannot allow remote calls");
     }
     let manifest = manifest(capture_id)?;
     select_inputs(capture_id, &manifest, recipe, target).map(drop)
@@ -500,6 +499,13 @@ fn validate_knowledge_core(
     inputs: &[SelectedInput],
     excluded_candidates: &[ExcludedCandidate],
 ) -> Result<()> {
+    if knowledge_core
+        .search_terms
+        .iter()
+        .any(|term| term.trim().is_empty())
+    {
+        return invalid_recipe_output("knowledge-card search terms must not be empty");
+    }
     validate_coverage(
         knowledge_core.coverage,
         capture_id,
@@ -815,11 +821,13 @@ fn invoke_provider(
     )
     .with_cancellation(&is_cancelled);
     let mut command = Command::new(provider_binary);
-    if provider_name == "scriptor-local-derive"
-        && std::env::current_exe()
-            .is_ok_and(|current_executable| current_executable == provider_binary)
+    if std::env::current_exe().is_ok_and(|current_executable| current_executable == provider_binary)
     {
-        command.arg("_local-derive");
+        command.arg(if provider_name == super::REMOTE_DERIVE_PROVIDER {
+            "_remote-derive"
+        } else {
+            "_local-derive"
+        });
     }
     let process = budget
         .output(
