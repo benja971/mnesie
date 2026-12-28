@@ -2,7 +2,8 @@
 // Usage : node app/test/android-device.mjs <apk de test signé> <dossier des captures d'écran>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { REELS, drawScreens } from './demo.mjs';
@@ -135,7 +136,7 @@ try {
   await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
   await page.getByLabel('Ou colle le lien').fill(await relay.pair('s22'));
   await page.getByRole('button', { name: 'Relier' }).click();
-  await page.getByText('Rien sur ce téléphone pour le moment').waitFor();
+  await page.getByText('En attente de ton PC').waitFor();
 
   step('les fiches arrivent, et un lien Instagram sort de l’app');
   const entries = REELS.map(entryOf);
@@ -218,6 +219,23 @@ try {
   await kill();
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
   assert.equal((await relay.next()).text, `${LINK}deux`);
+
+  step('un PDF partagé depuis une autre app arrive entier, en deux morceaux');
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(2 ** 20 + 5_000)]);
+  const local = join(screenshots, 'guide.pdf');
+  writeFileSync(local, pdf);
+  adb('push', local, '/sdcard/Download/guide.pdf');
+  rmSync(local);
+  shell('content call --uri content://media/ --method scan_volume --arg external_primary');
+  const [, media] = /_id=(\d+)/.exec(shell(`content query --uri content://media/external/file --projection _id --where "_display_name='guide.pdf'"`)) ?? [];
+  assert.ok(media, 'le PDF est dans la médiathèque');
+  shell(`am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM content://media/external/file/${media} --grant-read-uri-permission -n ${ACTIVITY}`);
+  const content = [];
+  let file = await relay.next();
+  for (; file.type === 'share_part'; file = await relay.next()) content.push(Buffer.from(file.data, 'base64'));
+  assert.deepEqual([file.type, file.name, file.mime, file.size, file.parts], ['share_file', 'guide.pdf', 'application/pdf', pdf.length, 2]);
+  assert.ok(Buffer.concat(content).equals(pdf), 'le PDF reçu est identique');
+  assert.equal(file.sha256, createHash('sha256').update(pdf).digest('hex'));
 
   step('les fiches restent consultables sans relais');
   await relay.down();

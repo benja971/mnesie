@@ -3,6 +3,7 @@ package dev.niddam.scriptor;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -21,13 +22,14 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.UUID;
+import java.util.List;
 
 /** L'app web de `app/`, dans une fenêtre Android qui reçoit aussi les partages. */
 public final class MainActivity extends Activity {
   private static final int CAMERA = 1;
+  private static final String COPYING = "/#/partage-lecture";
 
   private final Bridge bridge = new Bridge(this);
   private WebView web;
@@ -36,7 +38,7 @@ public final class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
-    boolean shared = state == null && receive(getIntent());
+    String shared = state == null ? receive(getIntent()) : null;
     WebView.setWebContentsDebuggingEnabled(Relay.isDebuggable(this));
     web = new WebView(this);
     web.setBackgroundColor(getColor(R.color.ground));
@@ -56,15 +58,15 @@ public final class MainActivity extends Activity {
     setContentView(frame);
     getOnBackInvokedDispatcher()
         .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
-    web.loadUrl(Relay.origin(this) + (shared ? "/#/partage" : "/"));
+    web.loadUrl(Relay.origin(this) + (shared == null ? "/" : shared));
   }
 
   @Override
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (receive(intent)) {
-      web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-share'))", null);
-    }
+    String shared = receive(intent);
+    if (COPYING.equals(shared)) web.evaluateJavascript("location.hash = '" + COPYING.substring(2) + "'", null);
+    else if (shared != null) announceShares();
   }
 
   @Override
@@ -85,20 +87,67 @@ public final class MainActivity extends Activity {
     super.onDestroy();
   }
 
-  /** Écrit le partage sur le téléphone avant tout le reste : l'app le lira ensuite. */
-  private boolean receive(Intent intent) {
+  /** Rend l'écran à ouvrir pour un partage reçu, ou `null`. */
+  private String receive(Intent intent) {
     boolean replayed = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-    if (!Intent.ACTION_SEND.equals(intent.getAction()) || replayed) return false;
-    CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-    if (text == null) return false;
-    try {
-      byte[] content = text.toString().getBytes(StandardCharsets.UTF_8);
-      Store.shares(this).put(UUID.randomUUID().toString(), content);
-      return true;
-    } catch (IOException error) {
-      Toast.makeText(this, "Partage impossible à garder. La mémoire est peut-être pleine.", Toast.LENGTH_LONG).show();
-      return false;
+    String action = intent.getAction();
+    boolean several = Intent.ACTION_SEND_MULTIPLE.equals(action);
+    if (replayed || !(several || Intent.ACTION_SEND.equals(action))) return null;
+    List<Uri> files = new ArrayList<>();
+    if (several) {
+      List<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+      if (streams != null) files.addAll(streams);
+    } else {
+      Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+      if (stream != null) files.add(stream);
     }
+    files.removeIf(uri -> !isFromAnotherApp(uri));
+    if (!files.isEmpty()) {
+      copy(files, intent.getType());
+      return COPYING;
+    }
+    CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+    if (text == null) return null;
+    try {
+      new Shares(this).addText(text.toString(), intent.getStringExtra(Intent.EXTRA_SUBJECT));
+      return "/#/partage";
+    } catch (IOException error) {
+      tellFailure();
+      return null;
+    }
+  }
+
+  /** Une autre app ne doit pas pouvoir faire lire les fichiers privés de Scriptor. */
+  private static boolean isFromAnotherApp(Uri uri) {
+    return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme());
+  }
+
+  /** Un gros fichier, ou un fichier en ligne, prend du temps : jamais sur le fil de l'écran. */
+  private void copy(List<Uri> files, String type) {
+    new Thread(
+            () -> {
+              Shares shares = new Shares(this);
+              try {
+                for (Uri file : files) {
+                  String declared = getContentResolver().getType(file);
+                  shares.addFile(file, declared == null ? type : declared);
+                }
+              } catch (IOException error) {
+                runOnUiThread(this::tellFailure);
+              }
+              runOnUiThread(this::announceShares);
+            })
+        .start();
+  }
+
+  private void announceShares() {
+    if (!isDestroyed()) {
+      web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-share'))", null);
+    }
+  }
+
+  private void tellFailure() {
+    Toast.makeText(this, "Partage impossible à garder. La mémoire est peut-être pleine.", Toast.LENGTH_LONG).show();
   }
 
   private void back() {

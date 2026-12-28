@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Scriptor",
   "short_name": "Scriptor",
-  "description": "Retrouver un reel en décrivant ce dont on se souvient",
+  "description": "Retrouver ce qu'on a gardé en décrivant ce dont on se souvient",
   "lang": "fr",
   "start_url": "/",
   "scope": "/",

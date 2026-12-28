@@ -26,15 +26,18 @@ final class Store {
     return new Store(context, "shares");
   }
 
+  /** Fichiers partagés que l'app n'a pas encore lus. */
+  static Store files(Context context) {
+    return new Store(context, "files");
+  }
+
   /** Enveloppes chiffrées que le relais n'a pas encore reçues. */
   static Store outbox(Context context) {
     return new Store(context, "outbox");
   }
 
   void put(String id, byte[] content) throws IOException {
-    if (!directory.isDirectory() && !directory.mkdirs()) {
-      throw new IOException("Dossier impossible à créer : " + directory);
-    }
+    prepare();
     AtomicFile file = new AtomicFile(file(id));
     FileOutputStream output = file.startWrite();
     try {
@@ -43,6 +46,12 @@ final class Store {
     } catch (IOException error) {
       file.failWrite(output);
       throw error;
+    }
+  }
+
+  void prepare() throws IOException {
+    if (!directory.isDirectory() && !directory.mkdirs()) {
+      throw new IOException("Dossier impossible à créer : " + directory);
     }
   }
 
@@ -66,7 +75,7 @@ final class Store {
     return Arrays.stream(files).map(File::getName).collect(Collectors.toList());
   }
 
-  private File file(String id) {
+  File file(String id) {
     if (!ID.matcher(id).matches()) throw new IllegalArgumentException("Identifiant invalide");
     return new File(directory, id);
   }

@@ -2,7 +2,7 @@
 // Lancer avec `scriptor-app-test`, après `cargo build`.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
@@ -250,7 +250,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
   context.setDefaultTimeout(10_000);
   try {
     const page = await openPage(context, await relay.pair('phone-1'));
-    await page.getByText('Rien sur ce téléphone pour le moment').waitFor();
+    await page.getByText('En attente de ton PC').waitFor();
     assert.equal(await page.evaluate(() => location.hash), '');
     const date = () => new Date().toISOString();
     for (const entry of entries) {
@@ -354,7 +354,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await page.getByRole('button', { name: 'Relier' }).click();
     await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
     await page.getByRole('button', { name: 'Scanner le QR code' }).click();
-    await page.getByText('Rien sur ce téléphone pour le moment').waitFor();
+    await page.getByText('En attente de ton PC').waitFor();
     assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistration()), undefined);
 
     await relay.down();
@@ -377,8 +377,39 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     assert.deepEqual([share.id, share.type], [id, 'share']);
     await page.waitForFunction(() => localStorage.getItem('kept') === '[]');
 
-    await receiveShare(page, 'sans-lien', 'Bonjour');
-    await page.getByText('Aucun lien dans ce partage.').waitFor();
+    // Un texte sans lien, puis un fichier en deux morceaux, arrivent entiers.
+    const received = async (shareId) => {
+      const parts = [];
+      for (;;) {
+        const message = await relay.next();
+        if (message.type !== 'share_part') return { ...message, content: Buffer.concat(parts) };
+        assert.deepEqual([message.share_id, message.index, message.id], [shareId, parts.length, `${shareId}-${parts.length}`]);
+        parts.push(Buffer.from(message.data, 'base64'));
+      }
+    };
+    await receiveShare(page, 'note-1', 'Idée : montrer le prix annuel\nen premier');
+    const text = await received('note-1');
+    assert.deepEqual([text.type, text.id, text.name, text.mime, text.parts], ['share_file', 'note-1', 'Idée : montrer le prix annuel.txt', 'text/plain', 1]);
+    assert.equal(text.content.toString(), 'Idée : montrer le prix annuel\nen premier');
+    assert.equal(createHash('sha256').update(text.content).digest('hex'), text.sha256);
+
+    const size = 2 ** 20 + 10;
+    await page.evaluate((length) => {
+      localStorage.setItem('file-pdf-1', '%PDF'.padEnd(length, 'x'));
+      localStorage.setItem('shares', JSON.stringify([{ id: 'pdf-1', file: { name: 'guide.pdf', mime: 'application/pdf', size: length, sha256: 'a'.repeat(64) } }]));
+      window.dispatchEvent(new Event('scriptor-share'));
+    }, size);
+    const pdf = await received('pdf-1');
+    assert.deepEqual([pdf.name, pdf.mime, pdf.size, pdf.parts, pdf.content.length], ['guide.pdf', 'application/pdf', size, 2, size]);
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.getByRole('link', { name: 'Envois' }).last().click();
+    await page.locator('.sends', { hasText: 'guide.pdf' }).waitFor();
+
+    await page.evaluate(() => {
+      localStorage.setItem('shares', JSON.stringify([{ id: 'refus', error: 'Ce fichier dépasse 50 Mo.' }]));
+      window.dispatchEvent(new Event('scriptor-share'));
+    });
+    await page.getByText('Ce fichier dépasse 50 Mo.').waitFor();
 
     await relay.revoke('s22');
     await page.goto(`${relay.origin}/#/bibliotheque`);
@@ -405,13 +436,14 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
     await page.getByLabel("Lien d'appairage").fill(await relay.pair('navigateur'));
     await page.getByRole('button', { name: 'Relier' }).click();
-    await page.getByText('Rien sur ce navigateur pour le moment').waitFor();
+    await page.getByText('En attente de ton PC').waitFor();
 
     const { entries } = await (await fetch(`${PC}/api/library`)).json();
     for (const entry of entries) {
       await relay.send('navigateur', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
     }
     const entry = entries.find(({ title }) => title.includes('une seule métrique'));
+    const webPage = { ...entry, id: 'f'.repeat(32), url: 'https://www.exemple.fr/grille', platform: null, handle: null, author: null, media: [], has_thumbnail: false, duration_secs: null, title: 'Une grille CSS sans calcul', caption: null, transcript: null };
     // Partagé depuis le téléphone : l'Envoi se voit ici aussi.
     await relay.send('navigateur', { type: 'share_status', share_id: 'du-telephone', state: 'done', record_id: entry.id, url: entry.url, sent_at: Date.now() / 1000, updated_at: date() });
     await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
@@ -419,8 +451,16 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await page.locator('.split .card h2', { hasText: 'une seule métrique' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Lire la vidéo' }).count(), 0);
     assert.equal(await page.locator('.card a.cover').getAttribute('href'), entry.url);
+    // Une page web n'est reliée à sa fiche qu'une fois lue par le PC.
+    await relay.send('navigateur', { type: 'share_status', share_id: 'page', state: 'running', url: 'https://exemple.fr/grille?de=mail', sent_at: Date.now() / 1000, updated_at: date() });
+    await relay.send('navigateur', { type: 'record', record_id: webPage.id, updated_at: date(), record: webPage });
+    await relay.send('navigateur', { type: 'share_status', share_id: 'page', state: 'done', record_id: webPage.id, url: 'https://exemple.fr/grille?de=mail', sent_at: Date.now() / 1000, updated_at: date() });
+    await page.locator('.row', { hasText: 'Une grille CSS' }).click();
+    await page.locator('.split .card', { hasText: 'exemple.fr' }).waitFor();
+    assert.equal(await page.locator('.card a.pill', { hasText: 'Ouvrir la page' }).getAttribute('href'), webPage.url);
     await page.getByRole('link', { name: 'Envois' }).first().click();
     await page.locator('.sends', { hasText: 'une seule métrique' }).waitFor();
+    await page.locator('.sends', { hasText: 'Une grille CSS' }).waitFor();
 
     await relay.revoke('navigateur');
     await page.getByRole('link', { name: 'Bibliothèque' }).first().click();

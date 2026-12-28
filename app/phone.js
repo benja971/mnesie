@@ -9,6 +9,7 @@ const STORES = ['meta', 'records', 'thumbnails', 'sends', 'outbox'];
 const REFUSED = new Set([400, 404, 409, 413]);
 const RETRY_DELAY = 15_000;
 const LISTEN_SECONDS = 25;
+const PROGRESS_DELAY = 1_000;
 
 let opened;
 const database = () => {
@@ -57,7 +58,7 @@ const entryIdFor = async (link) => {
   const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1];
   if (!post) return null;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`social:instagram:${post}`));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  return hex(new Uint8Array(digest)).slice(0, 32);
 };
 
 const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
@@ -75,21 +76,58 @@ const queue = async (message, id = crypto.randomUUID(), alongside = [], change =
   return id;
 };
 
-export const share = async (text, id = crypto.randomUUID()) => {
+const newSend = (id, known) => ({ id, entry_id: null, state: 'waiting_network', sent_at: Date.now() / 1000, ...known });
+
+const PART_BYTES = 2 ** 20;
+export const partsOf = (size) => Math.max(1, Math.ceil(size / PART_BYTES));
+
+// Envoie un fichier par morceaux, puis son nom et son empreinte. L'Envoi n'existe qu'une
+// fois tout rangé : interrompu avant, le partage recommence du début.
+const shareFile = async ({ name, mime, size, sha256, read }, id) => {
+  const parts = partsOf(size);
+  for (let index = 0; index < parts; index += 1) {
+    await queue({ type: 'share_part', share_id: id, index, data: await read(index) }, `${id}-${index}`);
+  }
+  const send = newSend(id, { title: name });
+  await queue({ type: 'share_file', name, mime, size, sha256, parts, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
+};
+
+const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
+// Un texte partagé sans lien est gardé comme un document.
+const shareNote = async (text, title, id) => {
+  const bytes = new TextEncoder().encode(text);
+  const name = (title || text.trim().split('\n')[0]).replace(/[\\/]+/g, ' ').slice(0, 80);
+  const sha256 = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  const read = (index) => toBase64(bytes.subarray(index * PART_BYTES, (index + 1) * PART_BYTES));
+  await shareFile({ name: `${name}.txt`, mime: 'text/plain', size: bytes.length, sha256, read }, id);
+};
+
+export const share = async (text, id = crypto.randomUUID(), title = '') => {
   const link = linkIn(text);
-  if (!link) throw new ShareError('Aucun lien dans ce partage.');
-  const send = { id, url: link, entry_id: await entryIdFor(link), state: 'waiting_network', sent_at: Date.now() / 1000 };
-  await queue({ type: 'share', text, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
+  if (!link && !text.trim()) throw new ShareError('Ce partage est vide.');
+  if (!link) await shareNote(text, title, id);
+  else {
+    const entryId = await entryIdFor(link);
+    const send = newSend(id, { url: link, entry_id: entryId, ...(title && !entryId && { title }) });
+    await queue({ type: 'share', text, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
+  }
   return id;
 };
 
 // Lit les partages gardés par Android. Un partage déjà rangé n'est pas chiffré deux fois :
 // le relais refuserait la seconde enveloppe. Rend la route du dernier.
-export const readAndroidShares = async () => {
+export const readAndroidShares = () => navigator.locks.request('scriptor-shares', readShares);
+
+const readShares = async () => {
   let route = null;
-  for (const { id, text } of JSON.parse(android.shares())) {
+  for (const { id, text, title, file, error: problem } of JSON.parse(android.shares())) {
     try {
-      if (!(await get('sends', id))) await share(text, id);
+      if (problem) throw new ShareError(problem);
+      if (!(await get('sends', id))) {
+        if (file) await shareFile({ ...file, read: (index) => android.readPart(id, index * PART_BYTES, PART_BYTES) }, id);
+        else await share(text, id, title);
+      }
       route = `#/partage/${id}`;
     } catch (error) {
       if (!(error instanceof ShareError)) throw error;
@@ -108,6 +146,14 @@ const announceSent = () => {
   channel.close();
 };
 
+// L'Envoi dont ce message change l'état. Un morceau ne compte que s'il est refusé, sauf s'il
+// était déjà reçu (409).
+const sendTouchedBy = (id, type, refused) => {
+  if (type === 'share' || type === 'share_file') return id;
+  if (type === 'share_part' && refused && refused.status !== 409) return id.replace(/-\d+$/, '');
+  return null;
+};
+
 // Envoie ce qui attend, dans l'ordre. Le verrou évite un double envoi entre l'app et
 // le service worker.
 export const flush = () =>
@@ -122,17 +168,18 @@ export const flush = () =>
         await relay.deliver(id, envelope);
       } catch (error) {
         if (!(error instanceof RelayError) || !REFUSED.has(error.status)) throw error;
-        refused = error.message;
+        refused = error;
       }
       // D'abord Android : coupée entre les deux, l'app renverra et le relais reconnaîtra l'envoi.
       android?.delivered(id);
       await write(['outbox', 'sends'], async (store) => {
         store('outbox').delete(id);
-        const send = type === 'share' && (await result(store('sends').get(id)));
+        const target = sendTouchedBy(id, type, refused);
+        const send = target && (await result(store('sends').get(target)));
         if (send?.state !== 'waiting_network') return;
         send.state = refused ? 'failed' : 'waiting_laptop';
-        send.error = refused ? { message: refused } : null;
-        store('sends').put(send, id);
+        send.error = refused ? { message: refused.message } : null;
+        store('sends').put(send, send.id);
       });
     }
     if (waiting.length) announceSent();
@@ -146,7 +193,7 @@ const toBlob = ({ mime, data }) =>
 const APPLY = {
   share_status: async (store, message) => {
     // Un Envoi parti d'un autre appareil arrive avec son lien.
-    const elsewhere = message.url && { id: message.share_id, url: message.url, state: 'waiting_laptop', sent_at: message.sent_at };
+    const elsewhere = (message.url || message.title) && { id: message.share_id, url: message.url, title: message.title, state: 'waiting_laptop', sent_at: message.sent_at };
     const send = (await result(store('sends').get(message.share_id))) ?? elsewhere;
     if (!send || !isNewer(message.updated_at, send.updated_at)) return;
     const error = typeof message.error === 'string' ? { message: message.error } : (message.error ?? null);
@@ -154,6 +201,7 @@ const APPLY = {
       {
         ...send,
         state: STATES[message.state] ?? send.state,
+        title: message.title ?? send.title,
         entry_id: message.record_id ?? send.entry_id,
         error,
         updated_at: message.updated_at,
@@ -188,7 +236,7 @@ const APPLY = {
 const CONTENT = ['records', 'thumbnails', 'sends', 'meta'];
 
 // Reçoit tout ce qui attend. Rend `true` si la copie locale a changé.
-const receive = (relay, progress, wait, signal) =>
+const receive = (relay, progress, wait, signal, advanced) =>
   navigator.locks.request('scriptor-inbox', { signal }, async () => {
     let moved = false;
     for (;;) {
@@ -213,6 +261,7 @@ const receive = (relay, progress, wait, signal) =>
         await relay.acknowledge(message);
         progress.after = message.seq;
         moved = true;
+        await advanced();
       }
       wait = 0;
     }
@@ -253,6 +302,15 @@ export const openPhone = () => {
     changed();
   };
 
+  // Une bibliothèque entière prend du temps : ce qui est arrivé se voit sans attendre la fin.
+  let shownAt = 0;
+  const showProgress = async () => {
+    if (Date.now() - shownAt < PROGRESS_DELAY) return;
+    state.receiving = true;
+    await load();
+    shownAt = Date.now();
+  };
+
   const listen = async () => {
     clearTimeout(timer);
     if (listening || document.hidden) return;
@@ -264,7 +322,8 @@ export const openPhone = () => {
       let wait = 0;
       while (!control.signal.aborted) {
         await flush();
-        const moved = await receive(relay, progress, wait, control.signal);
+        const moved = await receive(relay, progress, wait, control.signal, showProgress);
+        state.receiving = false;
         wait = LISTEN_SECONDS;
         const back = !state.online || state.revoked;
         state.online = true;
@@ -272,6 +331,7 @@ export const openPhone = () => {
         if (moved || back) await load();
       }
     } catch (error) {
+      state.receiving = false;
       if (!control.signal.aborted) {
         state.online = error instanceof RelayError;
         state.revoked = error.status === 401;
