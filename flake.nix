@@ -56,7 +56,39 @@
           exec node ${webScripts}/binary-acquirer.mjs "$@"
         '';
       };
+      helpers = pkgs.symlinkJoin {
+        name = "scriptor-helpers";
+        paths = [
+          pageRenderer
+          binaryAcquirer
+          lightpanda
+          pkgs.poppler-utils
+          (pkgs.tesseract.override { enableLanguages = [ "eng" "fra" "spa" ]; })
+        ];
+      };
+      cargoManifest = (pkgs.lib.importTOML ./Cargo.toml).package;
+      scriptor = pkgs.rustPlatform.buildRustPackage {
+        pname = cargoManifest.name;
+        version = cargoManifest.version;
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./tests ];
+        };
+        cargoLock.lockFile = ./Cargo.lock;
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        # Les tests CLI sont exécutés par la CI dans le devShell, avec les Providers réels.
+        doCheck = false;
+        postInstall = ''
+          wrapProgram "$out/bin/scriptor" --prefix PATH : ${
+            pkgs.lib.makeBinPath [ helpers pkgs.ffmpeg pkgs.whisper-cpp pkgs.yt-dlp pkgs.curl ]
+          }
+        '';
+      };
     in {
+      packages.${system} = {
+        default = scriptor;
+        inherit scriptor helpers;
+      };
       devShells.${system}.default = pkgs.mkShell {
         buildInputs = [
           pkgs.cargo

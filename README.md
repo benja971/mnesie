@@ -4,6 +4,18 @@ CLI de capture vérifiable de sources locales et web. Une capture conserve sa
 preuve, ses médias, ses extractions et leur provenance dans un Référentiel
 local.
 
+## Installation
+
+Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
+`whisper-cpp`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
+
+```bash
+nix build github:benja971/scriptor -o ~/.local/share/scriptor/package
+ln -s ~/.local/share/scriptor/package/bin/scriptor ~/.local/bin/scriptor
+```
+
+Le lien `package` protège le paquet du ramasse-miettes de Nix.
+
 ## Usage
 
 ```bash
