@@ -326,6 +326,7 @@ dialog::backdrop { background: #000c; }
 .sheet .chip { color: var(--text); }
 .sheet .chip[aria-pressed='true'] { border-color: var(--accent); background: #2a2c44; }
 .gate { grid-template-columns: minmax(0, 1fr); min-height: 100dvh; padding: var(--top) 0 var(--bottom); display: grid; place-items: center; }
+main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--top) 0 var(--bottom); overflow-y: auto; }
 .pairing { width: 100%; max-width: 520px; margin: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pairing > img { width: 48px; height: 48px; }
 .pairing h1 { font-size: 24px; line-height: 30px; letter-spacing: -0.02em; text-align: center; text-wrap: balance; }
