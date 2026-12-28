@@ -229,7 +229,9 @@ try {
   shell('content call --uri content://media/ --method scan_volume --arg external_primary');
   const [, media] = /_id=(\d+)/.exec(shell(`content query --uri content://media/external/file --projection _id --where "_display_name='guide.pdf'"`)) ?? [];
   assert.ok(media, 'le PDF est dans la médiathèque');
-  console.log(shell(`am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM content://media/external/file/${media} --grant-read-uri-permission -n ${ACTIVITY} 2>&1`));
+  const uri = `content://media/external/file/${media}`;
+  // `am` n'accorde l'accès qu'au fichier donné par `-d` ; une vraie app l'accorde aussi au partage.
+  shell(`am start -W -a android.intent.action.SEND -d ${uri} -t application/pdf --eu android.intent.extra.STREAM ${uri} --grant-read-uri-permission -n ${ACTIVITY}`);
   const content = [];
   let file = await relay.next();
   for (; file.type === 'share_part'; file = await relay.next()) content.push(Buffer.from(file.data, 'base64'));
