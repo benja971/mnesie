@@ -219,10 +219,10 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.equal(await page.locator('.tile').count(), 2);
   await page.getByRole('link', { name: 'Envois' }).first().click();
   await page.getByText('Description des images').waitFor();
-  await page.getByText('Post privé ou supprimé').waitFor();
-  await page.getByLabel('Ajouter un lien à la main').fill('http://192.168.1.1/');
+  await page.getByText('Post privé ou supprimé.').waitFor();
+  await page.getByLabel('Ajouter un lien', { exact: true }).last().fill('http://192.168.1.1/');
   assert.deepEqual(page.problems, []);
-  await page.getByRole('button', { name: 'Envoyer à Scriptor' }).click();
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await page.getByText("Cette adresse n'est pas publique.").waitFor();
   await context.close();
 });
@@ -315,11 +315,11 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     assert.deepEqual([note.type, note.share_id, note.note, note.theme], ['annotate', share.id, 'Pour ma page de tarifs', 'Interface']);
     await page.getByText('En attente du PC').waitFor();
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error: 'This post is private', updated_at: date() });
-    await page.getByText('Post privé ou supprimé').waitFor();
+    await page.getByText('Post privé ou supprimé.').waitFor();
     await page.getByRole('button', { name: 'Relancer' }).click();
     assert.deepEqual(await relay.next().then(({ type, share_id: id }) => [type, id]), ['retry', share.id]);
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });
-    await page.getByRole('link', { name: 'Ouvrir' }).click();
+    await page.locator('.sends a.row', { hasText: 'une seule métrique' }).click();
     await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
 
     // Une fiche retirée sur le PC disparaît, un téléphone révoqué le dit.
@@ -461,6 +461,23 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await page.getByRole('link', { name: 'Envois' }).first().click();
     await page.locator('.sends', { hasText: 'une seule métrique' }).waitFor();
     await page.locator('.sends', { hasText: 'Une grille CSS' }).waitFor();
+
+    // Ajouter un lien : un texte est refusé, une adresse sans « https:// » est complétée.
+    const link = page.getByRole('textbox', { name: 'Ajouter un lien' });
+    await link.fill('une idée en passant');
+    await link.press('Enter');
+    await page.getByText('Colle une adresse web, par exemple').waitFor();
+    await link.fill('exemple.fr/article');
+    await link.press('Enter');
+    assert.deepEqual(await relay.next().then(({ type, text }) => [type, text]), ['share', 'https://exemple.fr/article']);
+    await page.locator('.sends li', { hasText: 'exemple.fr/article' }).waitFor();
+    assert.equal(await link.inputValue(), '');
+    // Une saisie en cours survit aux nouvelles du PC.
+    await link.fill('https://exemple.fr/en-cours');
+    await link.blur();
+    await relay.send('navigateur', { type: 'share_status', share_id: 'autre', state: 'failed', error: 'Le site est introuvable.', url: 'https://introuvable.example/', sent_at: Date.now() / 1000, updated_at: date() });
+    await page.locator('.sends li', { hasText: 'Le site est introuvable.' }).waitFor();
+    assert.equal(await link.inputValue(), 'https://exemple.fr/en-cours');
 
     await relay.revoke('navigateur');
     await page.getByRole('link', { name: 'Bibliothèque' }).first().click();

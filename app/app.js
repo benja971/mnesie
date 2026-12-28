@@ -54,7 +54,7 @@ const compact = matchMedia('(max-width: 820px)');
 const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
   : { this: 'ce téléphone', This: 'Ce téléphone', name: 's22', isBrowser: false };
-const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false };
+const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false, link: '', linkError: '' };
 const drafts = new Map();
 let source;
 let index;
@@ -238,6 +238,33 @@ const emptyLibrary = () => {
   );
 };
 
+// Un champ et son bouton, d'un seul tenant : ajouter un lien, connecter un appareil.
+const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmit, oninput }) => {
+  const button = h('button', { class: 'pill primary', type: 'submit', disabled: !value }, action);
+  const input = h('input', {
+    id,
+    type: 'text',
+    inputmode: 'url',
+    autocomplete: 'off',
+    autocapitalize: 'off',
+    spellcheck: 'false',
+    placeholder,
+    value,
+    'data-id': id,
+    oninput: () => {
+      button.disabled = !input.value.trim();
+      oninput?.(input.value);
+    },
+  });
+  const submit = async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    await onsubmit(input);
+    button.disabled = !input.value.trim();
+  };
+  return h('form', { class: 'bar', novalidate: true, onsubmit: submit }, icon(picture, 17), h('label', { class: 'sr', for: id }, label), input, button);
+};
+
 /* Bibliothèque */
 
 const visibleEntries = () =>
@@ -279,6 +306,7 @@ const filterMenu = () => {
       Object.keys(FILTERS)
         .filter((name) => ui.filter === name || source.state.entries.some(FILTERS[name]))
         .map((name) => option(name, ui.filter === name, choose({ filter: ui.filter === name ? null : name }))),
+      compact.matches && h('hr', {}),
       compact.matches &&
         Object.entries(VIEWS).map(([theme, label]) => option(label, ui.theme === theme, choose({ theme: ui.theme === theme ? null : theme }))),
     ),
@@ -535,7 +563,8 @@ const finder = () => {
         ),
       ),
     );
-    if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
+    if (!ui.query.trim() && source.state.loaded && !source.state.entries.length) results.append(h('p', {}, "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici."));
+    else if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
     else if (ui.query.trim() && !found.length) {
       results.append(h('p', {}, "Rien trouvé. Essaie un détail vu à l'écran, un mot lu ou entendu."));
     }
@@ -644,20 +673,20 @@ const inspirations = () => {
 
 /* Envois */
 
+const CAPTURE_FAILURES = {
+  web_private_target_refused: "Cette adresse n'est pas publique.",
+  web_not_a_page: 'Cette adresse mène à un fichier, pas à une page web.',
+  web_dns_resolution_failed: 'Le site est introuvable.',
+  web_navigation_failed: "Le site n'a pas donné la page.",
+};
+// Le PC envoie déjà une phrase en français quand il connaît la cause.
 const failureText = ({ error }) => {
   const message = error?.message ?? '';
-  if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé';
-  if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return 'Description impossible';
-  return 'Capture impossible';
-};
-
-const sendState = (send) => {
-  if (send.state === 'done') return h('span', { class: 'state done' }, icon('check'), 'Ajouté');
-  if (send.state === 'failed') {
-    return h('span', { class: 'state failed', title: send.error?.message }, icon('cross'), failureText(send));
-  }
-  const [label, share] = SEND_STATES[send.state] ?? ['État inconnu', 0];
-  return h('span', { class: 'state' }, progress(share), label);
+  if (/^(Ce|Cet|Cette|Le|La|Les|Scriptor) .+\.$/.test(message)) return message;
+  if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
+  if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
+  if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
+  return "La capture n'a pas abouti.";
 };
 
 const entryOf = (send) =>
@@ -667,7 +696,7 @@ const retryButton = (send) => {
   const button = h(
     'button',
     {
-      class: 'pill',
+      class: 'pill retry',
       type: 'button',
       onclick: async () => {
         button.disabled = true;
@@ -678,58 +707,92 @@ const retryButton = (send) => {
       },
     },
     icon('retry', 13),
-    'Relancer',
+    h('span', {}, 'Relancer'),
   );
   return button;
 };
 
+// « exemple.fr/page » est complété ; un texte sans adresse est refusé.
+const typedLink = (text) => (/\s/.test(text) ? null : /^https?:/i.test(text) ? webLink(text) : /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(text) ? webLink(`https://${text}`) : null);
+
 const adder = () => {
-  const output = h('output', { for: 'link' });
-  const input = h('input', { class: 'field', id: 'link', type: 'url', required: true, placeholder: 'https://…' });
-  const button = h('button', { class: 'pill primary', type: 'submit' }, 'Envoyer à Scriptor');
-  const submit = async (event) => {
-    event.preventDefault();
-    button.disabled = true;
-    output.className = '';
-    output.textContent = '';
-    try {
-      await source.send(input.value);
-      input.value = '';
-      output.textContent = 'Envoyé.';
-    } catch (error) {
-      output.className = 'failed';
-      output.textContent = error.message;
-    }
-    button.disabled = false;
+  const output = h('output', { class: 'failed', for: 'link' }, ui.linkError);
+  const refuse = (message) => {
+    ui.linkError = message;
+    output.textContent = message;
   };
-  return h('form', { class: 'adder', onsubmit: submit }, h('label', { for: 'link' }, 'Ajouter un lien à la main'), input, button, output);
+  const submit = async (input) => {
+    refuse('');
+    const link = typedLink(input.value.trim());
+    if (!link) {
+      refuse('Colle une adresse web, par exemple https://exemple.fr/article.');
+      return;
+    }
+    try {
+      await source.send(link);
+      input.value = '';
+      ui.link = '';
+      // Le nouvel Envoi s'affiche dès que le champ n'est plus en cours de saisie.
+      input.blur();
+    } catch (error) {
+      refuse(error.message);
+    }
+  };
+  return h(
+    'div',
+    { class: 'adder' },
+    entryBar({
+      id: 'link',
+      label: 'Ajouter un lien',
+      placeholder: compact.matches ? 'Colle un lien' : 'Colle un lien : reel, article, page web',
+      picture: 'link',
+      action: 'Ajouter',
+      value: ui.link,
+      onsubmit: submit,
+      oninput: (value) => {
+        ui.link = value;
+        refuse('');
+      },
+    }),
+    output,
+  );
+};
+
+const sendRow = (send) => {
+  const entry = entryOf(send);
+  const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
+  const [label, share] = SEND_STATES[send.state] ?? ['État inconnu', 0];
+  const isFailed = send.state === 'failed';
+  const isDone = send.state === 'done';
+  const picture = isDone ? (entry ? thumbnail(entry) : h('span', { class: 'thumb missing' }, icon('check'))) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : progress(share));
+  const detail = isFailed ? failureText(send) : isDone ? (entry ? author(entry) : 'Fiche retirée ou pas encore reçue') : label;
+  const content = [picture, h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, detail)), h('time', {}, moment(send.sent_at))];
+  return h(
+    'li',
+    { class: isFailed && 'failed' },
+    isDone && entry ? h('a', { class: 'row', href: entryLink(entry), 'data-id': send.id ?? send.job_id }, content) : h('div', { class: 'row' }, content, isFailed && send.url && retryButton(send)),
+  );
 };
 
 const sends = () => {
   const { sends: list, unreadable } = source.state;
-  const line = (send) => {
-    const entry = entryOf(send);
-    const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
-    return h(
-      'tr',
-      {},
-      h('th', { scope: 'row', title: name }, name),
-      h('td', {}, sendState(send)),
-      h('td', { class: 'muted' }, moment(send.sent_at)),
-      h('td', {}, send.state === 'failed' && send.url ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
-    );
-  };
+  const groups = Map.groupBy(list, ({ state }) => (state === 'failed' ? 'Pas ajoutés' : state === 'done' ? 'Ajoutés' : 'En cours'));
   return panel(
     'Envois',
-    h('span', { class: 'muted only-pc' }, sendSummary()),
+    null,
     h(
       'div',
       { class: 'scroll', 'data-scroll': 'sends' },
-      unreadable > 0 && h('p', { class: 'notice failed empty' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
-      list.length
-        ? h('table', { class: 'sends' }, h('thead', {}, h('tr', {}, ['Contenu', 'État', 'Partagé', 'Action'].map((title) => h('th', { scope: 'col' }, title)))), h('tbody', {}, list.map(line)))
-        : empty("Aucun envoi pour l'instant", 'Ce que tu partages apparaît ici, avec son avancement.'),
-      adder(),
+      h(
+        'div',
+        { class: 'sends' },
+        adder(),
+        unreadable > 0 && h('p', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
+        ['En cours', 'Pas ajoutés', 'Ajoutés']
+          .filter((name) => groups.has(name))
+          .map((name) => h('section', {}, h('h2', {}, name, h('small', {}, groups.get(name).length)), h('ul', {}, groups.get(name).map(sendRow)))),
+        !list.length && empty("Aucun envoi pour l'instant", 'Colle un lien ici, ou partage depuis ton téléphone : un reel, une page web, un PDF ou un texte.'),
+      ),
     ),
   );
 };
@@ -770,7 +833,7 @@ const shareSheet = (id) => {
     h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Scriptor'), h('p', {}, later))),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
-    h('button', { class: 'finish', type: 'button', onclick: finish }, 'Terminé'),
+    h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
   );
 };
 
@@ -790,7 +853,7 @@ const pairScreen = () => {
   const start = h(
     'button',
     {
-      class: 'finish',
+      class: 'pill primary large',
       type: 'button',
       onclick: async () => {
         output.textContent = '';
@@ -807,20 +870,37 @@ const pairScreen = () => {
     },
     'Scanner le QR code',
   );
-  const input = h('input', { class: 'field', id: 'pairing', type: 'url', required: true, autocomplete: 'off', placeholder: 'https://…/#pair=…' });
-  const submit = (event) => {
-    event.preventDefault();
+  const connect = (input) => {
     output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Scriptor.";
   };
+  const command = `scriptor device pair ${DEVICE.name}`;
+  const copy = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      onclick: async () => {
+        await navigator.clipboard.writeText(command);
+        copy.replaceChildren(icon('check', 13), 'Copié');
+        setTimeout(() => copy.replaceChildren(icon('copy', 13), 'Copier'), 2000);
+      },
+    },
+    icon('copy', 13),
+    'Copier',
+  );
+  const link = entryBar({ id: 'pairing', label: DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien', placeholder: DEVICE.isBrowser ? 'Colle le lien affiché' : 'Ou colle le lien', picture: 'link', action: 'Relier', onsubmit: connect, oninput: () => (output.textContent = '') });
   return h(
     'div',
     { class: 'pairing' },
+    h('img', { src: '/icons/icon.svg', alt: '' }),
     h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie ce téléphone à ton PC'),
-    h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance ' : 'Sur ton PC, lance ', h('code', {}, `scriptor device pair ${DEVICE.name}`), DEVICE.isBrowser ? ' puis colle ici le lien affiché.' : ' puis scanne le QR code affiché.'),
-    !DEVICE.isBrowser && [camera, start],
-    h('form', { onsubmit: submit }, h('label', { for: 'pairing' }, DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien'), input, h('button', { class: 'pill', type: 'submit' }, 'Relier')),
-    output,
-    DEVICE.isBrowser && h('p', { class: 'muted' }, 'Sur ce PC-là, ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche aussi sans connexion, et lit les vidéos.'),
+    h(
+      'ol',
+      {},
+      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance cette commande.' : 'Sur ton PC, lance cette commande.'), h('div', { class: 'command' }, h('code', {}, command), DEVICE.isBrowser && copy)),
+      h('li', {}, h('p', {}, DEVICE.isBrowser ? "Colle ici le lien qu'elle affiche." : "Scanne le QR code qu'elle affiche."), !DEVICE.isBrowser && [camera, start], link, output),
+    ),
+    DEVICE.isBrowser && h('p', { class: 'aside' }, 'Tu es sur ce PC ? ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche sans connexion, et lit les vidéos.'),
   );
 };
 
@@ -906,7 +986,7 @@ const showRoute = () => {
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
 const isBusy = () =>
   isMoving() ||
-  document.activeElement?.matches('input, textarea, select') ||
+  document.activeElement?.matches('input:not(#link:placeholder-shown), textarea, select') ||
   document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
   if (!isBusy()) render();
@@ -988,6 +1068,8 @@ const followAndroidBars = () => {
 
 const start = async () => {
   if (android) followAndroidBars();
+  // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
+  window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
   try {
     await pairFromLink();
   } catch (error) {
