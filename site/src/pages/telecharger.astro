@@ -1,6 +1,6 @@
 ---
 import Page from '../layouts/Page.astro';
-import { REPO, WEB_APP, findDownloads } from '../data/links.js';
+import { RELAY, REPO, WEB_APP, findDownloads } from '../data/links.js';
 
 const [linux, android] = await findDownloads(['scriptor-x86_64.AppImage', 'scriptor.apk']);
 ---
@@ -27,8 +27,17 @@ const [linux, android] = await findDownloads(['scriptor-x86_64.AppImage', 'scrip
       </li>
       <li data-device="android">
         <h2>Téléphone Android</h2>
-        <p>Android 13 ou plus. Sur le PC, <code>scriptor device pair telephone</code> affiche un QR code : scanne-le dans l’app.</p>
-        <p>Les messages chiffrés passent par un <a href="/fonctionnement.html#qui-voit-quoi">relais</a>, un petit serveur à héberger soi-même pour l’instant.</p>
+        {RELAY.open ? (
+          <Fragment>
+            <p>Android 13 ou plus. Sur le PC, <code>scriptor relay join</code> t’inscrit sur le <a href="/confidentialite.html">relais ouvert à tous</a>, qui transmet des messages chiffrés sans pouvoir les lire. Tu peux aussi <a href={`${REPO}/blob/develop/relay/host/README.md`}>héberger le tien</a>.</p>
+            <p>Puis <code>scriptor device pair telephone</code> affiche un QR code : scanne-le dans l’app.</p>
+          </Fragment>
+        ) : (
+          <Fragment>
+            <p>Android 13 ou plus. Sur le PC, <code>scriptor device pair telephone</code> affiche un QR code : scanne-le dans l’app.</p>
+            <p>Les messages chiffrés passent par un <a href="/fonctionnement.html#qui-voit-quoi">relais</a>, un petit serveur à héberger soi-même pour l’instant.</p>
+          </Fragment>
+        )}
         {android ? <a class="button" href={android}>Télécharger l’APK</a> : <span class="soon">APK bientôt disponible</span>}
       </li>
       <li data-device="web">

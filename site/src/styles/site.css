@@ -357,7 +357,9 @@ code { font: 500 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; color: v
 }
 
 /* Le projet */
-.text h1 + .choices { margin-top: 60px; }
+.text :is(h1, .lead) + .choices { margin-top: 60px; }
+.choices dd + dd { margin-top: 10px; }
+.choices dd { grid-column: 2; }
 .text { max-width: 1100px; padding: clamp(130px, 22svh, 220px) var(--edge) 110px; }
 .text h1 { max-width: 13em; font-size: clamp(38px, 5.2vw, 76px); }
 .text .tale { max-width: 34em; margin-top: 44px; font-size: clamp(18px, 1.6vw, 22px); color: var(--text-2); display: grid; gap: 1.1em; }
@@ -367,7 +369,10 @@ code { font: 500 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; color: v
 .choices dt { font-size: 19px; font-weight: 600; color: var(--text); }
 .choices dd { font-size: 18px; line-height: 1.5; color: var(--text-2); }
 .write { margin-top: 24px; }
-@media (max-width: 760px) { .choices div { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .choices div { grid-template-columns: 1fr; }
+  .choices dd { grid-column: 1; }
+}
 @media (max-width: 460px) {
   .brand span { position: absolute; clip-path: inset(50%); }
   .brand { padding-right: 0; }

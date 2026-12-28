@@ -1,6 +1,6 @@
 ---
 import '../styles/site.css';
-import { REPO, WEB_APP } from '../data/links.js';
+import { RELAY, REPO, WEB_APP } from '../data/links.js';
 const { title, description, current } = Astro.props;
 const PAGES = [
   ['fonctionnement', '/fonctionnement.html', 'Fonctionnement'],
@@ -36,7 +36,7 @@ const image = new URL('/partage.png', Astro.site);
     <main id="contenu"><slot /></main>
     <footer>
       <span>Scriptor, un projet personnel sous licence MIT.</span>
-      <span><a href="/le-projet.html">Le projet</a><a href={REPO}>GitHub</a><a href="/mentions.html">Mentions</a><a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a></span>
+      <span><a href="/le-projet.html">Le projet</a><a href={REPO}>GitHub</a><a href="/mentions.html">Mentions</a>{RELAY.open && <a href="/confidentialite.html">Confidentialité</a>}<a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a></span>
     </footer>
   </body>
 </html>

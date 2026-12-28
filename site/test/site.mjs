@@ -126,6 +126,12 @@ const checks = {
       assert.equal(await page.locator('.note').isVisible(), device === 'web');
     }
   },
+  'le relais ouvert à tous et sa page vont ensemble': async () => {
+    const page = await open({}, '/telecharger.html');
+    const links = await page.locator('a[href="/confidentialite.html"]').count();
+    const { status } = await fetch(`${url}/confidentialite.html`);
+    assert.equal(status, links ? 200 : 404);
+  },
   'toutes les pages tiennent sur un téléphone': async () => {
     for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html']) {
       const page = await open({ viewport: { width: 360, height: 740 } }, path);
