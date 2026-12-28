@@ -44,6 +44,7 @@ mod publication;
 mod sends;
 mod serve;
 mod social_capture;
+mod sync;
 mod web_capture;
 
 use error::CodedError;
@@ -96,6 +97,10 @@ enum AgentCommand {
     Mcp,
     /// Sert l'app Scriptor sur ce PC seulement.
     Serve(serve::ServeCommand),
+    /// Échange avec les téléphones appairés, par le Relais.
+    Sync(sync::SyncCommand),
+    /// Gère les téléphones appairés.
+    Phone(sync::PhoneCommand),
     #[command(name = "capture-worker", hide = true)]
     CaptureWorker {
         #[arg(long)]
@@ -934,6 +939,9 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
     let result = match cli.command {
         // stdout porte le protocole MCP : une erreur de démarrage va sur stderr.
         AgentCommand::Mcp => return mcp::serve(),
+        // Un service lit l'échec dans son code de sortie et ses journaux.
+        AgentCommand::Sync(command) => return sync::run(&command),
+        AgentCommand::Phone(command) => sync::run_phone(&command),
         AgentCommand::Capture(command) => run_capture_command(command),
         AgentCommand::Knowledge(command) => run_knowledge_command(command),
         AgentCommand::Derive(command) => run_derive_command(command),

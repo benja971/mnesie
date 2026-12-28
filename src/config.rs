@@ -39,6 +39,19 @@ pub struct Config {
     /// aucun contenu ne quitte la machine sans cette section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_derive: Option<RemoteDeriveConfig>,
+    /// Relais des téléphones. Absent par défaut : rien n'est synchronisé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<RelayConfig>,
+}
+
+/// Accès de ce PC au Relais.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelayConfig {
+    /// Origine HTTPS du Relais.
+    pub url: String,
+    /// Fichier qui contient seulement le jeton du laptop.
+    pub token_file: PathBuf,
 }
 
 /// Accès à une API de chat compatible `OpenAI` qui lit les images.
@@ -64,6 +77,7 @@ impl Default for Config {
             frame_scene_threshold: default_frame_scene_threshold(),
             frame_dedup_window_secs: default_frame_dedup_window_secs(),
             remote_derive: None,
+            relay: None,
         }
     }
 }

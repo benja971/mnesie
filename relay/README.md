@@ -150,8 +150,9 @@ Du laptop au téléphone :
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 
 Les dates sont en RFC 3339, UTC. Les champs `note`, `theme`, `record_id` et
-`error` peuvent manquer. Un message plus ancien que l'état déjà connu, d'après
-`updated_at`, est ignoré : l'ordre d'arrivée ne compte donc pas.
+`error` peuvent manquer. Le téléphone ignore un message plus ancien que
+l'état qu'il connaît, d'après `updated_at` : l'ordre d'arrivée ne compte donc
+pas.
 
 Le lien part dès le partage, sans attendre la note : elle suit dans un
 `annotate`. Un `annotate` peut donc arriver avant la fin de la capture, ou avant
@@ -163,6 +164,26 @@ Exemple :
 ```json
 {"v": 1, "type": "share", "text": "https://www.instagram.com/reel/EXAMPLE/", "shared_at": "2026-12-28T05:00:00Z"}
 ```
+
+## Côté laptop
+
+```toml
+# ~/.config/scriptor/config.toml
+[relay]
+url = "https://<relais>"
+token_file = "/home/<nom>/.config/scriptor/relay.token"
+```
+
+- `scriptor sync` reçoit les partages, lance leur capture et tient les téléphones
+  à jour. Il doit tourner en permanence, dans un service utilisateur.
+- `scriptor phone pair <nom>` affiche le QR code. `phone list` et `phone revoke`
+  gèrent les téléphones appairés.
+
+Un partage est écrit sur le disque du laptop avant son accusé de réception. Une
+capture échouée ou coupée par l'arrêt du PC est relancée après 1 minute, puis
+10 minutes, avant d'être signalée en échec. Les captures passent une par une. Un
+reel déjà décrit n'est pas capturé de nouveau. Les clés des téléphones restent
+dans `~/.local/share/scriptor/relay/`, lisible par toi seul.
 
 ## Développement
 

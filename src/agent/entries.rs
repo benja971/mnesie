@@ -37,7 +37,7 @@ const THUMBNAIL_WIDTH: u32 = 480;
 pub(super) struct Entry {
     /// Stable d'une recapture à l'autre : vient de l'Identité logique de Source.
     pub(super) id: String,
-    capture_id: String,
+    pub(super) capture_id: String,
     url: String,
     platform: Option<String>,
     author: Option<String>,
@@ -49,7 +49,7 @@ pub(super) struct Entry {
     pub(super) title: String,
     theme: String,
     /// `false` tant qu'aucun modèle n'a décrit la Source.
-    described: bool,
+    pub(super) described: bool,
     summary: Option<String>,
     points: Vec<String>,
     tools: Option<String>,

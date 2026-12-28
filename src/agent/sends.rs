@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::{
     Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, REMOTE_DERIVE_POLICY_NAME,
-    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, is_terminal, jobs_dir,
-    entries, read_json, reconcile_interrupted,
+    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, entries, is_terminal,
+    jobs_dir, read_json, reconcile_interrupted,
 };
 use crate::config::Config;
 
@@ -20,17 +20,17 @@ const MAX_SENDS: usize = 100;
 #[derive(Debug, Serialize)]
 pub(super) struct Send {
     job_id: String,
-    url: String,
-    state: SendState,
+    pub(super) url: String,
+    pub(super) state: SendState,
     entry_id: Option<String>,
     capture_id: Option<String>,
-    error: Option<StructuredError>,
-    sent_at: u64,
+    pub(super) error: Option<StructuredError>,
+    pub(super) sent_at: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum SendState {
+pub(super) enum SendState {
     Queued,
     Capturing,
     Describing,
@@ -62,9 +62,7 @@ pub(super) fn list() -> Result<Vec<Send>> {
 fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
     let item = batch.batch_items.get(position);
     let (state, capture_id, error) = match item {
-        Some(item) if item.reference.is_some() => {
-            (SendState::Done, item.capture_id.clone(), None)
-        }
+        Some(item) if item.reference.is_some() => (SendState::Done, item.capture_id.clone(), None),
         Some(item) => (
             SendState::Failed,
             item.capture_id.clone(),

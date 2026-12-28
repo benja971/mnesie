@@ -4,6 +4,7 @@ mod binary;
 mod config;
 mod frames;
 mod local_derive;
+mod relay;
 mod remote_derive;
 mod resource;
 mod transcribe;
