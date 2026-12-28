@@ -1,4 +1,4 @@
-//! Empreintes SHA-256 des jetons et des enveloppes.
+//! Empreintes SHA-256 des jetons, des codes et des enveloppes.
 
 use sha2::{Digest, Sha256};
 
@@ -27,4 +27,12 @@ impl Sha256Digest {
     pub const fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+}
+
+/// 12 chiffres hexadécimaux tirés d'un contenu, assez pour nommer un Compte.
+pub fn short_name(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+        .chars()
+        .take(12)
+        .collect()
 }

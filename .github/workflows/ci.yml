@@ -102,6 +102,55 @@ jobs:
           name: android-screenshots
           path: target/android/screenshots
 
+  relay-image:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f relay/Dockerfile -t scriptor-relay .
+      - name: Inscrire un PC sur l'image, avec les réglages de relay/host
+        working-directory: relay/host
+        run: |
+          docker tag scriptor-relay ghcr.io/benja971/scriptor-relay:latest
+          printf 'RELAY_DOMAIN=localhost\nSIGNUP_CODE=0123456789abcdef\n' > .env
+          docker compose up -d --wait --no-build --pull never
+          curl="curl -sS --fail --insecure --retry 10 --retry-all-errors"
+          $curl https://localhost/ | grep '<title>Scriptor</title>'
+          $curl https://localhost/v1/accounts -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer $(openssl rand -hex 32)" -d '{"code":"0123456789abcdef"}'
+          docker compose exec -T relay scriptor-relay accounts | grep '"devices":0'
+          docker compose down -v
+      - name: Publier l'image de cette architecture
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: ghcr.io/benja971/scriptor-relay:${{ github.ref_name }}-${{ matrix.arch }}
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag scriptor-relay "$IMAGE"
+          docker push "$IMAGE"
+
+  relay-release:
+    needs: [check, relay-image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/benja971/scriptor-relay
+    steps:
+      - run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" \
+            "$IMAGE:$GITHUB_REF_NAME-amd64" "$IMAGE:$GITHUB_REF_NAME-arm64"
+
   release:
     needs: [check, desktop, android]
     if: startsWith(github.ref, 'refs/tags/v')
