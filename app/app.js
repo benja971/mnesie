@@ -95,6 +95,7 @@ const webLink = (value) => {
 };
 
 const thumbnail = (entry) => {
+  if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon('image', 16));
   const image = h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' });
   image.addEventListener('error', () => image.removeAttribute('src'));
   source.thumbnail(entry).then((url) => url && image.setAttribute('src', url));
@@ -661,7 +662,7 @@ const sends = () => {
       h('th', { scope: 'row', title: name }, name),
       h('td', {}, sendState(send)),
       h('td', { class: 'muted' }, moment(send.sent_at)),
-      h('td', {}, send.state === 'failed' ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
+      h('td', {}, send.state === 'failed' && send.entry_id ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
     );
   };
   return panel(
@@ -732,10 +733,14 @@ const SCREENS = {
 const PLAIN = new Set(['recherche', 'reel', 'partage', 'partage-refuse']);
 let shown = '';
 
-const render = () => {
+const place = () => {
   const { name, id } = route();
   const screen = SCREENS[name] ? name : 'bibliotheque';
-  const key = `${screen}/${id}`;
+  return { screen, id, key: `${screen}/${id}` };
+};
+
+const render = () => {
+  const { screen, id, key } = place();
   const scrolls = new Map([...document.querySelectorAll('[data-scroll]')].map((node) => [node.dataset.scroll, node.scrollTop]));
   const focused = document.activeElement?.closest?.('[data-id]')?.dataset.id;
   document.body.replaceChildren(
@@ -750,11 +755,16 @@ const render = () => {
   for (const node of document.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
+    document.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
     if (screen === 'recherche') document.getElementById('query').select();
     if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
   }
   shown = key;
   pending = false;
+};
+
+const showRoute = () => {
+  if (place().key !== shown) render();
 };
 
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
@@ -780,7 +790,8 @@ const listenToKeys = () => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       location.hash = '#/recherche';
-      document.getElementById('query')?.select();
+      showRoute();
+      document.getElementById('query').select();
       return;
     }
     if (document.querySelector('dialog[open]')) return;
@@ -832,7 +843,7 @@ const start = async () => {
   }
   listenToKeys();
   compact.addEventListener('change', render);
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', showRoute);
   await source.start(update);
   if (!shown) render();
 };
