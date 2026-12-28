@@ -115,6 +115,17 @@ test('une recapture sans média ni description garde la fiche décrite', async (
   assert.deepEqual([entries[0].described, entries[0].title, entries[0].has_thumbnail], [true, reel.title, true]);
 });
 
+test('la durée est lue dans la vidéo quand la plateforme ne la donne pas', async () => {
+  const [reel] = REELS;
+  mkdirSync(join(home, 'duration'));
+  writeLibrary(join(home, 'duration'), images, [{ ...reel, unknown_duration: true }]);
+  const child = await serve('duration', PORT + 3);
+  const read = async () => (await (await fetch(`http://localhost:${PORT + 3}/api/library`)).json()).entries[0].duration_secs;
+  const durations = [await read(), await read()];
+  child.kill();
+  assert.deepEqual(durations, [2, 2]);
+});
+
 test("l'enveloppe chiffrée suit le vecteur de test du relais", async () => {
   const bytes = Uint8Array.from({ length: 32 }, (_, position) => position);
   const nonce = Uint8Array.from({ length: 12 }, (_, position) => 0xa0 + position);

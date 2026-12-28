@@ -77,7 +77,7 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
       return { path, sha256: sha256(data), size_bytes: Buffer.byteLength(data), created_at: at };
     };
     const link = { kind: 'url', value: url };
-    const metadata = file('proofs/instagram-metadata.json', JSON.stringify({ id: reel.post, duration: reel.duration ?? null }));
+    const metadata = file('proofs/instagram-metadata.json', JSON.stringify({ id: reel.post, duration: reel.unknown_duration ? null : (reel.duration ?? null) }));
     const proof = { ...metadata, artifact_id: 'proof-instagram-metadata', mime: 'application/json', locator: link };
     const extraction = (artifactId, data, mime, content) => ({ ...content, artifact_id: artifactId, mime, locator: link, provider, proof_artifact_id: proof.artifact_id });
     const image = images[reel.screen];

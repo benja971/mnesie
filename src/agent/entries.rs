@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -16,8 +15,8 @@ use super::{
     ArtifactMetadata, KnowledgeCardRecord, KnowledgeStatement, Manifest, artifact_from_extraction,
     artifact_from_proof, canonical_batch_source, captures_dir, derive, is_metadata_only_statement,
     is_not_found, knowledge_card_records, knowledge_source_identity, knowledge_statement_content,
-    knowledge_tokens, library, list_manifests, mp4, now_secs, read_json, repository_dir,
-    sha256_bytes, unique_id, write_json,
+    knowledge_tokens, library, list_manifests, now_secs, read_json, repository_dir, sha256_bytes,
+    unique_id, write_json,
 };
 
 pub(super) const THEMES: &[&str] = &[
@@ -395,8 +394,42 @@ fn duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
             .chain(&manifest.artifacts)
             .find(|proof| proof.mime.starts_with("video/"))?;
         let path = derive::artifact_path(directory, &artifact_from_proof(video)).ok()?;
-        mp4::duration_secs(BufReader::new(fs::File::open(path).ok()?))
+        video_duration(&path, &video.sha256)
     })
+}
+
+/// Durée mesurée par `ffprobe` une fois par vidéo, puis gardée en cache. Une vidéo
+/// illisible y laisse un fichier vide, pour ne pas être mesurée à chaque lecture.
+fn video_duration(video: &Path, sha256: &str) -> Option<f64> {
+    let cache = cache_dir("durations").ok()?;
+    let path = cache.join(sha256);
+    let measured = if let Ok(measured) = fs::read_to_string(&path) {
+        measured
+    } else {
+        let output = Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "format=duration"])
+            .args(["-of", "csv=p=0"])
+            .arg(video)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        let measured = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let temporary = cache.join(format!(".{}", unique_id()));
+        fs::write(&temporary, &measured)
+            .and_then(|()| fs::rename(&temporary, &path))
+            .ok()?;
+        measured
+    };
+    measured.parse().ok().filter(|seconds| *seconds > 0.0)
+}
+
+fn cache_dir(name: &str) -> Result<PathBuf> {
+    let path = dirs::cache_dir()
+        .context("resolving cache directory")?
+        .join("scriptor")
+        .join(name);
+    fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+    Ok(path)
 }
 
 fn platform_duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
@@ -432,10 +465,7 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     let Some(source) = thumbnail_source(&manifest) else {
         return Ok(None);
     };
-    let cache = dirs::cache_dir()
-        .context("resolving cache directory")?
-        .join("scriptor")
-        .join("thumbnails");
+    let cache = cache_dir("thumbnails")?;
     let path = cache.join(format!("{}-{THUMBNAIL_WIDTH}.jpg", source.sha256));
     if path
         .try_exists()
@@ -443,7 +473,6 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     {
         return Ok(Some(path));
     }
-    fs::create_dir_all(&cache).with_context(|| format!("creating {}", cache.display()))?;
     let temporary = cache.join(format!(".{}.jpg", unique_id()));
     let output = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-y", "-i"])
