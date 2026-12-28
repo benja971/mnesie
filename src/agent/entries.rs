@@ -15,8 +15,8 @@ use super::{
     ArtifactMetadata, KnowledgeCardRecord, KnowledgeStatement, Manifest, artifact_from_extraction,
     artifact_from_proof, canonical_batch_source, captures_dir, derive, is_metadata_only_statement,
     is_not_found, knowledge_card_records, knowledge_source_identity, knowledge_statement_content,
-    knowledge_tokens, list_manifests, now_secs, read_json, repository_dir, sha256_bytes, unique_id,
-    write_json,
+    knowledge_tokens, library, list_manifests, now_secs, read_json, repository_dir, sha256_bytes,
+    unique_id, write_json,
 };
 
 pub(super) const THEMES: &[&str] = &[
@@ -27,7 +27,6 @@ pub(super) const THEMES: &[&str] = &[
     "Conseil SaaS",
     "Autre",
 ];
-const SUMMARY_STATEMENT: &str = "description-resume";
 const OTHER_THEME: &str = "Autre";
 const MAX_TITLE_CHARS: usize = 90;
 const MAX_NOTE_CHARS: usize = 2_000;
@@ -147,14 +146,7 @@ fn entry(
         .iter()
         .max_by_key(|manifest| manifest.published_at)
         .context("Library Entry has no Capture")?;
-    // Une recapture sans description ne cache pas celle d'une Capture antérieure.
-    let newest = cards.iter().max_by_key(|card| {
-        (
-            is_described(card),
-            card.capture_published_at,
-            card.derivative.created_at,
-        )
-    });
+    let newest = cards.iter().max_by_key(|card| library::card_priority(card));
     let manifest = newest
         .and_then(|card| {
             manifests
@@ -173,7 +165,7 @@ fn entry(
             .find(|statement| statement.id == id)
             .map(|statement| knowledge_statement_content(&statement.text).to_string())
     };
-    let summary = described(SUMMARY_STATEMENT);
+    let summary = described("description-resume");
     let visual = described("description-visuel");
     let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
     let author = remote.and_then(|remote| remote.author.clone());
@@ -266,12 +258,6 @@ pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     matches!(kind, "p" | "reel" | "tv").then(|| entry_id(&format!("social:instagram:{post}")))
 }
 
-fn is_described(card: &KnowledgeCardRecord) -> bool {
-    card.statements
-        .iter()
-        .any(|statement| statement.id == SUMMARY_STATEMENT)
-}
-
 fn points(card: &KnowledgeCardRecord) -> Vec<String> {
     card.statements
         .iter()
@@ -282,7 +268,7 @@ fn points(card: &KnowledgeCardRecord) -> Vec<String> {
 
 fn origin(statement: &KnowledgeStatement) -> Origin {
     match statement.id.as_str() {
-        SUMMARY_STATEMENT => return Origin::Summary,
+        "description-resume" => return Origin::Summary,
         "description-outils" => return Origin::Tools,
         "description-visuel" => return Origin::Visual,
         id if id.starts_with("description-point-") => return Origin::Point,
