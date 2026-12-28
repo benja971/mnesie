@@ -4,11 +4,12 @@
 
 accepted
 
-Le dossier `app/` contient une app web sans étape de compilation. Sur le PC, `scriptor serve` la sert avec une API HTTP locale. Sur Android, elle s'installe depuis le relais, reçoit les partages et garde une copie des Entrées dans IndexedDB. Seule la source de données change : `laptop.js` lit l'API, `phone.js` lit la copie.
+Le dossier `app/` contient une app web sans étape de compilation. Sur le PC, `scriptor serve` la sert avec une API HTTP locale. Sur Android, elle vit dans un APK, ou s'installe depuis le relais avec Chrome. Elle reçoit les partages et garde une copie des Entrées dans IndexedDB. Seule la source de données change : `laptop.js` lit l'API, `phone.js` lit la copie.
 
 ## Considered Options
 
-- Une app Android native et une app de bureau : rejeté, car il faudrait écrire et publier trois fois les mêmes écrans. Une app web installée reçoit déjà les partages d'Android.
+- Des écrans natifs sur Android et sur le PC : rejeté, car il faudrait écrire et publier trois fois les mêmes écrans.
+- Seulement une app web installée depuis le navigateur : insuffisant. Chrome la rend visible dans le menu de partage d'Android, mais Brave ne crée qu'un raccourci. `android/` met donc les mêmes fichiers dans un APK, qui reçoit les partages et envoie les messages en attente.
 - Tauri : rejeté pour la même raison côté Android. Il reste possible plus tard sur le PC, autour des mêmes fichiers.
 - Chercher sur le PC par la CLI : rejeté, car le téléphone doit chercher sans le PC, et les deux doivent donner le même classement.
 
@@ -22,4 +23,4 @@ Les vidéos restent sur le PC. Le téléphone ouvre l'original sur Instagram.
 
 La copie du téléphone n'est protégée que par le verrouillage de l'appareil. Android peut l'effacer si la place manque ; le PC la renvoie alors sur demande.
 
-La sûreté de l'app dépend du serveur qui livre son code, comme le dit le README du relais.
+Installée depuis le navigateur, la sûreté de l'app dépend du serveur qui livre son code, comme le dit le README du relais. L'APK embarque ce code et n'a pas cette limite. En échange, un changement d'écran demande d'installer un nouvel APK.

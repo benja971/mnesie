@@ -49,8 +49,9 @@ Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider 
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 
-Les mêmes fichiers servent sur le téléphone, avec une copie des fiches reçue par un
-relais chiffré : voir [ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md).
+L'[app Android](android/README.md) reprend les mêmes écrans et reçoit les partages. Elle
+garde une copie des fiches, reçue par un relais chiffré : voir
+[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md).
 
 ## Claude Code
 
