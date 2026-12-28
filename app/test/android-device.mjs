@@ -51,16 +51,19 @@ const paintedThumbnails = async (page) => {
     });
   }, picture);
 };
-const jobState = () => shell(`dumpsys jobscheduler ${APP} | grep -E "JOB #|Backoff|numFailures|Minimum latency|Run time|Ready|Restricted|START|STOP" || true`);
+const jobState = () => shell(`dumpsys jobscheduler ${APP} | grep -E "JOB #|Num failures|Run time|Ready:|START|STOP" || true`);
 // Un travail interrompu par l'arrêt de l'app est replanifié par Android : l'ordre de l'exécuter
 // tout de suite se perd s'il tombe à ce moment. Il est donc répété, sans quoi il faut attendre 30 s.
 const deliveredByAndroid = async () => {
+  const since = Date.now();
   let arrived = false;
   const message = relay.next().finally(() => (arrived = true));
   while (!arrived) {
-    console.log(`  ${shell(`cmd jobscheduler run -f ${APP} 1 2>&1 || true`).trim()}`);
-    await Promise.race([message.catch(() => {}), pause(2_000)]);
+    console.log(`  ${Date.now() - since} ms : ${shell(`cmd jobscheduler run -f ${APP} 1 2>&1 || true`).trim()}`);
+    await Promise.race([message.catch(() => {}), pause(4_000)]);
+    if (!arrived) console.log(jobState());
   }
+  console.log(`  reçu après ${Date.now() - since} ms`);
   return message;
 };
 const step = (name) => console.log(`- ${name}`);
@@ -181,7 +184,6 @@ try {
   step('Android envoie le partage et sa note, app fermée');
   await kill();
   assert.equal(shell(`run-as ${APP} ls files/outbox`).trim().split('\n').length, 2, 'le partage et sa note sont écrits sur le téléphone');
-  console.log(jobState());
   await relay.up();
   const share = await deliveredByAndroid();
   assert.deepEqual([share.type, share.text], ['share', LINK]);
