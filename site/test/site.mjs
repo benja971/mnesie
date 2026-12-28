@@ -96,9 +96,33 @@ const checks = {
     assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Le code est ouvert/);
     await page.close();
   },
-  'le projet tient sur un téléphone': async () => {
-    const page = await open({ viewport: { width: 360, height: 740 } }, '/le-projet.html');
-    assert.ok(await fits(page));
+  'le souvenir trouvé continue dans Fonctionnement': async () => {
+    const page = await open({ viewport: { width: 1440, height: 810 } });
+    await page.fill('input', 'plan bleu');
+    await page.waitForFunction(() => document.querySelector('.lit').getAttribute('src').includes('plan'));
+    await page.click('nav >> text=Fonctionnement');
+    await page.waitForFunction(() => document.querySelector('.way .lit')?.getAttribute('src') === '/cards/plan.webp');
+    assert.equal(await page.locator('.asked').textContent(), 'plan bleu');
+  },
+  'Fonctionnement montre une face de la carte par étape': async () => {
+    for (const [viewport, middle] of [[{ width: 1440, height: 810 }, 0.5], [{ width: 390, height: 844 }, 0.74]]) {
+      const page = await open({ viewport }, '/fonctionnement.html');
+      for (let step = 1; step <= 5; step += 1) {
+        const seen = await page.evaluate(async ([rank, share]) => {
+          const { y, height } = document.querySelectorAll('.route li')[rank - 1].getBoundingClientRect();
+          scrollBy(0, y + height / 2 - innerHeight * share);
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return [...document.querySelectorAll('.layer')].filter((layer) => getComputedStyle(layer).opacity > 0.5).map((layer) => layer.classList[1]);
+        }, [step, middle]);
+        assert.deepEqual(seen, [`l${step}`]);
+      }
+    }
+  },
+  'toutes les pages tiennent sur un téléphone': async () => {
+    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/mentions.html']) {
+      const page = await open({ viewport: { width: 360, height: 740 } }, path);
+      assert.ok(await fits(page), path);
+    }
   },
 };
 

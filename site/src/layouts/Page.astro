@@ -1,6 +1,10 @@
 ---
 import '../styles/site.css';
 const { title, description, current } = Astro.props;
+const PAGES = [
+  ['fonctionnement', '/fonctionnement.html', 'Fonctionnement'],
+  ['projet', '/le-projet.html', 'Le projet'],
+];
 const image = new URL('/partage.png', Astro.site);
 ---
 <!doctype html>
@@ -20,16 +24,16 @@ const image = new URL('/partage.png', Astro.site);
   <body>
     <a class="skip" href="#contenu">Aller au contenu</a>
     <header>
-      <a class="brand" href="/" aria-current={current === 'accueil' ? 'page' : undefined}><img src="/icon.svg" alt="" width="24" height="24" />Scriptor</a>
+      <a class="brand" href="/" aria-current={current === 'accueil' ? 'page' : undefined}><img src="/icon.svg" alt="" width="24" height="24" /><span>Scriptor</span></a>
       <nav aria-label="Pages">
-        <a href="/le-projet.html" aria-current={current === 'projet' ? 'page' : undefined}>Le projet</a>
+        {PAGES.map(([name, path, label]) => <a href={path} aria-current={current === name ? 'page' : undefined}>{current === name && <i />}{label}</a>)}
         <a href="https://github.com/benja971/scriptor">GitHub</a>
       </nav>
     </header>
     <main id="contenu"><slot /></main>
     <footer>
       <span>Scriptor, un projet personnel sous licence MIT.</span>
-      <a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a>
+      <span><a href="/mentions.html">Mentions</a><a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a></span>
     </footer>
   </body>
 </html>

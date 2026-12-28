@@ -27,7 +27,7 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
         <div class="night"></div>
         <div class="space front" aria-hidden="true">
           <div class="plane">
-            <div class="travel"><img class="lit" src={`/cards/${first.id}.webp`} alt="" /></div>
+            <div class="travel"><img class="lit" fetchpriority="high" src={`/cards/${first.id}.webp`} alt="" /></div>
           </div>
         </div>
         <div class="copy">
@@ -80,7 +80,7 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
       </div>
     </div>
     <h2>Le code est ouvert.</h2>
-    <p>Un projet personnel, à installer soi-même, sur Linux avec Nix.</p>
+    <p>Un projet personnel, à installer soi-même, sur Linux.</p>
     <a class="button" href="https://github.com/benja971/scriptor">Voir sur GitHub</a>
   </section>
   <script type="application/json" id="souvenirs" set:html={JSON.stringify(wall)} />

@@ -26,7 +26,7 @@ for (const [name, [height, drawing]] of Object.entries(ART)) {
     await image.decode();
     const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
     canvas.getContext('2d').drawImage(image, 0, 0);
-    return canvas.toDataURL('image/webp', 0.6).split(',')[1];
+    return canvas.toDataURL('image/webp', 0.52).split(',')[1];
   }, png);
   writeFileSync(`${output}${name}.webp`, Buffer.from(webp, 'base64'));
 }

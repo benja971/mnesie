@@ -1,7 +1,7 @@
 import { buildIndex, search } from '../../../app/search.js';
 import { ENTRIES } from '../data/entries.js';
+import { fill, keep, memories } from './memory.js';
 
-const memories = new Map(JSON.parse(document.getElementById('souvenirs').textContent).map((memory) => [memory.id, memory]));
 const index = buildIndex(ENTRIES);
 const story = document.querySelector('.story');
 const hero = story.querySelector('.hero');
@@ -9,8 +9,6 @@ const form = story.querySelector('form');
 const input = form.querySelector('input');
 const title = story.querySelector('[data-title]');
 const answer = story.querySelector('[data-answer]');
-const lit = story.querySelector('.lit');
-const images = [lit, ...story.querySelectorAll('.echo')];
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const START = { title: title.textContent, answer: answer.textContent };
 const FIRST = memories.keys().next().value;
@@ -18,24 +16,6 @@ const EXIT = 160;
 
 let shown = FIRST;
 let turn = 0;
-
-const put = (name, value) => (story.querySelector(`[data-${name}]`).textContent = value);
-
-const fill = (memory) => {
-  images.forEach((image) => (image.src = `/cards/${memory.id}.webp`));
-  put('name', memory.title);
-  put('source', memory.source);
-  put('summary', memory.summary);
-  story.querySelector('[data-points]').replaceChildren(
-    ...memory.points.map((point) => Object.assign(document.createElement('li'), { textContent: point })),
-  );
-  story.querySelectorAll('.pieces > div').forEach((piece, rank) => {
-    piece.firstElementChild.textContent = memory.pieces[rank][0];
-    piece.lastElementChild.textContent = memory.pieces[rank][1];
-  });
-  story.style.setProperty('--ratio', memory.tall ? 16 / 9 : 4 / 3);
-  story.style.setProperty('--light', memory.color);
-};
 
 // La lumière s'éteint, le mur glisse, puis la lumière revient sur la carte trouvée.
 const show = async (id) => {
@@ -51,7 +31,7 @@ const show = async (id) => {
   const ready = Object.assign(new Image(), { src: `/cards/${id}.webp` }).decode().catch(() => {});
   await Promise.all([ready, new Promise((resolve) => setTimeout(resolve, calm.matches ? 0 : EXIT))]);
   if (mine !== turn) return;
-  fill(memory);
+  fill(story, memory);
   // Le temps que le mur arrive presque à sa place.
   setTimeout(() => mine === turn && story.classList.remove('dark'), calm.matches ? 0 : 420);
 };
@@ -62,6 +42,7 @@ const ask = () => {
     title.textContent = START.title;
     answer.textContent = START.answer;
     show(FIRST);
+    keep(FIRST, 'courbe violette');
     return;
   }
   const [found] = search(index, query, 1);
@@ -73,6 +54,7 @@ const ask = () => {
   } else {
     answer.textContent = 'Rien ne s’allume. Le mur d’essai n’a que 24 souvenirs : décris une image, un mot entendu, une couleur.';
   }
+  if (found) keep(found.entry.id, query);
   show(found?.entry.id ?? null);
 };
 
