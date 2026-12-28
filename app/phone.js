@@ -54,7 +54,7 @@ const linkIn = (text) => /https?:\/\/[^\s"<>]+/.exec(text)?.[0] ?? null;
 
 // Même identifiant que `entries::entry_id_for_url` : il lie un partage à sa fiche.
 const entryIdFor = async (link) => {
-  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reel|tv)\/([^/?#]+)/.exec(link ?? '')?.[1];
+  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1];
   if (!post) return null;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`social:instagram:${post}`));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 32);

@@ -1030,12 +1030,14 @@ fn canonical_batch_source(source: String) -> String {
         return source;
     };
     let canonical_path = match segments.as_slice() {
-        [kind @ ("p" | "reel" | "tv"), post_id, ""]
-        | [kind @ ("p" | "reel" | "tv"), post_id]
-        | [_, kind @ ("p" | "reel" | "tv"), post_id, ""]
-        | [_, kind @ ("p" | "reel" | "tv"), post_id]
-            if !post_id.is_empty() =>
+        [kind @ ("p" | "reel" | "reels" | "tv"), post_id, ""]
+        | [kind @ ("p" | "reel" | "reels" | "tv"), post_id]
+        | [_, kind @ ("p" | "reel" | "reels" | "tv"), post_id, ""]
+        | [_, kind @ ("p" | "reel" | "reels" | "tv"), post_id]
+            // `/reels/audio/…` est la page d'un son.
+            if !post_id.is_empty() && *post_id != "audio" =>
         {
+            let kind = if *kind == "reels" { "reel" } else { *kind };
             format!("/{kind}/{post_id}/")
         }
         _ => return source,

@@ -591,10 +591,15 @@ mod tests {
             "https://www.instagram.com/reel/EXAMPLE/?igsh=abc",
             "https://instagram.com/p/EXAMPLE",
             "https://www.instagram.com/someone/reel/EXAMPLE/",
+            "https://www.instagram.com/reels/EXAMPLE/",
         ] {
             assert_eq!(entry_id_for_url(link), expected, "{link}");
         }
         assert_eq!(entry_id_for_url("https://www.instagram.com/someone/"), None);
+        assert_eq!(
+            entry_id_for_url("https://www.instagram.com/reels/audio/123/"),
+            None
+        );
         assert_eq!(entry_id_for_url("https://example.com/reel/EXAMPLE/"), None);
     }
 
