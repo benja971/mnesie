@@ -173,7 +173,12 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.ok(row.y > 0 && row.y + row.height <= 400, 'La ligne ouverte est visible');
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  await page.keyboard.press('Control+k');
+  // Le champ est prêt dès le raccourci : aucune lettre tapée ensuite n'est perdue.
+  const focused = await page.evaluate(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    return document.activeElement.id;
+  });
+  assert.equal(focused, 'query');
   await page.keyboard.type('le grand chiffre avec la courbe violette');
   assert.match(await page.locator('.result').first().innerText(), /une seule métrique/);
   await page.keyboard.press('Enter');
