@@ -99,7 +99,7 @@ try {
   await page.locator('.row').first().click();
   await page.locator('.card h2').waitFor();
   await screenshot('3-fiche');
-  await page.getByRole('link', { name: 'Voir sur Instagram' }).first().click();
+  await page.getByRole('link', { name: 'Voir sur Instagram' }).first().dispatchEvent('click');
   await until('Instagram ou le navigateur est devant', () => !isInFront());
   shell(`am start -W -n ${ACTIVITY}`);
   shell('input keyevent BACK');
