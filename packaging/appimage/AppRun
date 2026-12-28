@@ -58,7 +58,8 @@ install_app() {
     mv "$command.new" "$command"
   fi
   sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop" >"$entry"
-  cp "$app/$id.svg" "$icon"
+  # Remplace aussi une icône en lecture seule, comme le sont les fichiers de l'AppImage.
+  install -m644 "$app/$id.svg" "$icon"
   echo "Scriptor est installé : ouvre-le depuis le lanceur d'applications."
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
