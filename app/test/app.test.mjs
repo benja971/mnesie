@@ -164,7 +164,8 @@ test('le serveur local ne répond qu’à cet ordinateur', async () => {
 test('le PC : bibliothèque, recherche, inspirations, envois et note', async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await openPage(context, PC);
-  await page.getByRole('heading', { name: 'Bibliothèque' }).waitFor();
+  await page.getByRole('heading', { name: 'Bibliothèque', exact: true }).waitFor();
+  await page.locator('.row').first().waitFor();
   assert.equal(await page.locator('.row').count(), REELS.length);
   await page.locator('.row', { hasText: 'Kanban' }).click();
   await page.locator('.card h2', { hasText: 'Kanban' }).waitFor();
