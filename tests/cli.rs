@@ -3796,6 +3796,8 @@ fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
 
 fn remote_response(finish_reason: &str) -> String {
     let description = serde_json::json!({
+        "titre": "Bibliothèque de graphiques Nivo",
+        "theme": "Dashboard",
         "resume": "La Source présente une bibliothèque de graphiques.",
         "points_cles": ["Elle dessine des courbes."],
         "outils": ["Nivo"],
@@ -3878,6 +3880,15 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         })
         .collect::<Vec<_>>();
     files.sort();
+    let card: Value = serde_json::from_str(
+        &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+    )
+    .expect("Fiche JSON valide");
+    assert_eq!(
+        card["knowledge_core"]["title"],
+        "Bibliothèque de graphiques Nivo"
+    );
+    assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
     assert_eq!(
         files,
         ["content", "context.json", "manifest.json", "prompt.txt"]

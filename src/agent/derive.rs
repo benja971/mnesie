@@ -121,6 +121,10 @@ struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
     #[serde(default)]
     search_terms: Vec<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    theme: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -505,6 +509,13 @@ fn validate_knowledge_core(
         .any(|term| term.trim().is_empty())
     {
         return invalid_recipe_output("knowledge-card search terms must not be empty");
+    }
+    if [&knowledge_core.title, &knowledge_core.theme]
+        .into_iter()
+        .flatten()
+        .any(|label| label.trim().is_empty())
+    {
+        return invalid_recipe_output("knowledge-card title and theme must not be empty");
     }
     validate_coverage(
         knowledge_core.coverage,
