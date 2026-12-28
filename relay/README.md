@@ -135,6 +135,8 @@ Du téléphone au laptop :
 | `type` | Champs | Sens |
 | --- | --- | --- |
 | `share` | `text`, `shared_at` | Un reel ou une page web partagés. `text` est le texte reçu d'Android : le laptop prend le premier lien. Le `message_id` est l'identifiant de l'envoi |
+| `share_part` | `share_id`, `index`, `data` | Un morceau de fichier, 1 Mio au plus, en base64. `message_id` : `<share_id>-<index>` |
+| `share_file` | `name`, `mime`, `size`, `sha256`, `parts`, `shared_at` | Un PDF ou un texte partagé, 50 Mio au plus. Le `message_id` est l'identifiant de l'envoi. L'ordre d'arrivée des morceaux ne compte pas : le laptop les garde sur son disque avant d'en accuser réception, puis vérifie taille et empreinte |
 | `annotate` | `share_id` ou `record_id`, `note`, `theme`, `updated_at` | Note et thème d'un envoi ou d'une fiche. Un champ absent garde sa valeur, un champ vide l'efface |
 | `retry` | `share_id` | Relance un envoi en échec |
 | `resync` | aucun | Redemande toute la bibliothèque |
@@ -143,7 +145,7 @@ Du laptop au téléphone :
 
 | `type` | Champs | Sens |
 | --- | --- | --- |
-| `share_status` | `share_id`, `state`, `record_id`, `error`, `url`, `sent_at`, `updated_at` | État d'un envoi : `queued`, `running`, `done` ou `failed`. Chaque appareil reçoit aussi les envois des autres, sauf un lien refusé. `url` est vide pour un lien refusé |
+| `share_status` | `share_id`, `state`, `record_id`, `error`, `url`, `title`, `sent_at`, `updated_at` | État d'un envoi : `queued`, `running`, `done` ou `failed`. Chaque appareil reçoit aussi les envois des autres, sauf un lien refusé. `url` est vide pour un fichier ou un lien refusé. `title` est le nom du fichier |
 | `record` | `record_id`, `updated_at`, `record` | Crée ou remplace une fiche |
 | `thumbnail` | `record_id`, `updated_at`, `mime`, `data` | Miniature, en base64 |
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |

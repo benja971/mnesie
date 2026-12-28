@@ -19,6 +19,7 @@ use url::Url;
 
 use super::entries::{self, Entry, SharedSource};
 use super::sends::{self, Send, SendState};
+use super::shared_file::{self, Assembly, SharedFile};
 use super::{StructuredError, now_secs, print_json, repository_dir, sha256_bytes};
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
@@ -32,6 +33,8 @@ const ERROR_DELAY: Duration = Duration::from_secs(15);
 const REREAD_DELAY: Duration = Duration::from_mins(1);
 /// Délais avant de relancer une Capture qui échoue ou que l'arrêt du PC a coupée.
 const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
+/// Entrées envoyées en même temps à un appareil.
+const PARALLEL_DELIVERIES: usize = 8;
 /// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
 
@@ -91,6 +94,12 @@ enum FromPhone {
     Share {
         text: String,
     },
+    SharePart {
+        share_id: String,
+        index: usize,
+        data: String,
+    },
+    ShareFile(SharedFile),
     Retry {
         share_id: String,
     },
@@ -122,7 +131,10 @@ enum ShareState {
 #[derive(Debug, Serialize, Deserialize)]
 struct Share {
     phone: String,
+    /// Vide pour un fichier ou un lien refusé.
     url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<SharedFile>,
     /// Lien refusé, gardé sur ce PC pour comprendre pourquoi.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refused_link: Option<String>,
@@ -143,6 +155,42 @@ struct Share {
 }
 
 impl Share {
+    fn new(phone: &Phone) -> Self {
+        Self {
+            phone: phone.name.clone(),
+            url: String::new(),
+            file: None,
+            refused_link: None,
+            record_id: None,
+            note: None,
+            theme: None,
+            received_at: now_secs(),
+            state: ShareState::Queued,
+            error: None,
+            attempts: 0,
+            not_before: 0,
+            started_at: 0,
+        }
+    }
+
+    /// Ce que la Capture doit lire. `None` pour un refus, ou un fichier incomplet.
+    fn source(&self) -> Option<&str> {
+        self.file.as_ref().map_or_else(
+            || Some(self.url.as_str()).filter(|url| !url.is_empty()),
+            |file| file.path.as_deref(),
+        )
+    }
+
+    /// Un lien refusé ne concerne que l'appareil qui l'a envoyé.
+    const fn is_shown_everywhere(&self) -> bool {
+        self.file.is_some() || !self.url.is_empty()
+    }
+
+    fn refuse(&mut self, reason: &str) {
+        self.state = ShareState::Failed;
+        self.error = Some(reason.to_string());
+    }
+
     fn status(&self, id: &str) -> Value {
         json!({
             "share_id": id,
@@ -150,6 +198,7 @@ impl Share {
             "record_id": self.record_id,
             "error": self.error,
             "url": self.url,
+            "title": self.file.as_ref().map(|file| &file.name),
             "sent_at": self.received_at,
         })
     }
@@ -168,8 +217,9 @@ impl Share {
         }
     }
 
-    /// Reprend l'avancement du lot lancé pour ce lien.
-    fn follow(&mut self, send: &Send, now: u64) {
+    /// Reprend l'avancement du lot lancé pour ce lien. Rend `true` si la note
+    /// gardée vient d'être posée.
+    fn follow(&mut self, send: &Send, now: u64) -> bool {
         match send.state {
             SendState::Queued | SendState::Capturing | SendState::Describing => {
                 self.state = ShareState::Running;
@@ -178,7 +228,7 @@ impl Share {
                 self.state = ShareState::Done;
                 self.error = None;
                 self.record_id.clone_from(&send.entry_id);
-                self.annotate();
+                return self.annotate();
             }
             SendState::Failed if self.state == ShareState::Running => {
                 let failure = send.error.as_ref().map_or_else(
@@ -192,21 +242,24 @@ impl Share {
             }
             SendState::Failed => {}
         }
+        false
     }
 }
 
 impl Share {
     /// Pose la note et le thème gardés, une fois l'Entrée connue.
-    fn annotate(&mut self) {
+    fn annotate(&mut self) -> bool {
         let Some(record_id) = &self.record_id else {
-            return;
+            return false;
         };
         let (note, theme) = (self.note.take(), self.theme.take());
-        if (note.is_some() || theme.is_some())
-            && let Err(error) = entries::annotate(record_id, note.as_deref(), theme.as_deref())
-        {
+        if note.is_none() && theme.is_none() {
+            return false;
+        }
+        if let Err(error) = entries::annotate(record_id, note.as_deref(), theme.as_deref()) {
             eprintln!("note de {} ignorée : {error:#}", self.phone);
         }
+        true
     }
 }
 
@@ -314,6 +367,12 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
         published: None,
     };
     remove_stale_temporaries(&directory)?;
+    shared_file::remove_stale()?;
+    // Un arrêt a pu tomber entre le dernier morceau et la réunion du fichier.
+    let ids = sync.shares.keys().cloned().collect::<Vec<_>>();
+    for id in &ids {
+        sync.assemble(id)?;
+    }
     if command.once {
         return sync.exchange(Duration::ZERO);
     }
@@ -342,7 +401,9 @@ impl Sync {
     fn is_busy(&self) -> bool {
         self.shares.values().any(|share| {
             share.state == ShareState::Running
-                || (share.state == ShareState::Queued && share.not_before <= now_secs())
+                || (share.state == ShareState::Queued
+                    && share.source().is_some()
+                    && share.not_before <= now_secs())
         })
     }
 
@@ -364,8 +425,10 @@ impl Sync {
             return Ok(());
         }
         self.published = None;
-        let entries = entries::entries()?;
-        self.advance(&entries)?;
+        let mut entries = entries::entries()?;
+        if self.advance(&entries)? {
+            entries = entries::entries()?;
+        }
         let mut complete = true;
         for phone in relay::phones()? {
             complete &= self.update_phone(&phone, &entries)? == Delivery::Delivered;
@@ -431,11 +494,26 @@ impl Sync {
         };
         match content {
             FromPhone::Share { text } => self.receive_share(phone, &message.message_id, &text),
+            FromPhone::SharePart {
+                share_id,
+                index,
+                data,
+            } => {
+                if !self.shares.contains_key(&share_id) || self.awaits_parts(&share_id) {
+                    if shared_file::keep_part(&share_id, index, &data)? {
+                        self.assemble(&share_id)?;
+                    } else {
+                        eprintln!("morceau {} de {} ignoré", message.seq, phone.name);
+                    }
+                }
+                Ok(Outcome::Handled)
+            }
+            FromPhone::ShareFile(file) => self.receive_file(phone, &message.message_id, file),
             FromPhone::Retry { share_id } => {
                 if let Some(share) = self
                     .shares
                     .get_mut(&share_id)
-                    .filter(|share| share.state == ShareState::Failed && !share.url.is_empty())
+                    .filter(|share| share.state == ShareState::Failed && share.source().is_some())
                 {
                     share.state = ShareState::Queued;
                     share.error = None;
@@ -500,26 +578,75 @@ impl Sync {
         self.shares.insert(
             id.to_string(),
             Share {
-                phone: phone.name.clone(),
                 record_id: entries::entry_id_for_url(&url),
                 url,
                 refused_link: link.filter(|_| !supported).map(ToString::to_string),
-                received_at: now_secs(),
                 state: if supported {
                     ShareState::Queued
                 } else {
                     ShareState::Failed
                 },
                 error,
-                note: None,
-                theme: None,
-                attempts: 0,
-                not_before: 0,
-                started_at: 0,
+                ..Share::new(phone)
             },
         );
         self.save_shares()?;
         Ok(Outcome::Handled)
+    }
+
+    fn receive_file(&mut self, phone: &Phone, id: &str, mut file: SharedFile) -> Result<Outcome> {
+        if self.shares.contains_key(id) || !shared_file::is_valid_id(id) {
+            return Ok(Outcome::Handled);
+        }
+        let mut share = Share::new(phone);
+        let refusal = file.refusal();
+        // Le chemin vient de ce PC, jamais d'un appareil.
+        file.path = None;
+        share.file = Some(file);
+        if let Some(reason) = refusal {
+            share.refuse(reason);
+            shared_file::remove(id)?;
+        }
+        self.shares.insert(id.to_string(), share);
+        self.save_shares()?;
+        self.assemble(id)?;
+        Ok(Outcome::Handled)
+    }
+
+    fn awaits_parts(&self, id: &str) -> bool {
+        self.shares.get(id).is_some_and(|share| {
+            share.state == ShareState::Queued
+                && share.file.as_ref().is_some_and(|file| file.path.is_none())
+        })
+    }
+
+    /// Réunit un fichier dès que son annonce et tous ses morceaux sont là.
+    fn assemble(&mut self, id: &str) -> Result<()> {
+        if !self.awaits_parts(id) {
+            return Ok(());
+        }
+        let Some(share) = self.shares.get_mut(id) else {
+            return Ok(());
+        };
+        let Some(file) = share.file.as_mut() else {
+            return Ok(());
+        };
+        match file.assemble(id)? {
+            Assembly::Ready(path) => file.path = Some(path),
+            Assembly::Refused(reason) => {
+                share.refuse(reason);
+                shared_file::remove(id)?;
+            }
+            Assembly::Incomplete => {
+                let age = Duration::from_secs(now_secs().saturating_sub(share.received_at));
+                if age < shared_file::MAX_AGE {
+                    return Ok(());
+                }
+                share.refuse("Ce fichier n'est jamais arrivé en entier. Partage-le de nouveau.");
+                shared_file::remove(id)?;
+            }
+        }
+        self.save_shares()
     }
 
     fn save_shares(&self) -> Result<()> {
@@ -527,24 +654,28 @@ impl Sync {
     }
 
     /// Suit les Captures en cours, puis lance la prochaine. Une seule à la fois :
-    /// vingt liens reçus d'un coup ne saturent pas le PC.
-    fn advance(&mut self, entries: &[Entry]) -> Result<()> {
+    /// vingt liens reçus d'un coup ne saturent pas le PC. Rend `true` si une Entrée a
+    /// reçu la note gardée avec son Envoi.
+    fn advance(&mut self, entries: &[Entry]) -> Result<bool> {
         if self
             .shares
             .values()
-            .all(|share| share.state == ShareState::Done || share.url.is_empty())
+            .all(|share| share.state == ShareState::Done || share.source().is_none())
         {
-            return Ok(());
+            return Ok(false);
         }
         let now = now_secs();
+        let mut annotated = false;
         let sends = sends::list()?;
         for share in self.shares.values_mut() {
             if share.state != ShareState::Done
                 && share.attempts > 0
-                && let Some(send) = sends.iter().find(|send| send.url == share.url)
+                && let Some(send) = sends
+                    .iter()
+                    .find(|send| Some(send.source.as_str()) == share.source())
                 && share.started_at <= send.sent_at
             {
-                share.follow(send, now);
+                annotated |= share.follow(send, now);
             }
         }
         // Une Source déjà décrite n'est pas capturée de nouveau.
@@ -564,17 +695,34 @@ impl Sync {
             && let Some(share) = self
                 .shares
                 .values_mut()
-                .filter(|share| share.state == ShareState::Queued && share.not_before <= now)
+                .filter(|share| {
+                    share.state == ShareState::Queued
+                        && share.source().is_some()
+                        && share.not_before <= now
+                })
                 .min_by_key(|share| share.received_at)
         {
             share.attempts = share.attempts.saturating_add(1);
             share.started_at = now;
             share.state = ShareState::Running;
-            if let Err(error) = sends::start(&share.url) {
+            let started = match share.file.as_ref().and_then(|file| file.path.as_deref()) {
+                Some(path) => sends::start_file(path),
+                None => sends::start(&share.url),
+            };
+            if let Err(error) = started {
                 share.fail(format!("{error:#}"), now);
             }
         }
-        self.save_shares()
+        for (id, share) in &mut self.shares {
+            if share.state == ShareState::Done
+                && let Some(file) = share.file.as_mut()
+                && file.path.take().is_some()
+            {
+                shared_file::remove(id)?;
+            }
+        }
+        self.save_shares()?;
+        Ok(annotated)
     }
 
     fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
@@ -587,8 +735,7 @@ impl Sync {
         };
         let statuses = |outbox: &mut Outbox<'_>, done: bool| -> Result<Delivery> {
             for (id, share) in &self.shares {
-                // Un lien refusé ne concerne que l'appareil qui l'a envoyé.
-                if (share.phone == phone.name || !share.url.is_empty())
+                if (share.phone == phone.name || share.is_shown_everywhere())
                     && (share.state == ShareState::Done) == done
                     && outbox.status(id, share)? == Delivery::MailboxFull
                 {
@@ -705,8 +852,15 @@ impl Outbox<'_> {
         if entries.is_empty() {
             return Ok(Delivery::Delivered);
         }
-        for entry in entries {
-            if self.entry(entry)? == Delivery::MailboxFull {
+        let changed = entries
+            .iter()
+            .map(|entry| self.parcel(entry))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        for parcels in changed.chunks(PARALLEL_DELIVERIES) {
+            if self.deliver_together(parcels)? == Delivery::MailboxFull {
                 return Ok(Delivery::MailboxFull);
             }
         }
@@ -740,36 +894,90 @@ impl Outbox<'_> {
         Ok(Delivery::Delivered)
     }
 
-    fn entry(&mut self, entry: &Entry) -> Result<Delivery> {
+    /// Ce que l'appareil n'a pas encore de cette Entrée. `None` s'il est à jour.
+    fn parcel<'a>(&self, entry: &'a Entry) -> Result<Option<Parcel<'a>>> {
         let record = serde_json::to_value(entry).context("serializing Library Entry")?;
         let digest = sha256_bytes(record.to_string().as_bytes());
-        if self.sent.records.get(&entry.id) != Some(&digest) {
+        let record =
+            (self.sent.records.get(&entry.id) != Some(&digest)).then_some((record, digest));
+        let needs_thumbnail = self.sent.thumbnails.get(&entry.id) != Some(&entry.capture_id);
+        Ok((record.is_some() || needs_thumbnail).then_some(Parcel {
+            entry,
+            record,
+            needs_thumbnail,
+        }))
+    }
+
+    /// Envoie plusieurs Entrées à la fois : un premier envoi compte des centaines de
+    /// messages. Ce qui est arrivé est noté même si une autre Entrée échoue.
+    // Sans `collect`, chaque envoi attendrait la fin du précédent.
+    #[allow(clippy::needless_collect)]
+    fn deliver_together(&mut self, parcels: &[Parcel<'_>]) -> Result<Delivery> {
+        let outbox = &*self;
+        let results = thread::scope(|scope| {
+            let workers = parcels
+                .iter()
+                .map(|parcel| scope.spawn(move || outbox.deliver_parcel(parcel)))
+                .collect::<Vec<_>>();
+            workers
+                .into_iter()
+                .map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow!("a delivery stopped unexpectedly")))
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut outcome = Ok(Delivery::Delivered);
+        for (parcel, result) in parcels.iter().zip(results) {
+            match result {
+                Ok(Delivery::Delivered) => {
+                    let id = &parcel.entry.id;
+                    if let Some((_, digest)) = &parcel.record {
+                        self.sent.records.insert(id.clone(), digest.clone());
+                    }
+                    if parcel.needs_thumbnail {
+                        self.sent
+                            .thumbnails
+                            .insert(id.clone(), parcel.entry.capture_id.clone());
+                    }
+                }
+                other => outcome = other,
+            }
+        }
+        self.save()?;
+        outcome
+    }
+
+    fn deliver_parcel(&self, parcel: &Parcel<'_>) -> Result<Delivery> {
+        let entry = parcel.entry;
+        if let Some((record, _)) = &parcel.record {
             let message = json!({"record_id": entry.id, "record": record});
             if self.deliver("record", message)? == Delivery::MailboxFull {
                 return Ok(Delivery::MailboxFull);
             }
-            self.sent.records.insert(entry.id.clone(), digest);
-            self.save()?;
         }
-        if self.sent.thumbnails.get(&entry.id) != Some(&entry.capture_id) {
-            match thumbnail(entry) {
-                Ok(Some(data)) => {
-                    let message =
-                        json!({"record_id": entry.id, "mime": "image/jpeg", "data": data});
-                    if self.deliver("thumbnail", message)? == Delivery::MailboxFull {
-                        return Ok(Delivery::MailboxFull);
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => eprintln!("miniature de {} absente : {error:#}", entry.id),
+        if !parcel.needs_thumbnail {
+            return Ok(Delivery::Delivered);
+        }
+        match thumbnail(entry) {
+            Ok(Some(data)) => {
+                let message = json!({"record_id": entry.id, "mime": "image/jpeg", "data": data});
+                return self.deliver("thumbnail", message);
             }
-            self.sent
-                .thumbnails
-                .insert(entry.id.clone(), entry.capture_id.clone());
-            self.save()?;
+            Ok(None) => {}
+            Err(error) => eprintln!("miniature de {} absente : {error:#}", entry.id),
         }
         Ok(Delivery::Delivered)
     }
+}
+
+/// Une Entrée à envoyer, en tout ou partie.
+struct Parcel<'a> {
+    entry: &'a Entry,
+    /// La fiche et son empreinte, si elle a changé.
+    record: Option<(Value, String)>,
+    needs_thumbnail: bool,
 }
 
 fn thumbnail(entry: &Entry) -> Result<Option<String>> {

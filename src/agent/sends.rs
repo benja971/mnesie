@@ -16,12 +16,19 @@ use super::{
 use crate::config::Config;
 
 const CAPTURE_POLICY: &str = "safe-web@1";
+const FILE_CAPTURE_POLICY: &str = "safe-local@1";
 const MAX_SENDS: usize = 100;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Send {
     job_id: String,
-    pub(super) url: String,
+    /// Source du lot : une adresse, ou le chemin d'un fichier partagé.
+    #[serde(skip)]
+    pub(super) source: String,
+    /// `None` pour un fichier.
+    url: Option<String>,
+    /// Nom d'un fichier.
+    title: Option<String>,
     pub(super) state: SendState,
     pub(super) entry_id: Option<String>,
     capture_id: Option<String>,
@@ -75,9 +82,14 @@ fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
         }
         None => running(batch, source, jobs),
     };
+    let path = Path::new(source).is_absolute().then(|| Path::new(source));
     Send {
         job_id: batch.id.clone(),
-        url: source.to_string(),
+        source: source.to_string(),
+        url: path.is_none().then(|| source.to_string()),
+        title: path
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned()),
         state,
         entry_id: entries::entry_id_for_send(source, capture_id.as_deref()),
         capture_id,
@@ -138,8 +150,6 @@ fn current_job(path: &Path) -> Result<Job> {
 }
 
 /// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré.
-/// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
-/// peut donc s'arrêter sans l'interrompre.
 pub(super) fn start(url: &str) -> Result<()> {
     let source = entries::shared_source(url)
         .map_err(anyhow::Error::msg)?
@@ -149,9 +159,26 @@ pub(super) fn start(url: &str) -> Result<()> {
     } else {
         (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
     };
+    launch(&source, CAPTURE_POLICY, provider, policy)
+}
+
+/// Confie un fichier partagé. Son texte reste sur ce PC : il n'est pas envoyé au
+/// modèle distant, car il peut être personnel.
+pub(super) fn start_file(path: &str) -> Result<()> {
+    launch(
+        path,
+        FILE_CAPTURE_POLICY,
+        LOCAL_DERIVE_PROVIDER,
+        POLICY_NAME,
+    )
+}
+
+/// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
+/// peut donc s'arrêter sans l'interrompre.
+fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
     let output = Command::new(std::env::current_exe().context("resolving current executable")?)
-        .args(["knowledge", "batch", "--source", &source])
-        .args(["--capture-policy", CAPTURE_POLICY])
+        .args(["knowledge", "batch", "--source", source])
+        .args(["--capture-policy", capture_policy])
         .args(["--derive-policy", policy])
         .args(["--recipe", "knowledge-card", "--provider", provider])
         .stdin(Stdio::null())

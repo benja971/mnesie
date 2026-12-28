@@ -12,7 +12,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Manifest,
+    ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
     is_metadata_only_statement, is_not_found, knowledge_card_records, knowledge_source_identity,
     knowledge_statement_content, knowledge_tokens, library, list_manifests, now_secs, read_json,
@@ -31,6 +31,8 @@ const OTHER_THEME: &str = "Autre";
 pub(super) const PRIVATE_ADDRESS: &str = "Cette adresse n'est pas publique.";
 const MAX_TITLE_CHARS: usize = 90;
 const MAX_TEXT_CHARS: usize = 50_000;
+/// Une fiche doit tenir dans un message du Relais.
+const MAX_STATEMENTS: usize = 400;
 const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
 const PLAIN_FRAME_RATIO: u64 = 4;
@@ -41,10 +43,13 @@ pub(super) struct Entry {
     /// Stable d'une recapture à l'autre : vient de l'Identité logique de Source.
     pub(super) id: String,
     pub(super) capture_id: String,
-    url: String,
+    /// `None` pour un fichier partagé.
+    url: Option<String>,
     kind: Kind,
     /// Domaine d'une page web, sans `www.`.
     site: Option<String>,
+    file_name: Option<String>,
+    page_count: Option<u32>,
     platform: Option<String>,
     author: Option<String>,
     handle: Option<String>,
@@ -62,7 +67,7 @@ pub(super) struct Entry {
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
-    /// Texte lu dans une page web, coupé à `MAX_TEXT_CHARS`.
+    /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
     text: Option<String>,
     duration_secs: Option<f64>,
     media: Vec<Media>,
@@ -80,6 +85,25 @@ pub(super) struct Entry {
 enum Kind {
     Reel,
     Page,
+    Pdf,
+    Text,
+}
+
+impl Kind {
+    fn of(manifest: &Manifest) -> Self {
+        if let Some(remote) = &manifest.remote_provenance {
+            return if remote.platform.is_some() {
+                Self::Reel
+            } else {
+                Self::Page
+            };
+        }
+        match manifest.proof.mime.as_str() {
+            "application/pdf" => Self::Pdf,
+            "text/plain" => Self::Text,
+            _ => Self::Reel,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -187,15 +211,38 @@ fn entry(
     let summary = described("description-resume");
     let visual = described("description-visuel");
     let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
-    let text = extraction_text(&directory, manifest, |id| id == "extraction-markdown")?
-        .map(|text| text.chars().take(MAX_TEXT_CHARS).collect::<String>());
-    let url = remote
-        .and_then(|remote| remote.canonical_url.clone())
-        .unwrap_or_else(|| manifest.source.locator.clone());
+    let kind = Kind::of(manifest);
+    let text = if kind == Kind::Text {
+        let path = derive::artifact_path(&directory, &artifact_from_proof(&manifest.proof))?;
+        let content = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        Some(String::from_utf8_lossy(&content).trim().to_string())
+    } else {
+        extraction_text(&directory, manifest, |id| {
+            matches!(id, "extraction-markdown" | "extraction-pdf-text")
+        })?
+    }
+    .map(|text| text.chars().take(MAX_TEXT_CHARS).collect::<String>());
+    let file_name = matches!(kind, Kind::Pdf | Kind::Text)
+        .then(|| Path::new(&manifest.source.locator).file_name())
+        .flatten()
+        .map(|name| name.to_string_lossy().into_owned());
+    let page_count = manifest
+        .extractions
+        .iter()
+        .find_map(|extraction| match extraction.locator {
+            Some(Locator::PdfPages { last_page, .. }) => Some(last_page),
+            _ => None,
+        });
+    let url = file_name.is_none().then(|| {
+        remote
+            .and_then(|remote| remote.canonical_url.clone())
+            .unwrap_or_else(|| manifest.source.locator.clone())
+    });
     let platform = remote.and_then(|remote| remote.platform.clone());
-    let site = Url::parse(&url)
-        .ok()
-        .filter(|_| platform.is_none())
+    let site = url
+        .as_deref()
+        .filter(|_| kind == Kind::Page)
+        .and_then(|url| Url::parse(url).ok())
         .and_then(|url| url.host_str().map(ToString::to_string))
         .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_string());
     let author = remote.and_then(|remote| remote.author.clone());
@@ -205,6 +252,10 @@ fn entry(
         .filter(|title| !title.trim().is_empty())
         .or_else(|| summary.as_deref().and_then(title_from))
         .or_else(|| caption.as_deref().and_then(title_from))
+        .or_else(|| {
+            let stem = Path::new(file_name.as_deref()?).file_stem()?;
+            Some(stem.to_string_lossy().into_owned())
+        })
         .or_else(|| title_from(text.as_deref()?.trim_start_matches(['#', ' '])))
         .or_else(|| author.as_ref().map(|author| format!("Post de {author}")))
         .unwrap_or_else(|| manifest.source.locator.clone());
@@ -228,12 +279,10 @@ fn entry(
         id,
         capture_id: manifest.capture_id.clone(),
         url,
-        kind: if site.is_some() {
-            Kind::Page
-        } else {
-            Kind::Reel
-        },
+        kind,
         site,
+        file_name,
+        page_count,
         platform,
         author,
         handle,
@@ -261,6 +310,7 @@ fn entry(
         statements: cards
             .iter()
             .flat_map(|card| &card.statements)
+            .take(MAX_STATEMENTS)
             .filter(|statement| {
                 !is_metadata_only_statement(&statement.text)
                     && !knowledge_tokens(&statement.text).is_empty()
@@ -418,7 +468,10 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
         Origin::Transcript
     } else if artifact_id.ends_with("-ocr") {
         Origin::Screen
-    } else if artifact_id == "extraction-markdown" {
+    } else if artifact_id == "extraction-markdown"
+        || artifact_id == "extraction-pdf-text"
+        || artifact_id == "proof-source"
+    {
         Origin::Text
     } else {
         Origin::Other
@@ -513,7 +566,11 @@ fn inferred_theme(texts: &[&str]) -> &'static str {
 fn media(manifest: &Manifest) -> Vec<Media> {
     std::iter::once(&manifest.proof)
         .chain(&manifest.artifacts)
-        .filter(|proof| proof.mime.starts_with("video/") || proof.mime.starts_with("image/"))
+        .filter(|proof| {
+            proof.mime.starts_with("video/")
+                || proof.mime.starts_with("image/")
+                || matches!(Kind::of(manifest), Kind::Pdf | Kind::Text)
+        })
         .map(|proof| Media {
             artifact_id: proof.artifact_id.clone(),
             mime: proof.mime.clone(),
@@ -582,7 +639,7 @@ fn platform_duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
 fn thumbnail_source(manifest: &Manifest) -> Option<ArtifactMetadata> {
     let image = std::iter::once(&manifest.proof)
         .chain(&manifest.artifacts)
-        .find(|proof| proof.mime.starts_with("image/"))
+        .find(|proof| proof.mime.starts_with("image/") || proof.mime == "application/pdf")
         .map(artifact_from_proof);
     image.or_else(|| cover_frame(&manifest.extractions).map(artifact_from_extraction))
 }
@@ -616,19 +673,41 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
         return Ok(Some(path));
     }
     let temporary = cache.join(format!(".{}.jpg", unique_id()));
-    let output = Command::new("ffmpeg")
-        .args(["-nostdin", "-v", "error", "-y", "-i"])
-        .arg(derive::artifact_path(&directory, &source)?)
-        .args(["-vf", &format!("scale='min({THUMBNAIL_WIDTH},iw)':-2")])
-        .args(["-frames:v", "1", "-q:v", "4"])
-        .arg(&temporary)
-        .stdin(Stdio::null())
-        .output()
-        .context("launching ffmpeg")?;
+    let original = derive::artifact_path(&directory, &source)?;
+    let output = if source.mime == "application/pdf" {
+        // `pdftoppm` ajoute lui-même `.jpg`.
+        Command::new("pdftoppm")
+            .args([
+                "-jpeg",
+                "-singlefile",
+                "-f",
+                "1",
+                "-l",
+                "1",
+                "-scale-to-y",
+                "-1",
+            ])
+            .args(["-scale-to-x", &THUMBNAIL_WIDTH.to_string()])
+            .arg(&original)
+            .arg(temporary.with_extension(""))
+            .stdin(Stdio::null())
+            .output()
+            .context("launching pdftoppm")?
+    } else {
+        Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-i"])
+            .arg(&original)
+            .args(["-vf", &format!("scale='min({THUMBNAIL_WIDTH},iw)':-2")])
+            .args(["-frames:v", "1", "-q:v", "4"])
+            .arg(&temporary)
+            .stdin(Stdio::null())
+            .output()
+            .context("launching ffmpeg")?
+    };
     if !output.status.success() {
         drop(fs::remove_file(&temporary));
         bail!(
-            "ffmpeg could not prepare the thumbnail: {}",
+            "the thumbnail could not be prepared: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }

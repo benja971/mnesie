@@ -6338,6 +6338,145 @@ fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
     );
 }
 
+/// Partage un fichier comme l'app : ses morceaux, puis son annonce.
+fn share_file(
+    env: &TestEnv,
+    phone: &TestPhone,
+    id: &str,
+    (name, mime): (&str, &str),
+    parts: &[&[u8]],
+) {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    for (index, part) in parts.iter().enumerate().rev() {
+        phone.send(
+            env,
+            &format!("{id}-{index}"),
+            &json!({"v": 1, "type": "share_part", "share_id": id, "index": index, "data": STANDARD.encode(part)}),
+        );
+    }
+    let content = parts.concat();
+    phone.send(
+        env,
+        id,
+        &json!({
+            "v": 1, "type": "share_file", "name": name, "mime": mime,
+            "size": content.len(), "sha256": format!("{:x}", Sha256::digest(&content)),
+            "parts": parts.len(), "path": "/etc/passwd",
+        }),
+    );
+}
+
+#[test]
+fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
+    let env = TestEnv::new("sync-file");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    // Un modèle distant est configuré, mais un fichier ne lui est jamais confié.
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let previous = fs::read_to_string(&config).expect("configuration");
+    fs::write(
+        &config,
+        format!("[remote_derive]\nbase_url = \"https://127.0.0.1:1\"\nmodel = \"m\"\napi_key_file = \"/absent\"\n{previous}"),
+    )
+    .expect("configuration");
+
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "pour Lille"}),
+    );
+    let filler = "remplissage ".repeat(400);
+    let end = "La clé du garage est sous le pot bleu.";
+    share_file(
+        &env,
+        &phone,
+        "envoi-1",
+        ("Notes ../maison.md", "text/markdown"),
+        &[b"# Maison\n\n", filler.as_bytes(), end.as_bytes()],
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("état");
+    assert_eq!(status["title"], "Notes ../maison.md");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "text");
+    assert_eq!(record["url"], Value::Null);
+    assert_eq!(record["file_name"], "maison.md");
+    assert_eq!(record["title"], "maison");
+    assert_eq!(record["note"], "pour Lille");
+    assert_eq!(record["described"], false);
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .any(|statement| statement["origin"] == "text"
+                && statement["text"]
+                    .as_str()
+                    .expect("texte")
+                    .contains("pot bleu")),
+        "la fin du texte se cherche aussi"
+    );
+    assert!(
+        !env.xdg_data.join("scriptor/relay/files/envoi-1").exists(),
+        "les morceaux reçus sont effacés"
+    );
+    assert!(phone.receive().is_empty());
+}
+
+#[test]
+fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
+    let env = TestEnv::new("sync-file-refused");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    share_file(
+        &env,
+        &phone,
+        "faux-pdf",
+        ("faux.pdf", "application/pdf"),
+        &[b"<script>"],
+    );
+    let received = sync_until(&env, &phone, "faux-pdf", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Ce fichier n'est pas un PDF lisible."
+    );
+    share_file(&env, &phone, "zip", ("a.zip", "application/zip"), &[b"PK"]);
+    let received = sync_until(&env, &phone, "zip", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("pas ce type de fichier")
+    );
+
+    // Il manque un morceau : l'Envoi attend, sans rien lancer.
+    phone.send(
+        &env,
+        "partiel",
+        &json!({"v": 1, "type": "share_file", "name": "a.txt", "mime": "text/plain", "size": 9, "sha256": "0", "parts": 1}),
+    );
+    sync_until(&env, &phone, "partiel", "queued");
+    phone.send(
+        &env,
+        "partiel-0",
+        &json!({"v": 1, "type": "share_part", "share_id": "partiel", "index": 0, "data": "YXV0cmU="}),
+    );
+    let received = sync_until(&env, &phone, "partiel", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("abîmé")
+    );
+    let files = env.xdg_data.join("scriptor/relay/files");
+    let left = fs::read_dir(files).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "rien ne reste d'un fichier refusé");
+}
+
 #[test]
 fn a_failed_capture_is_retried_before_the_phone_hears_of_a_failure() {
     let env = instagram_env("sync-failure");

@@ -43,6 +43,7 @@ mod mcp;
 mod publication;
 mod sends;
 mod serve;
+mod shared_file;
 mod social_capture;
 mod sync;
 mod web_capture;

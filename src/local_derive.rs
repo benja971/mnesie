@@ -7,6 +7,9 @@ use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+const PASSAGE_CHARS: usize = 1_000;
+const MAX_PASSAGES: usize = 200;
+
 #[derive(Parser)]
 pub struct Cli {
     #[arg(long)]
@@ -133,7 +136,18 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
         {
             continue;
         }
-        if let Some(text) = text.as_deref().and_then(text_excerpt) {
+        if is_document_text(input) {
+            let passages = text.as_deref().map(passages).unwrap_or_default();
+            if publish_passages(
+                &input.reference,
+                passages,
+                id,
+                &mut coverage,
+                &mut statements,
+            )? {
+                continue;
+            }
+        } else if let Some(text) = text.as_deref().and_then(text_excerpt) {
             coverage.push(json!({
                 "reference": input.reference,
                 "state": "examined",
@@ -219,6 +233,11 @@ pub fn is_page_text(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id == "extraction-markdown")
 }
 
+fn is_document_text(input: &Input) -> bool {
+    is_page_text(input)
+        || artifact_id(input).is_some_and(|id| matches!(id, "proof-source" | "extraction-pdf-text"))
+}
+
 pub fn is_ocr(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id.ends_with("-ocr"))
 }
@@ -248,6 +267,17 @@ fn publish_caption(
     statements: &mut Vec<Value>,
 ) -> Result<bool> {
     let excerpts = text.map(caption_excerpts).unwrap_or_default();
+    publish_passages(reference, excerpts, id, coverage, statements)
+}
+
+/// Un Énoncé par passage. Rend `false` s'il n'y a aucun texte.
+fn publish_passages(
+    reference: &Value,
+    excerpts: Vec<String>,
+    id: usize,
+    coverage: &mut Vec<Value>,
+    statements: &mut Vec<Value>,
+) -> Result<bool> {
     if excerpts.is_empty() {
         return Ok(false);
     }
@@ -268,6 +298,37 @@ fn publish_caption(
         }));
     }
     Ok(true)
+}
+
+/// Texte d'un document ou d'une page, coupé en passages : sans eux, la recherche ne
+/// trouverait que le début d'un long texte.
+fn passages(text: &str) -> Vec<String> {
+    let mut passages = Vec::new();
+    let mut passage = String::new();
+    let mut length = 0_usize;
+    for word in text.split_whitespace() {
+        // Un mot sans fin, comme une image encodée, ne se cherche pas.
+        let size = word.chars().count().saturating_add(1);
+        if size > PASSAGE_CHARS {
+            continue;
+        }
+        if length.saturating_add(size) > PASSAGE_CHARS {
+            passages.push(std::mem::take(&mut passage));
+            length = 0;
+            if passages.len() == MAX_PASSAGES {
+                return passages;
+            }
+        }
+        if !passage.is_empty() {
+            passage.push(' ');
+        }
+        passage.push_str(word);
+        length = length.saturating_add(size);
+    }
+    if !passage.is_empty() {
+        passages.push(passage);
+    }
+    passages
 }
 
 fn caption_excerpts(text: &str) -> Vec<String> {
@@ -298,7 +359,20 @@ fn push_paragraph(excerpts: &mut Vec<String>, paragraph: &mut Vec<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::caption_excerpts;
+    use super::{MAX_PASSAGES, PASSAGE_CHARS, caption_excerpts, passages};
+
+    #[test]
+    fn a_long_text_is_cut_into_bounded_passages_that_keep_every_word() {
+        let text = (0..2_000).map(|n| format!("mot{n}")).collect::<Vec<_>>();
+        let cut = passages(&text.join("\n"));
+        assert!(cut.len() > 1);
+        assert!(cut.iter().all(|one| one.chars().count() <= PASSAGE_CHARS));
+        assert_eq!(cut.join(" "), text.join(" "));
+
+        assert_eq!(passages(&"mot ".repeat(400_000)).len(), MAX_PASSAGES);
+        assert!(passages(&"x".repeat(5_000)).is_empty());
+        assert!(passages(" \n ").is_empty());
+    }
 
     #[test]
     fn caption_excerpts_keep_paragraphs_and_bullets_atomic() {

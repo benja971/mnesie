@@ -303,6 +303,11 @@ impl Client {
         match self.call("PUT", &path, body, Duration::ZERO)?.0 {
             200 | 201 => Ok(Delivery::Delivered),
             507 => Ok(Delivery::MailboxFull),
+            // Un message trop gros le restera : il ne doit pas bloquer les suivants.
+            413 => {
+                eprintln!("message trop gros pour {}, ignoré", phone.name);
+                Ok(Delivery::Delivered)
+            }
             status => bail!("sending to phone {} returned {status}", phone.name),
         }
     }
