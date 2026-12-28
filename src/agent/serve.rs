@@ -71,6 +71,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/relay.js"),
     ),
     (
+        "/motion.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/motion.js"),
+    ),
+    (
         "/scan.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/scan.js"),

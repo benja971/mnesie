@@ -6083,6 +6083,7 @@ fn start_relay(env: &TestEnv) -> RunningRelay {
 
 /// Un téléphone appairé, qui parle au Relais comme l'app.
 struct TestPhone {
+    name: String,
     url: String,
     token: String,
     cipher: aes_gcm::Aes256Gcm,
@@ -6090,12 +6091,16 @@ struct TestPhone {
 
 impl TestPhone {
     fn pair(env: &TestEnv) -> Self {
+        Self::pair_as(env, PHONE)
+    }
+
+    fn pair_as(env: &TestEnv, name: &str) -> Self {
         use aes_gcm::KeyInit;
         use base64::Engine;
 
         let output = env
             .command()
-            .args(["phone", "pair", PHONE])
+            .args(["device", "pair", name])
             .assert()
             .success()
             .get_output()
@@ -6108,11 +6113,12 @@ impl TestPhone {
             .expect("lien d'appairage");
         let (url, secret) = link.split_once("/#pair=v1.").expect("lien v1");
         let parts = secret.split('.').collect::<Vec<_>>();
-        assert_eq!(parts[0], PHONE);
+        assert_eq!(parts[0], name);
         let key = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(parts[2])
             .expect("clé en base64url");
         Self {
+            name: name.to_string(),
             url: url.to_string(),
             token: parts[1].to_string(),
             cipher: aes_gcm::Aes256Gcm::new_from_slice(&key).expect("clé de 32 octets"),
@@ -6147,7 +6153,7 @@ impl TestPhone {
                 &nonce.into(),
                 Payload {
                     msg: message.to_string().as_bytes(),
-                    aad: format!("{PHONE}\nlaptop\n{id}").as_bytes(),
+                    aad: format!("{}\nlaptop\n{id}", self.name).as_bytes(),
                 },
             )
             .expect("chiffrement");
@@ -6176,7 +6182,7 @@ impl TestPhone {
                         &nonce.into(),
                         Payload {
                             msg: &envelope[16..],
-                            aad: format!("laptop\n{PHONE}\n{id}").as_bytes(),
+                            aad: format!("laptop\n{}\n{id}", self.name).as_bytes(),
                         },
                     )
                     .expect("déchiffrement");
@@ -6328,11 +6334,11 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
         assert_eq!(mode & 0o777, 0o600, "{file}");
     }
     env.command()
-        .args(["phone", "pair", PHONE])
+        .args(["device", "pair", PHONE])
         .assert()
         .stdout(predicate::str::contains("already paired"));
     env.command()
-        .args(["phone", "revoke", PHONE])
+        .args(["device", "revoke", PHONE])
         .assert()
         .success();
     let refused = std::process::Command::new("curl")
@@ -6342,4 +6348,59 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
         .output()
         .expect("curl");
     assert_eq!(refused.stdout, b"401");
+}
+
+#[test]
+fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
+    let env = instagram_env("sync-two-devices");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let browser = TestPhone::pair_as(&env, "navigateur");
+    assert_ne!(phone.token, browser.token);
+    env.command()
+        .args(["phone", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(PHONE).and(predicate::str::contains("navigateur")));
+
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/"}),
+    );
+    sync_until(&env, &phone, "envoi-1", "done");
+    // Déchiffrés avec la clé du navigateur, qui suit aussi l'Envoi du téléphone.
+    let received = browser.receive();
+    assert!(!of_type(&received, "record").is_empty());
+    let statuses = of_type(&received, "share_status");
+    let status = statuses.last().expect("état de l'Envoi");
+    assert_eq!(status["share_id"], "envoi-1");
+    assert_eq!(status["state"], "done");
+    assert_eq!(status["url"], "https://www.instagram.com/p/post-1/");
+    assert!(status["sent_at"].is_u64());
+
+    let record = of_type(&received, "record")[0]["record_id"].clone();
+    phone.send(
+        &env,
+        "envoi-2",
+        &json!({"v": 1, "type": "share", "text": "https://example.com/reel/refuse/"}),
+    );
+    sync_until(&env, &phone, "envoi-2", "failed");
+    assert!(of_type(&browser.receive(), "share_status").is_empty());
+
+    env.command()
+        .args(["device", "revoke", "navigateur"])
+        .assert()
+        .success();
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "record_id": record, "note": "encore là"}),
+    );
+    sync_once(&env);
+    let received = phone.receive();
+    assert_eq!(
+        of_type(&received, "record")[0]["record"]["note"],
+        "encore là"
+    );
 }

@@ -143,13 +143,14 @@ Du laptop au téléphone :
 
 | `type` | Champs | Sens |
 | --- | --- | --- |
-| `share_status` | `share_id`, `state`, `record_id`, `error`, `updated_at` | État d'un envoi : `queued`, `running`, `done` ou `failed` |
+| `share_status` | `share_id`, `state`, `record_id`, `error`, `url`, `sent_at`, `updated_at` | État d'un envoi : `queued`, `running`, `done` ou `failed`. Chaque appareil reçoit aussi les envois des autres, sauf un lien refusé. `url` est vide pour un lien refusé |
 | `record` | `record_id`, `updated_at`, `record` | Crée ou remplace une fiche |
 | `thumbnail` | `record_id`, `updated_at`, `mime`, `data` | Miniature, en base64 |
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 
-Les dates sont en RFC 3339, UTC. Les champs `note`, `theme`, `record_id` et
+Les dates sont en RFC 3339, UTC, sauf `sent_at`, en secondes Unix. Les champs
+`note`, `theme`, `record_id` et
 `error` peuvent manquer. Le téléphone ignore un message plus ancien que
 l'état qu'il connaît, d'après `updated_at` : l'ordre d'arrivée ne compte donc
 pas.
@@ -176,8 +177,10 @@ token_file = "/home/<nom>/.config/scriptor/relay.token"
 
 - `scriptor sync` reçoit les partages, lance leur capture et tient les téléphones
   à jour. Il doit tourner en permanence, dans un service utilisateur.
-- `scriptor phone pair <nom>` affiche le QR code. `phone list` et `phone revoke`
-  gèrent les téléphones appairés.
+- `scriptor device pair <nom>` affiche un QR code pour un téléphone, et le même
+  lien à ouvrir dans un navigateur de PC. `device list` et `device revoke`
+  gèrent les appareils appairés. Chacun a sa boîte, son jeton et sa clé :
+  en couper un ne touche pas les autres. `scriptor phone` reste accepté.
 
 Un partage est écrit sur le disque du laptop avant son accusé de réception. Une
 capture échouée ou coupée par l'arrêt du PC est relancée après 1 minute, puis

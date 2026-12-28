@@ -97,10 +97,11 @@ enum AgentCommand {
     Mcp,
     /// Sert l'app Scriptor sur ce PC seulement.
     Serve(serve::ServeCommand),
-    /// Échange avec les téléphones appairés, par le Relais.
+    /// Échange avec les appareils appairés, par le Relais.
     Sync(sync::SyncCommand),
-    /// Gère les téléphones appairés.
-    Phone(sync::PhoneCommand),
+    /// Gère les téléphones et les navigateurs appairés.
+    #[command(alias = "phone")]
+    Device(sync::DeviceCommand),
     #[command(name = "capture-worker", hide = true)]
     CaptureWorker {
         #[arg(long)]
@@ -939,7 +940,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         AgentCommand::Mcp => return mcp::serve(),
         // Un service lit l'échec dans son code de sortie et ses journaux.
         AgentCommand::Sync(command) => return sync::run(&command),
-        AgentCommand::Phone(command) => sync::run_phone(&command),
+        AgentCommand::Device(command) => sync::run_device(&command),
         AgentCommand::Capture(command) => run_capture_command(command),
         AgentCommand::Knowledge(command) => run_knowledge_command(command),
         AgentCommand::Derive(command) => run_derive_command(command),

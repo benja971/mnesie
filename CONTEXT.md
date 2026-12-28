@@ -202,7 +202,7 @@ L’exécution persistante d’une Capture ou d’un Dérivé. Il expose son ét
 ses erreurs structurées.
 
 **Appareil**:
-Le laptop ou un téléphone appairé, avec son jeton et sa boîte de réception sur
+Le laptop, ou un téléphone ou un navigateur appairé, avec son jeton et sa boîte de réception sur
 le Relais.
 
 **Relais**:

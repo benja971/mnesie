@@ -315,11 +315,11 @@ impl Client {
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '-')
         {
-            bail!("a phone name contains 1 to {MAX_NAME_CHARS} ASCII letters, digits or hyphens");
+            bail!("a device name contains 1 to {MAX_NAME_CHARS} ASCII letters, digits or hyphens");
         }
         let mut phones = phones()?;
         if phones.iter().any(|phone| phone.name == name) {
-            bail!("phone {name} is already paired: revoke it first");
+            bail!("device {name} is already paired: revoke it first");
         }
         let token = URL_SAFE_NO_PAD.encode(random_bytes::<32>()?);
         let key = Key::generate()?;
@@ -328,7 +328,7 @@ impl Client {
         let body = Some(("application/json", body.as_bytes()));
         match self.call("PUT", &path, body, Duration::ZERO)?.0 {
             201 => {}
-            409 => bail!("the relay already knows a phone named {name}: revoke it first"),
+            409 => bail!("the relay already knows a device named {name}: revoke it first"),
             status => bail!("pairing returned {status}"),
         }
         forget_phone_state(name)?;
@@ -357,7 +357,7 @@ impl Client {
         let paired = phones.len();
         phones.retain(|phone| phone.name != name);
         if !known_by_relay && phones.len() == paired {
-            bail!("no phone named {name}");
+            bail!("no device named {name}");
         }
         write_private(&phones_path()?, &phones)?;
         forget_phone_state(name)

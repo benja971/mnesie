@@ -1,6 +1,8 @@
 import { h, icon, progress } from './dom.js';
 import { isLaptop, openLaptop } from './laptop.js';
+import { closeSearch, isMoving, markerOf, openSearch, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
+import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
 
@@ -39,6 +41,9 @@ const SEND_STATES = {
 const LOADING = 'Lecture de la bibliothèque…';
 
 const compact = matchMedia('(max-width: 820px)');
+const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
+  ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
+  : { this: 'ce téléphone', This: 'Ce téléphone', name: 's22', isBrowser: false };
 const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false };
 const drafts = new Map();
 let source;
@@ -46,6 +51,8 @@ let index;
 let indexed;
 let pending = false;
 let refreshResults = null;
+// La recherche ouverte depuis un onglet se referme vers cet onglet.
+let openedFromTab = false;
 
 const route = () => {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
@@ -121,7 +128,7 @@ const sendSummary = () =>
 const laptopStatus = () => {
   const { kind, online, revoked, heardAt, failure } = source.state;
   if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
-  if (revoked) return "Ce téléphone n'est plus appairé";
+  if (revoked) return `${DEVICE.This} n'est plus appairé`;
   const heard = heardAt ? `Dernières nouvelles du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
   return online ? heard : `Hors ligne. ${heard}`;
 };
@@ -185,7 +192,7 @@ const side = () => {
 
 const tabs = () => {
   const tab = (name, label, picture) =>
-    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(name) && 'page' }, icon(picture, 21));
+    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(name) && 'page' }, isCurrent(name) && h('span', { class: 'marker' }), icon(picture, 21));
   return h(
     'nav',
     { class: 'tabs', 'aria-label': 'Navigation' },
@@ -206,7 +213,7 @@ const emptyLibrary = () => {
     return empty('Aucun reel pour le moment', 'Colle un premier lien Instagram, Scriptor fera la fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
   }
   return empty(
-    'Rien sur ce téléphone pour le moment',
+    `Rien sur ${DEVICE.this} pour le moment`,
     'Les fiches arrivent dès que ton PC est allumé et connecté.',
     h('button', { class: 'pill', type: 'button', onclick: () => source.resync() }, 'Redemander la bibliothèque'),
   );
@@ -266,7 +273,7 @@ const library = (selected) => {
     'section',
     { class: 'scroll list', 'aria-label': 'Reels', 'data-scroll': 'list' },
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
-    android && source.state.revoked && h('a', { class: 'banner only-phone', href: '#/appairer' }, 'Relier de nouveau ce téléphone'),
+    source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
     [...groups].map(([name, rows]) => [h('h2', { class: 'day' }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
@@ -355,7 +362,7 @@ const cover = (entry) => {
   const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
   const content = [
     thumbnail(entry),
-    video && h('span', { class: 'play' }, icon('play', compact.matches ? 22 : 14)),
+    video && h('span', { class: 'play' }, compact.matches ? icon('play', 22) : icon(media.length ? 'play' : 'external', 14)),
     entry.media.length > 1 && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
   ];
   if (media.length) {
@@ -467,6 +474,22 @@ const suggestions = () => {
   return [...counts].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([term]) => term);
 };
 
+// Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
+// demande sert si le champ n'était pas encore prêt à la première.
+const startTyping = (input) => {
+  input.focus();
+  input.select();
+  if (!android) return;
+  android.showKeyboard();
+  setTimeout(() => document.activeElement === input && android.showKeyboard(), 120);
+};
+
+const closeFinder = (event) => {
+  if (!openedFromTab) return;
+  event.preventDefault();
+  history.back();
+};
+
 const finder = () => {
   const results = h('div', { class: 'results' });
   const count = h('p', { class: 'sr', role: 'status' });
@@ -524,7 +547,7 @@ const finder = () => {
         h(
           'div',
           { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher un reel'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer' }, icon('cross', 18))),
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher un reel'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
           count,
           results,
         ),
@@ -679,7 +702,7 @@ const sends = () => {
     h(
       'div',
       { class: 'scroll', 'data-scroll': 'sends' },
-      unreadable > 0 && h('p', { class: 'notice failed empty' }, `${plural(unreadable, 'message')} du PC illisible sur ce téléphone. Appaire-le de nouveau.`),
+      unreadable > 0 && h('p', { class: 'notice failed empty' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
       list.length
         ? h('table', { class: 'sends' }, h('thead', {}, h('tr', {}, ['Reel', 'État', 'Partagé', 'Action'].map((title) => h('th', { scope: 'col' }, title)))), h('tbody', {}, list.map(line)))
         : empty("Aucun envoi pour l'instant", 'Les reels que tu partages apparaissent ici, avec leur avancement.'),
@@ -733,7 +756,8 @@ const shareSheet = (id) => {
 const pairScreen = () => {
   const output = h('output', { class: 'failed', role: 'status' });
   const open = (link) => {
-    if (!android.pair(link)) return false;
+    // Un autre relais a son propre site : son lien ne marche pas ici.
+    if (android ? !android.pair(link) : !isPairingLink(link) || new URL(link).origin !== location.origin) return false;
     location.href = link;
     // Même adresse qu'avant : seul le fragment change, la page ne se rechargerait pas.
     if (new URL(link).origin === location.origin) location.reload();
@@ -754,7 +778,7 @@ const pairScreen = () => {
         } catch {
           camera.hidden = true;
           start.hidden = false;
-          output.textContent = "La caméra n'est pas accessible. Autorise-la dans les réglages d'Android, ou colle le lien.";
+          output.textContent = "La caméra n'est pas accessible. Autorise-la, ou colle le lien.";
         }
       },
     },
@@ -768,12 +792,12 @@ const pairScreen = () => {
   return h(
     'div',
     { class: 'pairing' },
-    h('h1', {}, 'Relie ce téléphone à ton PC'),
-    h('p', {}, 'Sur ton PC, lance ', h('code', {}, 'scriptor phone pair s22'), ' puis scanne le QR code affiché.'),
-    camera,
-    start,
-    h('form', { onsubmit: submit }, h('label', { for: 'pairing' }, 'Ou colle le lien'), input, h('button', { class: 'pill', type: 'submit' }, 'Relier')),
+    h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie ce téléphone à ton PC'),
+    h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance ' : 'Sur ton PC, lance ', h('code', {}, `scriptor device pair ${DEVICE.name}`), DEVICE.isBrowser ? ' puis colle ici le lien affiché.' : ' puis scanne le QR code affiché.'),
+    !DEVICE.isBrowser && [camera, start],
+    h('form', { onsubmit: submit }, h('label', { for: 'pairing' }, DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien'), input, h('button', { class: 'pill', type: 'submit' }, 'Relier')),
     output,
+    DEVICE.isBrowser && h('p', { class: 'muted' }, 'Sur ce PC-là, ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche aussi sans connexion, et lit les vidéos.'),
   );
 };
 
@@ -790,6 +814,8 @@ const SCREENS = {
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/envois/ajouter' }, 'Coller le lien à la main')),
 };
 const PLAIN = new Set(['recherche', 'reel', 'appairer', 'partage', 'partage-refuse']);
+const TABS = ['bibliotheque', 'inspirations', 'envois'];
+const scrolls = new Map();
 let shown = '';
 
 const place = () => {
@@ -798,30 +824,55 @@ const place = () => {
   return { screen, id, key: `${screen}/${id}` };
 };
 
+// Rend le mouvement qui mène d'un écran à l'autre, ou `null`.
+const motionTo = (screen, leaving) => {
+  const before = shown.split('/')[0];
+  if (!leaving || !compact.matches || !wantsMotion() || before === screen) return null;
+  if (screen === 'recherche' && TABS.includes(before)) return openSearch;
+  if (before === 'recherche' && TABS.includes(screen)) return closeSearch;
+  if (!TABS.includes(before) || !TABS.includes(screen)) return null;
+  const marker = markerOf(leaving);
+  return (from, to, _, steps) => slide(from, to, Math.sign(TABS.indexOf(screen) - TABS.indexOf(before)), marker, steps);
+};
+
 const render = () => {
   const { screen, id, key } = place();
+  const leaving = document.querySelector('.shell:not(.leaving)');
+  const move = motionTo(screen, leaving);
+  const scale = settle();
   const waits = !source.state.loaded && screen !== 'recherche' && screen !== 'reel';
   refreshResults = null;
-  const scrolls = new Map([...document.querySelectorAll('[data-scroll]')].map((node) => [node.dataset.scroll, node.scrollTop]));
+  // Une fiche rouverte repart du haut ; les listes gardent leur place.
+  for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
+  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
   const focused = document.activeElement?.closest?.('[data-id]')?.dataset.id;
-  document.body.replaceChildren(
-    h(
-      'div',
-      { class: 'shell' },
-      side(),
-      h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
-      compact.matches && !PLAIN.has(screen) && tabs(),
-    ),
+  const shell = h(
+    'div',
+    { class: 'shell' },
+    side(),
+    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
+    compact.matches && !PLAIN.has(screen) && tabs(),
   );
-  for (const node of document.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
+  // L'écran quitté reste dans la page sans en sortir : il perdrait sa position.
+  for (const node of [...document.body.children]) if (!move || node !== leaving) node.remove();
+  document.body.append(shell);
+  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
-    document.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
-    if (screen === 'recherche') document.getElementById('query').select();
+    shell.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
+    if (screen === 'recherche') {
+      openedFromTab = move === openSearch || (openedFromTab && shown.startsWith('reel/'));
+      // Au retour d'une fiche, le clavier cacherait les résultats.
+      if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(shell.querySelector('#query'));
+    }
     if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
   }
   shown = key;
   pending = false;
+  move?.(leaving, shell, scale, {
+    covered: () => startTyping(shell.querySelector('#query')),
+    ended: () => pending && !isBusy() && render(),
+  });
 };
 
 const showRoute = () => {
@@ -830,6 +881,7 @@ const showRoute = () => {
 
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
 const isBusy = () =>
+  isMoving() ||
   document.activeElement?.matches('input, textarea, select') ||
   document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
@@ -917,20 +969,10 @@ const start = async () => {
   if (await pairing()) {
     source = openPhone();
     registerWorker();
-  } else if (android) {
-    document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
-    return;
-  } else if (await isLaptop()) {
+  } else if (!android && (await isLaptop())) {
     source = openLaptop();
-  } else if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
-    gate(
-      'Cette adresse est pour ton téléphone',
-      'Sur ton PC, Scriptor s\'ouvre à une autre adresse, visible seulement depuis cet ordinateur.',
-      h('a', { class: 'pill primary', href: 'http://localhost:8420' }, 'Ouvrir localhost:8420'),
-    );
-    return;
   } else {
-    gate('Ce téléphone ne connaît pas encore ton PC', "Sur ton PC, affiche le QR code d'appairage de Scriptor, puis scanne-le avec l'appareil photo.");
+    document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
     return;
   }
   listenToKeys();

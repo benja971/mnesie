@@ -145,7 +145,9 @@ const toBlob = ({ mime, data }) =>
 
 const APPLY = {
   share_status: async (store, message) => {
-    const send = await result(store('sends').get(message.share_id));
+    // Un Envoi parti d'un autre appareil arrive avec son lien.
+    const elsewhere = message.url && { id: message.share_id, url: message.url, state: 'waiting_laptop', sent_at: message.sent_at };
+    const send = (await result(store('sends').get(message.share_id))) ?? elsewhere;
     if (!send || !isNewer(message.updated_at, send.updated_at)) return;
     const error = typeof message.error === 'string' ? { message: message.error } : (message.error ?? null);
     store('sends').put(

@@ -67,6 +67,14 @@ const deliveredByAndroid = async () => {
   if (Date.now() - since > 6_000) console.log(shell(`logcat -d -v time -t 400 | grep -E "${APP}|JobScheduler|JobServiceContext" | cut -c1-220 | tail -40`));
   return message;
 };
+// Un vrai toucher : Android n'ouvre pas toujours le clavier pour un clic simulé dans la page.
+const tap = async (locator) => {
+  const point = await locator.evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x + width / 2, y + height / 2].map((value) => Math.round(value * devicePixelRatio)).join(' ');
+  });
+  shell(`input tap ${point}`);
+};
 const step = (name) => console.log(`- ${name}`);
 
 const entryOf = (reel, rank) => ({
@@ -162,6 +170,25 @@ try {
   shell('input keyevent BACK');
   await page.locator('.row').first().waitFor();
 
+  step('la recherche sort de la loupe, et le geste retour l’y ramène');
+  const full = await page.evaluate(() => innerHeight);
+  await tap(page.getByRole('link', { name: 'Rechercher' }));
+  await page.waitForFunction(() => document.activeElement.id === 'query');
+  await until('le clavier de la recherche est ouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
+  await screenshot('8-recherche');
+  await page.getByRole('link', { name: 'Fermer' }).click();
+  await page.locator('.tabs').waitFor();
+  await page.waitForFunction(() => document.body.children.length === 1);
+  await until('le clavier est refermé', () => page.evaluate((before) => innerHeight === before, full));
+  await tap(page.getByRole('link', { name: 'Rechercher' }));
+  await until('le clavier de la recherche est rouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
+  shell('input keyevent BACK');
+  await until('le premier retour ferme le clavier', () => page.evaluate((before) => innerHeight === before, full));
+  shell('input keyevent BACK');
+  await page.locator('.tabs').waitFor();
+  await page.waitForFunction(() => document.body.children.length === 1);
+  await screenshot('9-retour-de-recherche');
+
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();
   shell('input keyevent HOME');
@@ -169,12 +196,8 @@ try {
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
   await page.getByText('Envoyé à Scriptor').waitFor();
   await screenshot('4-partage');
-  const field = await page.getByRole('textbox').evaluate((node) => {
-    const { x, y, width, height } = node.getBoundingClientRect();
-    return [x + width / 2, y + height / 2].map((value) => Math.round(value * devicePixelRatio)).join(' ');
-  });
   const height = await page.evaluate(() => innerHeight);
-  shell(`input tap ${field}`);
+  await tap(page.getByRole('textbox'));
   await until('le clavier est ouvert', () => page.evaluate((before) => innerHeight < before - 100, height));
   await page.getByRole('button', { name: 'Terminé' }).click({ trial: true });
   await screenshot('5-clavier');
