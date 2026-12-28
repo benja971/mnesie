@@ -43,41 +43,42 @@ pub(super) struct SyncCommand {
 }
 
 #[derive(Args)]
-pub(super) struct PhoneCommand {
+pub(super) struct DeviceCommand {
     #[command(subcommand)]
-    command: PhoneSubcommand,
+    command: DeviceSubcommand,
 }
 
 #[derive(Subcommand)]
-enum PhoneSubcommand {
-    /// Appaire un téléphone et affiche le QR code à scanner. Il contient sa clé.
+enum DeviceSubcommand {
+    /// Appaire un téléphone ou un navigateur : affiche un QR code à scanner et un
+    /// lien à ouvrir. Ils contiennent sa clé.
     Pair { name: String },
-    /// Liste les téléphones appairés.
+    /// Liste les appareils appairés.
     List,
-    /// Coupe l'accès d'un téléphone.
+    /// Coupe l'accès d'un appareil.
     Revoke { name: String },
 }
 
-pub(super) fn run_phone(command: &PhoneCommand) -> Result<()> {
+pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
     match &command.command {
-        PhoneSubcommand::Pair { name } => {
+        DeviceSubcommand::Pair { name } => {
             let link = Client::from_config()?.pair(name)?;
             let code = qrcode::QrCode::new(&link)
                 .map_err(|error| anyhow!("preparing the QR code: {error}"))?;
             println!(
-                "{}\n\n{link}\n\nCe lien donne accès à ta bibliothèque : ne le partage pas.",
+                "{}\n\n{link}\n\nScanne le code avec un téléphone, ou ouvre le lien dans le navigateur à relier.\nCe lien donne accès à ta bibliothèque : ne le partage pas.",
                 code.render::<qrcode::render::unicode::Dense1x2>().build()
             );
             Ok(())
         }
-        PhoneSubcommand::List => {
+        DeviceSubcommand::List => {
             let names = relay::phones()?
                 .into_iter()
                 .map(|phone| phone.name)
                 .collect::<Vec<_>>();
-            print_json(&json!({"phones": names}))
+            print_json(&json!({"devices": names}))
         }
-        PhoneSubcommand::Revoke { name } => {
+        DeviceSubcommand::Revoke { name } => {
             Client::from_config()?.revoke(name)?;
             print_json(&json!({"revoked": name}))
         }
@@ -140,6 +141,8 @@ impl Share {
             "state": self.state,
             "record_id": self.record_id,
             "error": self.error,
+            "url": self.url,
+            "sent_at": self.received_at,
         })
     }
 
@@ -491,7 +494,8 @@ impl Sync {
         };
         let statuses = |outbox: &mut Outbox<'_>, done: bool| -> Result<Delivery> {
             for (id, share) in &self.shares {
-                if share.phone == phone.name
+                // Un lien refusé ne concerne que l'appareil qui l'a envoyé.
+                if (share.phone == phone.name || !share.url.is_empty())
                     && (share.state == ShareState::Done) == done
                     && outbox.status(id, share)? == Delivery::MailboxFull
                 {
