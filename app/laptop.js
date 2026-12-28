@@ -1,4 +1,5 @@
 // Source de données du PC : le serveur local `scriptor serve`.
+const LIBRARY_DELAY = 60_000;
 const ACTIVE = new Set(['queued', 'capturing', 'describing']);
 
 const request = async (path, options) => {
@@ -24,6 +25,7 @@ export const isLaptop = async () => {
 export const openLaptop = () => {
   let changed = () => {};
   let timer;
+  let readAt = 0;
   const seen = {};
   const state = { kind: 'laptop', entries: [], themes: [], sends: [], online: true, loaded: false };
 
@@ -36,12 +38,22 @@ export const openLaptop = () => {
     return true;
   };
 
+  const readLibrary = async () => {
+    const moved = await read('/api/library');
+    readAt = Date.now();
+    return moved;
+  };
+
   const refresh = async () => {
     clearTimeout(timer);
     let moved = false;
     try {
-      const libraryMoved = await read('/api/library');
+      // La bibliothèque est longue à lire : un Envoi qui avance l'annonce, sinon une
+      // lecture par minute suffit.
+      const wanted = !state.loaded || Boolean(state.failure) || Date.now() - readAt > LIBRARY_DELAY;
+      const libraryFirst = wanted && (await readLibrary());
       const sendsMoved = await read('/api/sends');
+      const libraryMoved = libraryFirst || (sendsMoved && !wanted && (await readLibrary()));
       moved = sendsMoved || libraryMoved || !state.online || !state.loaded;
       state.online = true;
       state.loaded = true;
@@ -68,6 +80,7 @@ export const openLaptop = () => {
       entry.media.map(({ artifact_id: id, mime }) => ({ mime, url: `/api/media/${entry.capture_id}/${id}` })),
     annotate: async (entry, change) => {
       await write('PUT', `/api/entries/${entry.id}`, change);
+      readAt = 0;
       await refresh();
     },
     send: async (text) => {

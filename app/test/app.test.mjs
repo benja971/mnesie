@@ -157,6 +157,7 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.equal(await page.locator('.row').count(), REELS.length);
   await page.locator('.row', { hasText: 'Kanban' }).click();
   await page.locator('.card h2', { hasText: 'Kanban' }).waitFor();
+  await page.getByRole('button', { name: 'Tout lire' }).waitFor({ state: 'hidden' });
 
   await page.locator('#note').fill('Pour le suivi de mes projets');
   await page.getByText('Enregistré').waitFor();
@@ -164,6 +165,13 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.equal(await page.locator('#note').inputValue(), 'Pour le suivi de mes projets');
   await page.getByLabel('Thème').selectOption('Interface');
   await page.locator('.row', { hasText: 'Kanban' }).locator('.tag', { hasText: 'Interface' }).waitFor();
+
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.goto(`${PC}/#/reel/${await page.locator('.row').last().getAttribute('data-id')}`);
+  await page.locator('.card h2', { hasText: 'crêpes' }).waitFor();
+  const row = await page.locator('.row[aria-current]').boundingBox();
+  assert.ok(row.y > 0 && row.y + row.height <= 400, 'La ligne ouverte est visible');
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   await page.keyboard.press('Control+k');
   await page.keyboard.type('le grand chiffre avec la courbe violette');

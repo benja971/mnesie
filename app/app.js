@@ -95,6 +95,7 @@ const webLink = (value) => {
 };
 
 const thumbnail = (entry) => {
+  if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon('image', 16));
   const image = h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' });
   image.addEventListener('error', () => image.removeAttribute('src'));
   source.thumbnail(entry).then((url) => url && image.setAttribute('src', url));
@@ -661,7 +662,7 @@ const sends = () => {
       h('th', { scope: 'row', title: name }, name),
       h('td', {}, sendState(send)),
       h('td', { class: 'muted' }, moment(send.sent_at)),
-      h('td', {}, send.state === 'failed' ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
+      h('td', {}, send.state === 'failed' && send.entry_id ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
     );
   };
   return panel(
@@ -750,6 +751,7 @@ const render = () => {
   for (const node of document.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
+    document.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
     if (screen === 'recherche') document.getElementById('query').select();
     if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
   }

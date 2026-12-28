@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -15,8 +16,8 @@ use super::{
     ArtifactMetadata, KnowledgeCardRecord, KnowledgeStatement, Manifest, artifact_from_extraction,
     artifact_from_proof, canonical_batch_source, captures_dir, derive, is_metadata_only_statement,
     is_not_found, knowledge_card_records, knowledge_source_identity, knowledge_statement_content,
-    knowledge_tokens, library, list_manifests, now_secs, read_json, repository_dir, sha256_bytes,
-    unique_id, write_json,
+    knowledge_tokens, library, list_manifests, mp4, now_secs, read_json, repository_dir,
+    sha256_bytes, unique_id, write_json,
 };
 
 pub(super) const THEMES: &[&str] = &[
@@ -387,8 +388,18 @@ fn media(manifest: &Manifest) -> Vec<Media> {
         .collect()
 }
 
-/// Durée lue dans les métadonnées d'origine, quand la plateforme la donne.
+/// Durée donnée par la plateforme, sinon lue dans la première vidéo.
 fn duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
+    platform_duration(directory, manifest).or_else(|| {
+        let video = std::iter::once(&manifest.proof)
+            .chain(&manifest.artifacts)
+            .find(|proof| proof.mime.starts_with("video/"))?;
+        let path = derive::artifact_path(directory, &artifact_from_proof(video)).ok()?;
+        mp4::duration_secs(BufReader::new(fs::File::open(path).ok()?))
+    })
+}
+
+fn platform_duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
     if manifest.proof.mime != "application/json" {
         return None;
     }
