@@ -98,11 +98,11 @@ mod tests {
     )]
 
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::transcribe_with_path;
+    use crate::fake_binary::write_executable;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -114,16 +114,6 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("creating test temporary directory");
         dir
-    }
-
-    fn write_fake_whisper_cli(bin_dir: &Path, script: &str) {
-        let path = bin_dir.join("whisper-cli");
-        fs::write(&path, script).expect("writing fake whisper-cli");
-        let mut perms = fs::metadata(&path)
-            .expect("reading fake whisper-cli metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod on fake whisper-cli");
     }
 
     const FAKE_WHISPER_CLI_SUCCESS: &str = r#"#!/bin/sh
@@ -151,7 +141,7 @@ exit 1
     #[test]
     fn transcribe_success_writes_txt() {
         let bin_dir = unique_temp_dir("bin-ok");
-        write_fake_whisper_cli(&bin_dir, FAKE_WHISPER_CLI_SUCCESS);
+        write_executable(&bin_dir, "whisper-cli", FAKE_WHISPER_CLI_SUCCESS);
         let work_dir = unique_temp_dir("work-ok");
         let model_path = work_dir.join("ggml-small.bin");
         fs::write(&model_path, "fake model bytes").expect("writing fake model");
@@ -181,7 +171,7 @@ exit 1
     #[test]
     fn transcribe_failure_surfaces_stderr() {
         let bin_dir = unique_temp_dir("bin-fail");
-        write_fake_whisper_cli(&bin_dir, FAKE_WHISPER_CLI_FAILURE);
+        write_executable(&bin_dir, "whisper-cli", FAKE_WHISPER_CLI_FAILURE);
         let work_dir = unique_temp_dir("work-fail");
         let model_path = work_dir.join("ggml-small.bin");
         fs::write(&model_path, "fake model bytes").expect("writing fake model");

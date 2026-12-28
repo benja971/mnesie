@@ -2,6 +2,9 @@ mod agent;
 mod audio;
 mod binary;
 mod config;
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod fake_binary;
 mod frames;
 mod local_derive;
 mod relay;

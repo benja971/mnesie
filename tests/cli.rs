@@ -34,14 +34,19 @@ fn unique_temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+/// La copie finale est faite par un autre processus : un test parallèle qui lance
+/// un binaire au même moment hériterait sinon du fichier ouvert en écriture, et
+/// Linux refuserait de l'exécuter (`ETXTBSY`).
 fn write_executable(dir: &Path, name: &str, script: &str) {
-    let path = dir.join(name);
-    fs::write(&path, script).expect("écriture du faux binaire");
-    let mut perms = fs::metadata(&path)
-        .expect("lecture des métadonnées du faux binaire")
-        .permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod du faux binaire");
+    let source = dir.join(format!("{name}.source"));
+    fs::write(&source, script).expect("écriture du faux binaire");
+    let status = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .arg(&source)
+        .arg(dir.join(name))
+        .status()
+        .expect("lancement d'install");
+    assert!(status.success(), "installation du faux binaire {name}");
 }
 
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
