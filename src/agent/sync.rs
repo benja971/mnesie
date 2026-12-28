@@ -123,6 +123,9 @@ enum ShareState {
 struct Share {
     phone: String,
     url: String,
+    /// Lien refusé, gardé sur ce PC pour comprendre pourquoi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused_link: Option<String>,
     record_id: Option<String>,
     received_at: u64,
     state: ShareState,
@@ -400,7 +403,8 @@ impl Sync {
         if self.shares.contains_key(id) {
             return Ok(Outcome::Handled);
         }
-        let url = match text.split_whitespace().find(|word| is_web_link(word)) {
+        let link = text.split_whitespace().find(|word| is_web_link(word));
+        let url = match link {
             Some(link) => post_url(link)?,
             None => None,
         };
@@ -412,6 +416,7 @@ impl Sync {
                 phone: phone.name.clone(),
                 record_id: entries::entry_id_for_url(&url),
                 url,
+                refused_link: link.filter(|_| !supported).map(ToString::to_string),
                 received_at: now_secs(),
                 state: if supported {
                     ShareState::Queued
