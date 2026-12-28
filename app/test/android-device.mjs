@@ -229,7 +229,7 @@ try {
   shell('content call --uri content://media/ --method scan_volume --arg external_primary');
   const [, media] = /_id=(\d+)/.exec(shell(`content query --uri content://media/external/file --projection _id --where "_display_name='guide.pdf'"`)) ?? [];
   assert.ok(media, 'le PDF est dans la médiathèque');
-  shell(`am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM content://media/external/file/${media} --grant-read-uri-permission -n ${ACTIVITY}`);
+  console.log(shell(`am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM content://media/external/file/${media} --grant-read-uri-permission -n ${ACTIVITY} 2>&1`));
   const content = [];
   let file = await relay.next();
   for (; file.type === 'share_part'; file = await relay.next()) content.push(Buffer.from(file.data, 'base64'));
@@ -254,9 +254,12 @@ try {
   console.log('Tout passe.');
 } catch (error) {
   await screenshot('echec');
+  await openPage()
+    .then((page) => page.evaluate(() => `${location.hash}\n${document.body.innerText}`))
+    .then(console.error, () => {});
   console.error(shell('dumpsys activity activities | grep -E "ResumedActivity|mCurrentFocus"'));
   console.error(jobState());
-  console.error(shell('logcat -d -t 300 AndroidRuntime:E chromium:I *:S'));
+  console.error(shell('logcat -d -t 300 AndroidRuntime:E chromium:I System.err:W ActivityTaskManager:W UriGrantsManagerService:W *:S'));
   throw error;
 } finally {
   await device?.close();
