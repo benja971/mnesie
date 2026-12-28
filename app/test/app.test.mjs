@@ -242,9 +242,10 @@ const shareFromAndroid = (page, text) =>
     form.submit();
   }, text);
 
-test('le téléphone : copie hors ligne, partage et note, chiffrés par le relais', async () => {
+test('le téléphone : copie hors ligne, partage et note, chiffrés par le relais', async (t) => {
   const { entries } = await (await fetch(`${PC}/api/library`)).json();
   const relay = await startRelay();
+  t.after(relay.down);
   const context = await browser.newContext(devices['Pixel 7']);
   context.setDefaultTimeout(10_000);
   try {
@@ -331,12 +332,12 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     assert.equal(await page.locator('.row').count(), entries.length - 1);
   } finally {
     await context.close();
-    await relay.down();
   }
 });
 
-test("l'app Android : appairage par la caméra, partage gardé par le téléphone", async () => {
+test("l'app Android : appairage par la caméra, partage gardé par le téléphone", async (t) => {
   const relay = await startRelay();
+  t.after(relay.down);
   const link = await relay.pair('s22');
   const video = join(home, 'qr.mjpeg');
   await filmQrCode(link, video);
@@ -386,12 +387,12 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
   } finally {
     await phone.close();
-    await relay.down();
   }
 });
 
-test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode PC', async () => {
+test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode PC', async (t) => {
   const relay = await startRelay();
+  t.after(relay.down);
   const date = () => new Date().toISOString();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   context.setDefaultTimeout(10_000);
@@ -428,6 +429,5 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
   } finally {
     await context.close();
-    await relay.down();
   }
 });

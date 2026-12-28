@@ -75,8 +75,9 @@ const startFake = (laptopToken) => {
       await once(server, 'listening');
     },
     down: async () => {
-      server.closeAllConnections();
+      if (!server?.listening) return;
       server.close();
+      server.closeAllConnections();
       await once(server, 'close');
     },
   };
@@ -97,6 +98,7 @@ const startReal = (binary, laptopToken) => {
       while (!(await fetch(`http://localhost:${PORT}/health`).catch(() => null))?.ok) await new Promise((resolve) => setTimeout(resolve, 50));
     },
     down: async () => {
+      if (!running || running.signalCode || running.exitCode !== null) return;
       running.kill('SIGKILL');
       await once(running, 'exit');
     },
@@ -109,8 +111,9 @@ export const startRelay = async () => {
   const relay = process.env.SCRIPTOR_RELAY ? startReal(process.env.SCRIPTOR_RELAY, token) : startFake(token);
   await relay.up();
   const origin = `http://localhost:${PORT}`;
+  // Sans `Connection: close`, l'appel suivant reprendrait la connexion d'un relais arrêté.
   const call = async (path, options) => {
-    const response = await fetch(`${origin}/v1/${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    const response = await fetch(`${origin}/v1/${path}`, { ...options, headers: { Connection: 'close', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
     if (!response.ok) throw new Error(`${path} : ${response.status}`);
     return response;
   };

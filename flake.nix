@@ -57,7 +57,7 @@
           export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
           node app/version.mjs --check
-          exec node --test app/test/app.test.mjs
+          exec node --test --test-timeout=90000 --test-force-exit app/test/app.test.mjs
         '';
       };
       binaryAcquirer = pkgs.writeShellApplication {
