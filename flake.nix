@@ -49,6 +49,17 @@
           exec node ${./scripts/page-renderer.test.mjs}
         '';
       };
+      # À lancer à la racine du dépôt, après `cargo build`.
+      appTest = pkgs.writeShellApplication {
+        name = "scriptor-app-test";
+        runtimeInputs = [ pkgs.nodejs pkgs.ffmpeg ];
+        text = ''
+          export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
+          export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+          node app/version.mjs --check
+          exec node --test app/test/app.test.mjs
+        '';
+      };
       binaryAcquirer = pkgs.writeShellApplication {
         name = "scriptor-binary-acquirer";
         runtimeInputs = [ pkgs.nodejs pkgs.curl ];
@@ -72,7 +83,7 @@
         version = cargoManifest.version;
         src = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./tests ];
+          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./app ./src ./tests ];
         };
         cargoLock.lockFile = ./Cargo.lock;
         nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -104,6 +115,7 @@
           pkgs.yt-dlp
           pageRenderer
           pageRendererTest
+          appTest
           binaryAcquirer
         ];
       };

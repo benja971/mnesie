@@ -1,6 +1,6 @@
 // Recherche de l'app. Elle reprend celle de `scriptor knowledge search` (ADR-0009)
 // pour que le téléphone trouve les mêmes reels, dans le même ordre, sans le laptop.
-// `tests/app.rs` compare les deux classements.
+// `app/test/app.test.mjs` compare les deux classements.
 import { englishStemmer, frenchStemmer } from './vendor/snowball.js';
 
 const PHRASE_BOOST = 2;
@@ -175,8 +175,9 @@ export const search = (index, query, limit = 20) => {
   const phrase = rawTokens(query).map(fold);
   if (!phrase.length || !index.documents.length) return [];
   const words = queryWords(query);
+  // La CLI compare des scores en simple précision : même arrondi, mêmes égalités.
   return index.documents
-    .map((document) => ({ entry: document.entry, score: score(index, document, words, phrase) }))
+    .map((document) => ({ entry: document.entry, score: Math.fround(score(index, document, words, phrase)) }))
     .filter((result) => result.score > 0)
     .sort((left, right) => right.score - left.score || newestFirst(left.entry, right.entry))
     .slice(0, limit)

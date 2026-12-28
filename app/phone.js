@@ -5,6 +5,7 @@ import { RelayError, connect, readPairing } from './relay.js';
 const STORES = ['meta', 'records', 'thumbnails', 'sends', 'outbox'];
 const REFUSED = new Set([400, 404, 409, 413]);
 const RETRY_DELAY = 15_000;
+const LISTEN_SECONDS = 25;
 
 let opened;
 const database = () => {
@@ -46,7 +47,7 @@ export const pairing = () => get('meta', 'pairing');
 
 const linkIn = (text) => /https?:\/\/[^\s"<>]+/.exec(text)?.[0] ?? null;
 
-// Même identifiant que `library::entry_id_for_url` : il lie un partage à sa fiche.
+// Même identifiant que `entries::entry_id_for_url` : il lie un partage à sa fiche.
 const entryIdFor = async (link) => {
   const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reel|tv)\/([^/?#]+)/.exec(link ?? '')?.[1];
   if (!post) return null;
@@ -75,6 +76,14 @@ export const share = async (text) => {
   return id;
 };
 
+// Le service worker envoie aussi : l'app ouverte apprend ainsi que l'état a changé.
+const SENT = 'scriptor-sent';
+const announceSent = () => {
+  const channel = new BroadcastChannel(SENT);
+  channel.postMessage(null);
+  channel.close();
+};
+
 // Envoie ce qui attend, dans l'ordre. Le verrou évite un double envoi entre l'app et
 // le service worker.
 export const flush = () =>
@@ -100,6 +109,7 @@ export const flush = () =>
         store('sends').put(send, id);
       });
     }
+    if (waiting.length) announceSent();
   });
 
 const STATES = { queued: 'queued', running: 'capturing', done: 'done', failed: 'failed' };
@@ -150,10 +160,9 @@ const APPLY = {
 const CONTENT = ['records', 'thumbnails', 'sends', 'meta'];
 
 // Reçoit tout ce qui attend. Rend `true` si la copie locale a changé.
-const receive = (relay, progress, signal) =>
+const receive = (relay, progress, wait, signal) =>
   navigator.locks.request('scriptor-inbox', { signal }, async () => {
     let moved = false;
-    let wait = 25;
     for (;;) {
       const messages = await relay.list(progress.after, wait, signal);
       if (!messages.length) return moved;
@@ -223,9 +232,12 @@ export const openPhone = () => {
     listening = control;
     try {
       const relay = connect(await pairing());
+      // Une première lecture sans attente dit tout de suite si le relais répond.
+      let wait = 0;
       while (!control.signal.aborted) {
         await flush();
-        const moved = await receive(relay, progress, control.signal);
+        const moved = await receive(relay, progress, wait, control.signal);
+        wait = LISTEN_SECONDS;
         const back = !state.online || state.revoked;
         state.online = true;
         state.revoked = false;
@@ -244,7 +256,7 @@ export const openPhone = () => {
     if (control.signal.aborted && !document.hidden) listen();
   };
 
-  // Un message à envoyer n'attend pas la fin de l'écoute en cours.
+  // Le message est déjà sur le disque : personne n'attend le réseau.
   const push = async () => {
     await load();
     const registration = await navigator.serviceWorker?.getRegistration();
@@ -268,6 +280,7 @@ export const openPhone = () => {
         else load().then(listen);
       });
       window.addEventListener('online', listen);
+      new BroadcastChannel(SENT).addEventListener('message', load);
       listen();
     },
     thumbnail: async (entry) => {
@@ -291,26 +304,26 @@ export const openPhone = () => {
           store('records').put(known, entry.id);
         }
       });
-      await push();
+      push();
     },
     annotateShare: async (id, change) => {
       await queue({ type: 'annotate', share_id: id, ...change, updated_at: now() });
-      await push();
+      push();
     },
     send: async (text) => {
       const id = await share(text);
-      await push();
+      push();
       return id;
     },
     retry: async (send) => {
       await queue({ type: 'retry', share_id: send.id }, undefined, ['sends'], (store) =>
         store('sends').put({ ...send, state: 'waiting_laptop', error: null }, send.id),
       );
-      await push();
+      push();
     },
     resync: async () => {
       await queue({ type: 'resync' });
-      await push();
+      push();
     },
     push,
   };

@@ -1,6 +1,7 @@
 //! Envois : les Sources confiées à `knowledge batch`, lues depuis ses Jobs.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -116,13 +117,10 @@ fn jobs() -> Result<Vec<Job>> {
         if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
             continue;
         }
-        let job: Job = read_json(&path)?;
-        let job = if is_terminal(&job.state) {
-            job
-        } else {
-            reconcile_interrupted(&job.id)?
-        };
-        jobs.push(job);
+        match current_job(&path) {
+            Ok(job) => jobs.push(job),
+            Err(error) => eprintln!("Job illisible ignoré, {} : {error:#}", path.display()),
+        }
     }
     jobs.sort_unstable_by(|left, right| {
         right
@@ -131,6 +129,14 @@ fn jobs() -> Result<Vec<Job>> {
             .then_with(|| right.id.cmp(&left.id))
     });
     Ok(jobs)
+}
+
+fn current_job(path: &Path) -> Result<Job> {
+    let job: Job = read_json(path)?;
+    if is_terminal(&job.state) {
+        return Ok(job);
+    }
+    reconcile_interrupted(&job.id)
 }
 
 /// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré.
