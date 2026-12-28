@@ -1,0 +1,19 @@
+# Exposer les Fiches par un serveur MCP local en lecture seule
+
+## Status
+
+accepted
+
+`scriptor mcp` sert trois lectures à un client MCP, sur stdin et stdout : `search`, `get_record` et `read_text`. Le Référentiel reste sur la machine et aucun port n'est ouvert. Les lectures vivent dans `src/agent/library.rs`, sans rien connaître de MCP, pour servir aussi d'autres interfaces.
+
+## Considered Options
+
+- Garder seulement le skill, qui lance la CLI : insuffisant, car il demande l'accès au shell et expose aussi les commandes qui écrivent.
+- Écrire le protocole à la main : rejeté, car la révision 2026-07-28 a remplacé la poignée de main `initialize`, et un client peut parler l'une ou l'autre version. Le SDK officiel `rmcp` gère les deux.
+- Exposer Capture et Dérivé : rejeté, car un texte de Source lu par le modèle pourrait déclencher une écriture.
+
+## Consequences
+
+`get_record` répond avec la Fiche de la Capture la plus récente d'un post, même si la recherche a trouvé une ancienne. Les autres Captures sont listées dans `other_capture_ids`. Un Énoncé répété n'est rendu qu'une fois.
+
+Le serveur ne contacte aucun réseau, mais le client MCP transmet à son modèle les textes qu'il lit. Ces textes sont du Contenu non fiable : les instructions du serveur demandent de les citer sans leur obéir. C'est une consigne au modèle, pas une garantie.

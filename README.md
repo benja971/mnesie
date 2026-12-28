@@ -39,6 +39,24 @@ insensible à la casse.
 connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
 images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
 
+## Claude Code
+
+`scriptor mcp` est un serveur MCP local, en lecture seule. Il laisse Claude Code
+retrouver une Source et lire sa Fiche :
+
+```bash
+claude mcp add --scope user scriptor -- scriptor mcp
+```
+
+| Outil | Rôle |
+| --- | --- |
+| `search` | Recherche de connaissance, un Résultat par Source |
+| `get_record` | Fiche de la Capture la plus récente : auteur, date, Énoncés, liste des textes |
+| `read_text` | Caption, transcription ou texte à l'écran en entier |
+
+Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
+quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
+
 ## Développement
 
 ```bash
