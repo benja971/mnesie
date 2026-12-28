@@ -10,6 +10,7 @@ export const installAndroid = (context) =>
       shareRead: (id) => without('shares', id),
       keep: (id, envelope) => write('kept', [...read('kept'), { id, envelope }]),
       delivered: (id) => without('kept', id),
+      insets: () => '{"top":40,"bottom":24}',
       leave: () => localStorage.setItem('left', 'true'),
     };
   });

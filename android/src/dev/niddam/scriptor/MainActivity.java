@@ -29,6 +29,7 @@ import java.util.UUID;
 public final class MainActivity extends Activity {
   private static final int CAMERA = 1;
 
+  private final Bridge bridge = new Bridge(this);
   private WebView web;
   private PermissionRequest cameraRequest;
 
@@ -45,13 +46,13 @@ public final class MainActivity extends Activity {
     settings.setMediaPlaybackRequiresUserGesture(false);
     settings.setAllowFileAccess(false);
     settings.setAllowContentAccess(false);
-    web.addJavascriptInterface(new Bridge(this), Bridge.NAME);
+    web.addJavascriptInterface(bridge, Bridge.NAME);
     web.setWebViewClient(new Pages());
     web.setWebChromeClient(new Camera());
 
     FrameLayout frame = new FrameLayout(this);
     frame.addView(web);
-    frame.setOnApplyWindowInsetsListener(MainActivity::avoidBarsAndKeyboard);
+    frame.setOnApplyWindowInsetsListener(this::placeAroundBars);
     setContentView(frame);
     getOnBackInvokedDispatcher()
         .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
@@ -105,13 +106,15 @@ public final class MainActivity extends Activity {
     else moveTaskToBack(true);
   }
 
-  private static WindowInsets avoidBarsAndKeyboard(View view, WindowInsets insets) {
-    Insets used =
-        insets.getInsets(
-            WindowInsets.Type.systemBars()
-                | WindowInsets.Type.displayCutout()
-                | WindowInsets.Type.ime());
-    view.setPadding(used.left, used.top, used.right, used.bottom);
+  /** L'app dessine sous les barres du haut et du bas, et s'arrête au-dessus du clavier. */
+  private WindowInsets placeAroundBars(View view, WindowInsets insets) {
+    Insets bars =
+        insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+    int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+    view.setPadding(bars.left, 0, bars.right, keyboard);
+    double density = getResources().getDisplayMetrics().density;
+    bridge.setInsets(bars.top / density, keyboard > 0 ? 0 : bars.bottom / density);
+    web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-insets'))", null);
     return WindowInsets.CONSUMED;
   }
 

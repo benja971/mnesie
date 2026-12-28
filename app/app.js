@@ -896,7 +896,18 @@ const openShares = async () => {
   location.replace(target);
 };
 
+const followAndroidBars = () => {
+  const apply = () => {
+    const { top, bottom } = JSON.parse(android.insets());
+    document.documentElement.style.setProperty('--top', `${top}px`);
+    document.documentElement.style.setProperty('--bottom', `${bottom}px`);
+  };
+  window.addEventListener('scriptor-insets', apply);
+  apply();
+};
+
 const start = async () => {
+  if (android) followAndroidBars();
   try {
     await pairFromLink();
   } catch (error) {

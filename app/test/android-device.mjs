@@ -68,6 +68,7 @@ await browser.close();
 const relay = await startRelay();
 adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
 adb('install', '-r', apk);
+shell('settings put secure show_ime_with_hard_keyboard 1');
 let device;
 // Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
 const openPage = async () => {
@@ -103,6 +104,7 @@ try {
     await relay.send('s22', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
   }
   await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+  await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 6).every((image) => image.naturalWidth > 0));
   await screenshot('2-bibliotheque');
   await page.locator('.row').first().click();
   await page.locator('.card h2').waitFor();
@@ -121,7 +123,14 @@ try {
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
   await page.getByText('Envoyé à Scriptor').waitFor();
   await screenshot('4-partage');
-  await page.getByRole('textbox').click();
+  const field = await page.getByRole('textbox').evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return [x + width / 2, y + height / 2].map((value) => Math.round(value * devicePixelRatio)).join(' ');
+  });
+  const height = await page.evaluate(() => innerHeight);
+  shell(`input tap ${field}`);
+  await until('le clavier est ouvert', () => page.evaluate((before) => innerHeight < before - 100, height));
+  await page.getByRole('button', { name: 'Terminé' }).click({ trial: true });
   await screenshot('5-clavier');
   await page.getByRole('textbox').fill('Pour ma page de tarifs');
   await page.getByRole('button', { name: 'Terminé' }).click();
@@ -151,6 +160,9 @@ try {
   await page.getByRole('link', { name: 'Envois' }).last().click();
   await page.getByText('En attente du PC').first().waitFor();
   await screenshot('6-envois-hors-ligne');
+  await page.goBack();
+  await page.locator('.row').first().click();
+  await screenshot('7-fiche-hors-ligne');
   await relay.up();
   console.log('Tout passe.');
 } catch (error) {

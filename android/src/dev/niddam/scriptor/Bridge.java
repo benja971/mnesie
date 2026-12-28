@@ -14,9 +14,16 @@ final class Bridge {
   static final String NAME = "ScriptorAndroid";
 
   private final Activity activity;
+  private volatile double top;
+  private volatile double bottom;
 
   Bridge(Activity activity) {
     this.activity = activity;
+  }
+
+  void setInsets(double top, double bottom) {
+    this.top = top;
+    this.bottom = bottom;
   }
 
   /** Retient le relais d'un lien d'appairage. L'app ouvre ensuite ce lien elle-même. */
@@ -55,6 +62,12 @@ final class Bridge {
   @JavascriptInterface
   public void delivered(String id) {
     Store.outbox(activity).remove(id);
+  }
+
+  /** Hauteur des barres système en pixels CSS, sous lesquelles l'app dessine. */
+  @JavascriptInterface
+  public String insets() throws JSONException {
+    return new JSONObject().put("top", top).put("bottom", bottom).toString();
   }
 
   /** Rend la main à l'app d'où venait le partage. */
