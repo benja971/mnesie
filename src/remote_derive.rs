@@ -33,8 +33,8 @@ Réponds en JSON :
 - resume : 2 à 3 phrases en français, ce que la Source apprend ou montre.
 - points_cles : 3 à 6 phrases en français, précises et autonomes.
 - outils : noms exacts des outils, bibliothèques, sites ou dépôts cités ou visibles. Liste vide si aucun.
-- visuel : 1 à 2 phrases en français, seulement ce que les images montrent. Chaîne vide sans image.
-- termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, synonymes, et les mots qu'une personne tape pour retrouver cette Source.";
+- visuel : 2 à 4 phrases en français, seulement ce que les images montrent. Pour une interface : type d'écran, disposition, composants visibles (tableau, liste, cartes, graphiques avec leur type, filtres, barre latérale), style (clair ou sombre, couleurs dominantes, densité) et ce qui la distingue. Chaîne vide sans image.
+- termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, type d'écran, composants et style visibles, synonymes, et les mots qu'une personne tape pour retrouver cette Source.";
 
 #[derive(Deserialize)]
 struct Description {
