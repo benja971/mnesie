@@ -26,14 +26,14 @@ const cipher = ENVELOPE.match(/../g).join(' ');
         <li><h2>Partage</h2><p>Le téléphone chiffre le lien ou le fichier, puis le confie à un relais. Si le PC est éteint, il attend là.</p></li>
         <li><h2>Capture</h2><p>Le PC le déchiffre, va chercher la vidéo ou la page, et garde l’original.</p></li>
         <li><h2>Analyse</h2><p>Il transcrit les paroles, choisit des images clés et relève le texte à l’écran.</p></li>
-        <li><h2>Fiche</h2><p>Un modèle en tire un titre, un résumé et des points à retenir. Les textes d’origine restent à côté, car il peut se tromper.</p></li>
+        <li><h2>Fiche</h2><p>Un modèle distant, si tu l’actives, en tire un titre, un résumé et des points à retenir. Sans lui, la recherche porte sur les textes d’origine, toujours gardés.</p></li>
         <li><h2>Recherche</h2><p>La fiche part, chiffrée, vers le téléphone. Tu la retrouves sur le PC, sur le téléphone même sans réseau, ou depuis Claude Code.</p></li>
       </ol>
     </div>
   </section>
 
   <div class="text more">
-    <h2>Qui voit quoi</h2>
+    <h2 id="qui-voit-quoi">Qui voit quoi</h2>
     <dl class="choices">
       <div><dt>Ton PC</dt><dd>Tout. Les vidéos, les pages et les fichiers y restent.</dd></div>
       <div><dt>Ton téléphone</dt><dd>Les fiches et leurs miniatures. Pour revoir une vidéo, il ouvre l’original.</dd></div>
@@ -44,9 +44,7 @@ const cipher = ENVELOPE.match(/../g).join(' ');
     </dl>
     <p class="aside">Une limite : ouverte dans un navigateur, l’app est livrée par le relais. Il faut donc faire confiance à ce serveur. L’app Android embarque son code et n’a pas cette limite.</p>
 
-    <h2>L’installer</h2>
-    <p class="aside">Il faut un PC x86-64 sous Linux, quelle que soit la distribution. L’installation passe aujourd’hui par Nix, un gestionnaire de paquets qui s’ajoute à celui que tu as. Pour le téléphone, il faut Android 13 ou plus et un serveur à toi pour le relais. L’app Android se compile soi-même.</p>
-    <a class="button write" href="https://github.com/benja971/scriptor#installation">Lire le guide</a>
+    <a class="button write" href="/telecharger.html">Installer Scriptor</a>
   </div>
   <script type="application/json" id="souvenirs" set:html={JSON.stringify(memories)} />
   <script>

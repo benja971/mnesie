@@ -93,7 +93,7 @@ const checks = {
   },
   'sans JavaScript, la page se lit': async () => {
     const page = await open({ javaScriptEnabled: false });
-    assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Le code est ouvert/);
+    assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Retrouve les tiens/);
     await page.close();
   },
   'le souvenir trouvé continue dans Fonctionnement': async () => {
@@ -118,8 +118,16 @@ const checks = {
       }
     }
   },
+  'Télécharger met en avant l’appareil du visiteur': async () => {
+    const agents = { linux: 'X11; Linux x86_64', android: 'Linux; Android 15; Pixel 7', web: 'iPhone; CPU iPhone OS 18_0 like Mac OS X' };
+    for (const [device, system] of Object.entries(agents)) {
+      const page = await open({ userAgent: `Mozilla/5.0 (${system})` }, '/telecharger.html');
+      assert.equal(await page.locator('.mine').getAttribute('data-device'), device);
+      assert.equal(await page.locator('.note').isVisible(), device === 'web');
+    }
+  },
   'toutes les pages tiennent sur un téléphone': async () => {
-    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/mentions.html']) {
+    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html']) {
       const page = await open({ viewport: { width: 360, height: 740 } }, path);
       assert.ok(await fits(page), path);
     }
