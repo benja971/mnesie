@@ -117,6 +117,8 @@ textarea.field { resize: vertical; min-height: 58px; display: block; }
 .theme option { background: #171819; color: var(--text); }
 .saved { font-size: 12px; color: var(--text-3); min-height: 20px; }
 
+.banner { display: flex; align-items: center; gap: 10px; margin: 10px 14px; padding: 8px 12px; border-radius: 8px; background: var(--raised); color: var(--text-2); }
+
 /* Recherche */
 .finder { padding: 40px 20px; display: flex; flex-direction: column; gap: 16px; max-width: 760px; margin: 0 auto; }
 .box { border: 1px solid var(--line-strong); border-radius: 20px; background: #131415; overflow: hidden; box-shadow: 0 12px 32px #08090a; }
@@ -206,7 +208,7 @@ dialog::backdrop { background: #000c; }
   .split .scroll { overflow: visible; }
   .split > .card { display: none; }
   .day { display: none; }
-  .banner { margin: 2px 20px 8px; min-height: 44px; padding: 8px 14px; border-radius: 10px; background: var(--raised); align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
+  .banner { margin: 2px 20px 8px; min-height: 44px; padding: 8px 14px; border-radius: 10px; font-size: 14px; }
   .synced { padding: 0 20px 8px; font-size: 13px; line-height: 17px; color: var(--text-3); }
   .row { gap: 13px; padding: 9px 20px; }
   .row .thumb, .result .thumb { width: 46px; height: 58px; border-radius: 7px; }

@@ -390,14 +390,44 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
   }
 });
 
-test('ouverte sur un PC, la page du relais renvoie vers l’adresse locale', async () => {
+test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode PC', async () => {
   const relay = await startRelay();
-  const page = await openPage(await browser.newContext(), relay.origin);
+  const date = () => new Date().toISOString();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  const page = await openPage(context, relay.origin);
   try {
-    await page.getByRole('heading', { name: 'Cette adresse est pour ton téléphone' }).waitFor();
-    assert.equal(await page.getByRole('link').getAttribute('href'), 'http://localhost:8420');
+    await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
+    await page.getByText('scriptor device pair navigateur').waitFor();
+    await page.getByLabel("Lien d'appairage").fill('https://example.com/');
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByLabel("Lien d'appairage").fill(await relay.pair('navigateur'));
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText('Rien sur ce navigateur pour le moment').waitFor();
+
+    const { entries } = await (await fetch(`${PC}/api/library`)).json();
+    for (const entry of entries) {
+      await relay.send('navigateur', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
+    }
+    const entry = entries.find(({ title }) => title.includes('une seule métrique'));
+    // Partagé depuis le téléphone : l'Envoi se voit ici aussi.
+    await relay.send('navigateur', { type: 'share_status', share_id: 'du-telephone', state: 'done', record_id: entry.id, url: entry.url, sent_at: Date.now() / 1000, updated_at: date() });
+    await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+    await page.locator('.row', { hasText: 'une seule métrique' }).click();
+    await page.locator('.split .card h2', { hasText: 'une seule métrique' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Lire la vidéo' }).count(), 0);
+    assert.equal(await page.locator('.card a.cover').getAttribute('href'), entry.url);
+    await page.getByRole('link', { name: 'Envois' }).first().click();
+    await page.locator('.sends', { hasText: 'une seule métrique' }).waitFor();
+
+    await relay.revoke('navigateur');
+    await page.getByRole('link', { name: 'Bibliothèque' }).first().click();
+    await page.reload();
+    await page.getByRole('link', { name: 'Relier de nouveau ce navigateur' }).click();
+    await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
   } finally {
-    await page.context().close();
+    await context.close();
     await relay.down();
   }
 });
