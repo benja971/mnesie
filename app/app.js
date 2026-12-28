@@ -470,6 +470,16 @@ const suggestions = () => {
   return [...counts].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([term]) => term);
 };
 
+// Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
+// demande sert si le champ n'était pas encore prêt à la première.
+const startTyping = (input) => {
+  input.focus();
+  input.select();
+  if (!android) return;
+  android.showKeyboard();
+  setTimeout(() => document.activeElement === input && android.showKeyboard(), 120);
+};
+
 const closeFinder = (event) => {
   if (!openedFromTab) return;
   event.preventDefault();
@@ -847,14 +857,15 @@ const render = () => {
     shell.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
     if (screen === 'recherche') {
       openedFromTab = move === openSearch || (openedFromTab && shown.startsWith('reel/'));
-      if (!move) document.getElementById('query').select();
+      // Au retour d'une fiche, le clavier cacherait les résultats.
+      if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(shell.querySelector('#query'));
     }
     if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
   }
   shown = key;
   pending = false;
   move?.(leaving, shell, scale, {
-    covered: () => shell.querySelector('#query').select(),
+    covered: () => startTyping(shell.querySelector('#query')),
     ended: () => pending && !isBusy() && render(),
   });
 };
