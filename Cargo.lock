@@ -1243,6 +1243,7 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "assert_fs",
+ "base64",
  "clap",
  "dirs",
  "fs2",

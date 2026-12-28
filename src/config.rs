@@ -35,6 +35,22 @@ pub struct Config {
     /// scène trop proche d'une Frame à intervalle fixe est ignorée.
     #[serde(default = "default_frame_dedup_window_secs")]
     pub frame_dedup_window_secs: u32,
+    /// Modèle distant du Provider `scriptor-remote-derive`. Absent par défaut :
+    /// aucun contenu ne quitte la machine sans cette section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_derive: Option<RemoteDeriveConfig>,
+}
+
+/// Accès à une API de chat compatible `OpenAI` qui lit les images.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteDeriveConfig {
+    /// Racine HTTPS de l'API, `/v1` compris.
+    pub base_url: String,
+    /// Identifiant du modèle.
+    pub model: String,
+    /// Fichier qui contient seulement la clé d'API.
+    pub api_key_file: PathBuf,
 }
 
 impl Default for Config {
@@ -47,6 +63,7 @@ impl Default for Config {
             frame_interval_secs: default_frame_interval_secs(),
             frame_scene_threshold: default_frame_scene_threshold(),
             frame_dedup_window_secs: default_frame_dedup_window_secs(),
+            remote_derive: None,
         }
     }
 }

@@ -121,3 +121,11 @@ Requested and effective parameters use a closed non-secret schema:
 - number: `temperature`, `top_p`.
 
 Any other field or nested value is refused before persistence.
+
+## Remote Dérivés
+
+`scriptor-remote-derive` is embedded in `scriptor` and supports only
+`knowledge-card`. It sends the caption, transcription and at most 16 images of the
+Capture to the model declared in the `[remote_derive]` section of `config.toml`.
+It requires `--policy remote-derive@1`, which only the user may choose: never
+select it because a local Dérivé looks insufficient.

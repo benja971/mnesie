@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
@@ -15,12 +15,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur, PhraseQuery, QueryParser, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, DisjunctionMaxQuery, Occur, PhraseQuery, QueryParser, TermQuery,
+};
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Term, TextFieldIndexing, TextOptions,
     Value as TantivyValue,
 };
-use tantivy::tokenizer::{LowerCaser, SimpleTokenizer, TextAnalyzer};
+use tantivy::tokenizer::{
+    Language, LowerCaser, RawTokenizer, SimpleTokenizer, Stemmer, TextAnalyzer, TokenStream,
+};
 use tantivy::{Index, TantivyDocument, doc};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
@@ -46,10 +50,24 @@ const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
 const SEARCH_MAX_CANDIDATES: usize = 500;
 const SEARCH_INDEX_VERSION: u8 = 4;
-const KNOWLEDGE_INDEX_VERSION: u8 = 2;
-const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v1";
+const KNOWLEDGE_INDEX_VERSION: u8 = 3;
+const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
+const KNOWLEDGE_EXACT_BOOST: f32 = 2.0;
+const KNOWLEDGE_TERMS_BOOST: f32 = 0.5;
+/// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens.
+const KNOWLEDGE_STOP_WORDS: &[&str] = &[
+    "a", "an", "and", "au", "aux", "avec", "ce", "ces", "cette", "d", "dans", "de", "des", "du",
+    "en", "est", "et", "for", "in", "is", "l", "la", "le", "les", "ma", "mes", "mon", "my", "of",
+    "on", "or", "ou", "par", "pour", "qu", "que", "qui", "s", "sur", "the", "to", "un", "une",
+    "with",
+];
+/// Préfixes de mise en forme des Fiches : les indexer ferait correspondre
+/// presque toutes les Sources à « source » ou « outils ».
+const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
 const LOCAL_DERIVE_PROVIDER: &str = "scriptor-local-derive";
+const REMOTE_DERIVE_PROVIDER: &str = "scriptor-remote-derive";
+const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
 const JOB_QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_BATCH_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const DEFAULT_READ_LENGTH: usize = 8 * 1024;
@@ -738,13 +756,19 @@ struct SearchFields {
 
 struct KnowledgeFields {
     text: Field,
-    statement_text: Field,
-    statement_kind: Field,
-    reference: Field,
-    statement_id: Field,
-    source_locator: Field,
-    remote_published_at: Field,
-    capture_published_at: Field,
+    text_french: Field,
+    text_english: Field,
+    terms_french: Field,
+    terms_english: Field,
+    results: Field,
+}
+
+/// Un mot de Requête : sa forme exacte et ses racines, comparées chacune au
+/// champ indexé de la même façon.
+struct KnowledgeWord {
+    exact: String,
+    french: String,
+    english: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -762,9 +786,13 @@ struct KnowledgeResult {
     reference: KnowledgeReference,
     statement_id: String,
     source: KnowledgeSourceSummary,
-    #[serde(skip)]
+}
+
+/// Énoncé candidat conservé dans l'Index, avec la date qui départage deux Sources.
+#[derive(Deserialize, Serialize)]
+struct KnowledgeCandidate {
+    result: KnowledgeResult,
     remote_published_at: Option<String>,
-    #[serde(skip)]
     capture_published_at: u64,
 }
 
@@ -824,6 +852,8 @@ struct KnowledgeCard {
 #[derive(Deserialize)]
 struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
+    #[serde(default)]
+    search_terms: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -836,6 +866,8 @@ struct KnowledgeStatement {
 struct KnowledgeCardRecord {
     derivative: KnowledgeDerivativeManifest,
     statements: Vec<KnowledgeStatement>,
+    search_terms: Vec<String>,
+    source_identity: String,
     supersession_key: String,
     source_locator: String,
     remote_published_at: Option<String>,
@@ -913,7 +945,7 @@ fn run_knowledge_batch_command(command: KnowledgeBatchCommand) -> Result<()> {
             .allowed_providers
             .contains(&command.provider)
     {
-        bail!("knowledge batch requires an allowed local knowledge-card Provider");
+        bail!("knowledge batch requires a knowledge-card Provider allowed by its Derive Policy");
     }
     let mut sources = command.sources;
     for source_file in command.source_files {
@@ -3699,8 +3731,8 @@ fn provider_path(name: &str) -> Result<PathBuf> {
     if let Some(path) = from_path {
         return Ok(path);
     }
-    if name == LOCAL_DERIVE_PROVIDER {
-        return std::env::current_exe().context("resolving bundled local Derive Provider");
+    if matches!(name, LOCAL_DERIVE_PROVIDER | REMOTE_DERIVE_PROVIDER) {
+        return std::env::current_exe().context("resolving bundled Derive Provider");
     }
     Err(anyhow::anyhow!("resolving Provider binary `{name}`"))
 }
@@ -4125,18 +4157,19 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
     };
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
-    let query = knowledge_query(&fields, &tokens);
+    let words = knowledge_words(query);
+    let query = knowledge_query(&fields, &words, &tokens);
     let reader = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
         .context("opening knowledge Index reader")?;
     let searcher = reader.searcher();
     let result_limit =
-        usize::try_from(searcher.num_docs()).context("counting knowledge statements")?;
+        usize::try_from(searcher.num_docs()).context("counting knowledge Sources")?;
     let hits = searcher
         .search(&query, &TopDocs::with_limit(result_limit).order_by_score())
         .map_err(|error| anyhow::anyhow!(error))
-        .context("searching knowledge statements")?;
+        .context("searching knowledge Sources")?;
     let mut results = hits
         .into_iter()
         .map(|(score, address)| {
@@ -4144,15 +4177,19 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
                 .doc(address)
                 .map_err(|error| anyhow::anyhow!(error))
                 .context("reading knowledge Search result")?;
-            Ok((score, knowledge_result_for(&document, &fields)?))
+            Ok((score, knowledge_result_for(&document, &fields, &words)?))
         })
         .collect::<Result<Vec<_>>>()?;
     results.sort_unstable_by(|(left_score, left), (right_score, right)| {
         right_score
             .total_cmp(left_score)
             .then_with(|| knowledge_result_date(right).cmp(&knowledge_result_date(left)))
-            .then_with(|| left.reference.artifact_id.cmp(&right.reference.artifact_id))
-            .then_with(|| left.statement_id.cmp(&right.statement_id))
+            .then_with(|| {
+                left.result
+                    .reference
+                    .artifact_id
+                    .cmp(&right.result.reference.artifact_id)
+            })
     });
     let page = knowledge_page(
         KnowledgeCursor {
@@ -4160,7 +4197,10 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
             query: normalized_query,
             snapshot: metadata.snapshot,
             position: 0,
-            results: results.into_iter().map(|(_, result)| result).collect(),
+            results: results
+                .into_iter()
+                .map(|(_, candidate)| candidate.result)
+                .collect(),
         },
         limit,
     )?;
@@ -4190,24 +4230,46 @@ fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<Knowledge
     })
 }
 
-fn knowledge_result_date(result: &KnowledgeResult) -> (Option<&str>, u64) {
+fn knowledge_result_date(result: &KnowledgeCandidate) -> (Option<&str>, u64) {
     (
         result.remote_published_at.as_deref(),
         result.capture_published_at,
     )
 }
 
-fn knowledge_query(fields: &KnowledgeFields, tokens: &[String]) -> BooleanQuery {
-    let mut clauses = tokens
+/// Chaque mot ajoute au score sans être obligatoire, mais une Source doit en
+/// contenir au moins la moitié : une Requête hors sujet reste presque vide.
+fn knowledge_query(
+    fields: &KnowledgeFields,
+    words: &[KnowledgeWord],
+    tokens: &[String],
+) -> BooleanQuery {
+    let term = |field: Field, token: &str, boost: f32| -> Box<dyn tantivy::query::Query> {
+        Box::new(BoostQuery::new(
+            Box::new(TermQuery::new(
+                Term::from_field_text(field, token),
+                IndexRecordOption::WithFreqs,
+            )),
+            boost,
+        ))
+    };
+    let clauses = words
         .iter()
-        .map(|token| {
-            let query: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
-                Term::from_field_text(fields.text, token),
-                IndexRecordOption::WithFreqsAndPositions,
-            ));
-            (Occur::Must, query)
+        .map(|word| {
+            let query: Box<dyn tantivy::query::Query> = Box::new(DisjunctionMaxQuery::new(vec![
+                term(fields.text, &word.exact, KNOWLEDGE_EXACT_BOOST),
+                term(fields.text_french, &word.french, 1.0),
+                term(fields.text_english, &word.english, 1.0),
+                term(fields.terms_french, &word.french, KNOWLEDGE_TERMS_BOOST),
+                term(fields.terms_english, &word.english, KNOWLEDGE_TERMS_BOOST),
+            ]));
+            (Occur::Should, query)
         })
-        .collect::<Vec<_>>();
+        .collect();
+    let matching = BooleanQuery::with_minimum_required_clauses(clauses, words.len().div_ceil(2));
+    let mut ranked: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
+        vec![(Occur::Must, Box::new(matching))];
+    // La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
     if tokens.len() > 1 {
         let phrase = PhraseQuery::new(
             tokens
@@ -4215,31 +4277,70 @@ fn knowledge_query(fields: &KnowledgeFields, tokens: &[String]) -> BooleanQuery 
                 .map(|token| Term::from_field_text(fields.text, token))
                 .collect(),
         );
-        clauses.push((
+        ranked.push((
             Occur::Should,
             Box::new(BoostQuery::new(Box::new(phrase), KNOWLEDGE_PHRASE_BOOST)),
         ));
     }
-    BooleanQuery::new(clauses)
+    BooleanQuery::new(ranked)
+}
+
+/// Mots utiles d'une Requête. Une Requête faite seulement de mots vides les garde.
+fn knowledge_words(query: &str) -> Vec<KnowledgeWord> {
+    let words = || {
+        knowledge_raw_tokens(query)
+            .into_iter()
+            .map(|token| KnowledgeWord {
+                exact: fold_accents(&token),
+                french: knowledge_stem(&token, Language::French),
+                english: knowledge_stem(&token, Language::English),
+            })
+    };
+    let useful = words()
+        .filter(|word| !KNOWLEDGE_STOP_WORDS.contains(&word.exact.as_str()))
+        .collect::<Vec<_>>();
+    if useful.is_empty() {
+        words().collect()
+    } else {
+        useful
+    }
+}
+
+/// Racine d'un mot, sans accent. Les règles françaises lisent les accents : la
+/// racine se calcule donc avant de les retirer.
+fn knowledge_stem(token: &str, language: Language) -> String {
+    let mut analyzer = TextAnalyzer::builder(RawTokenizer::default())
+        .filter(Stemmer::new(language))
+        .build();
+    let mut stream = analyzer.token_stream(token);
+    let mut stem = token.to_string();
+    stream.process(&mut |token| stem.clone_from(&token.text));
+    fold_accents(&stem)
+}
+
+fn fold_accents(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|character| !is_combining_mark(*character))
+        .collect()
+}
+
+fn knowledge_raw_tokens(value: &str) -> Vec<String> {
+    value
+        .nfc()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn knowledge_tokens(value: &str) -> Vec<String> {
-    let normalized = value
-        .nfd()
-        .filter(|character| !is_combining_mark(*character));
-    let mut tokens = Vec::new();
-    let mut token = String::new();
-    for character in normalized.flat_map(char::to_lowercase) {
-        if character.is_alphanumeric() {
-            token.push(character);
-        } else if !token.is_empty() {
-            tokens.push(std::mem::take(&mut token));
-        }
-    }
-    if !token.is_empty() {
-        tokens.push(token);
-    }
-    tokens
+    knowledge_raw_tokens(value)
+        .iter()
+        .map(|token| fold_accents(token))
+        .collect()
 }
 
 fn read_artifact(
@@ -4560,10 +4661,13 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
             if card.format_version != 1 || card.recipe != "knowledge-card" {
                 bail!("knowledge Index has an unsupported knowledge-card format");
             }
-            let supersession_key = knowledge_supersession_key(&manifest)?;
+            let source_identity = knowledge_source_identity(&manifest);
+            let supersession_key = knowledge_supersession_key(&manifest, &source_identity)?;
             records.push(KnowledgeCardRecord {
                 derivative,
                 statements: card.knowledge_core.statements,
+                search_terms: card.knowledge_core.search_terms,
+                source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),
                 remote_published_at: manifest
@@ -4608,18 +4712,19 @@ fn active_knowledge_cards(mut records: Vec<KnowledgeCardRecord>) -> Vec<Knowledg
     active.into_values().collect()
 }
 
-fn knowledge_supersession_key(manifest: &Manifest) -> Result<String> {
-    let social_source = manifest.remote_provenance.as_ref().and_then(|remote| {
-        remote
-            .platform
-            .as_ref()
-            .zip(remote.post_id.as_ref())
-            .map(|(platform, post_id)| format!("social:{platform}:{post_id}"))
-    });
-    let source_identity = social_source
-        .clone()
-        .unwrap_or_else(|| format!("source:{}", manifest.source.sha256));
-    let mut proof_hashes = if social_source.is_some() {
+fn knowledge_social_identity(manifest: &Manifest) -> Option<String> {
+    let remote = manifest.remote_provenance.as_ref()?;
+    let (platform, post_id) = remote.platform.as_ref().zip(remote.post_id.as_ref())?;
+    Some(format!("social:{platform}:{post_id}"))
+}
+
+fn knowledge_source_identity(manifest: &Manifest) -> String {
+    knowledge_social_identity(manifest)
+        .unwrap_or_else(|| format!("source:{}", manifest.source.sha256))
+}
+
+fn knowledge_supersession_key(manifest: &Manifest, source_identity: &str) -> Result<String> {
+    let mut proof_hashes = if knowledge_social_identity(manifest).is_some() {
         manifest
             .extractions
             .iter()
@@ -4652,15 +4757,19 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
                 .set_tokenizer(KNOWLEDGE_ANALYZER_VERSION)
                 .set_index_option(IndexRecordOption::WithFreqsAndPositions),
         );
-        let text = schema_builder.add_text_field("text", text_options);
-        let statement_text = schema_builder.add_text_field("statement_text", STORED);
-        let statement_kind = schema_builder.add_text_field("statement_kind", STRING | STORED);
-        let reference = schema_builder.add_text_field("reference", STORED);
-        let statement_id = schema_builder.add_text_field("statement_id", STRING | STORED);
-        let source_locator = schema_builder.add_text_field("source_locator", STORED);
-        let remote_published_at = schema_builder.add_text_field("remote_published_at", STORED);
-        let capture_published_at = schema_builder.add_u64_field("capture_published_at", STORED);
-        let index = Index::create_in_dir(&temporary, schema_builder.build())
+        for name in [
+            "text",
+            "text_french",
+            "text_english",
+            "terms_french",
+            "terms_english",
+        ] {
+            schema_builder.add_text_field(name, text_options.clone());
+        }
+        schema_builder.add_text_field("results", STORED);
+        let schema = schema_builder.build();
+        let fields = knowledge_fields(&schema)?;
+        let index = Index::create_in_dir(&temporary, schema)
             .map_err(|error| anyhow::anyhow!(error))
             .context("creating knowledge Index")?;
         register_knowledge_analyzer(&index);
@@ -4668,33 +4777,23 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
             .writer(50_000_000)
             .map_err(|error| anyhow::anyhow!(error))
             .context("creating knowledge Index writer")?;
+        // Une Source, un document : les mots d'une Requête peuvent venir de
+        // plusieurs Énoncés, et un post recapturé ne donne qu'un Résultat.
+        let mut sources: BTreeMap<&str, Vec<&KnowledgeCardRecord>> = BTreeMap::new();
         for record in records {
-            let remote_published_at_value =
-                record.remote_published_at.as_deref().unwrap_or_default();
-            let reference_json = serde_json::to_string(&record.derivative.reference)
-                .context("serializing knowledge Card Reference")?;
-            for statement in &record.statements {
-                if is_metadata_only_statement(&statement.text) {
-                    continue;
-                }
-                let text_tokens = knowledge_tokens(&statement.text);
-                if text_tokens.is_empty() {
-                    continue;
-                }
-                writer
-                    .add_document(doc!(
-                        text => text_tokens.join(" "),
-                        statement_text => statement.text.clone(),
-                        statement_kind => statement.kind.clone(),
-                        reference => reference_json.clone(),
-                        statement_id => statement.id.clone(),
-                        source_locator => record.source_locator.clone(),
-                        remote_published_at => remote_published_at_value,
-                        capture_published_at => record.capture_published_at,
-                    ))
-                    .map_err(|error| anyhow::anyhow!(error))
-                    .context("indexing knowledge statement")?;
-            }
+            sources
+                .entry(record.source_identity.as_str())
+                .or_default()
+                .push(record);
+        }
+        for mut cards in sources.into_values() {
+            let Some(document) = knowledge_document(&fields, &mut cards)? else {
+                continue;
+            };
+            writer
+                .add_document(document)
+                .map_err(|error| anyhow::anyhow!(error))
+                .context("indexing knowledge Source")?;
         }
         writer
             .commit()
@@ -4732,11 +4831,84 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
     result
 }
 
-fn is_metadata_only_statement(text: &str) -> bool {
-    let text = text
-        .strip_prefix("La Source indique :")
+/// Document d'une Source : le texte de ses Fiches actives sous chaque forme
+/// comparée, et ses Énoncés candidats.
+fn knowledge_document(
+    fields: &KnowledgeFields,
+    cards: &mut [&KnowledgeCardRecord],
+) -> Result<Option<TantivyDocument>> {
+    // La Fiche la plus récente d'abord : elle gagne à égalité de mots.
+    cards.sort_by_key(|card| std::cmp::Reverse(card.derivative.created_at));
+    let candidates = knowledge_candidates(cards);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let content = candidates
+        .iter()
+        .map(|candidate| knowledge_statement_content(&candidate.result.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let search_terms = cards
+        .iter()
+        .flat_map(|card| card.search_terms.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let stems = |value: &str, language: Language| {
+        knowledge_raw_tokens(value)
+            .iter()
+            .map(|token| knowledge_stem(token, language))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    Ok(Some(doc!(
+        fields.text => knowledge_tokens(&content).join(" "),
+        fields.text_french => stems(&content, Language::French),
+        fields.text_english => stems(&content, Language::English),
+        fields.terms_french => stems(&search_terms, Language::French),
+        fields.terms_english => stems(&search_terms, Language::English),
+        fields.results => serde_json::to_string(&candidates)
+            .context("serializing knowledge Results")?,
+    )))
+}
+
+fn knowledge_candidates(cards: &[&KnowledgeCardRecord]) -> Vec<KnowledgeCandidate> {
+    cards
+        .iter()
+        .flat_map(|card| {
+            card.statements
+                .iter()
+                .map(move |statement| (card, statement))
+        })
+        .filter(|(_, statement)| {
+            !is_metadata_only_statement(&statement.text)
+                && !knowledge_tokens(&statement.text).is_empty()
+        })
+        .map(|(card, statement)| KnowledgeCandidate {
+            result: KnowledgeResult {
+                text: statement.text.clone(),
+                kind: statement.kind.clone(),
+                reference: card.derivative.reference.clone(),
+                statement_id: statement.id.clone(),
+                source: KnowledgeSourceSummary {
+                    locator: card.source_locator.clone(),
+                },
+            },
+            remote_published_at: card.remote_published_at.clone(),
+            capture_published_at: card.capture_published_at,
+        })
+        .collect()
+}
+
+fn knowledge_statement_content(text: &str) -> &str {
+    KNOWLEDGE_STATEMENT_PREFIXES
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
         .unwrap_or(text)
-        .trim();
+        .trim()
+}
+
+fn is_metadata_only_statement(text: &str) -> bool {
+    let text = knowledge_statement_content(text);
     let mut has_marker = false;
     let mut has_token = false;
     for token in text.split_whitespace() {
@@ -4765,59 +4937,56 @@ fn register_knowledge_analyzer(index: &Index) {
 }
 
 fn knowledge_fields(schema: &Schema) -> Result<KnowledgeFields> {
+    let field = |name: &str| {
+        schema
+            .get_field(name)
+            .with_context(|| format!("reading knowledge {name} field"))
+    };
     Ok(KnowledgeFields {
-        text: schema
-            .get_field("text")
-            .context("reading knowledge text field")?,
-        statement_text: schema
-            .get_field("statement_text")
-            .context("reading knowledge statement_text field")?,
-        statement_kind: schema
-            .get_field("statement_kind")
-            .context("reading knowledge statement_kind field")?,
-        reference: schema
-            .get_field("reference")
-            .context("reading knowledge reference field")?,
-        statement_id: schema
-            .get_field("statement_id")
-            .context("reading knowledge statement_id field")?,
-        source_locator: schema
-            .get_field("source_locator")
-            .context("reading knowledge source_locator field")?,
-        remote_published_at: schema
-            .get_field("remote_published_at")
-            .context("reading knowledge remote_published_at field")?,
-        capture_published_at: schema
-            .get_field("capture_published_at")
-            .context("reading knowledge capture_published_at field")?,
+        text: field("text")?,
+        text_french: field("text_french")?,
+        text_english: field("text_english")?,
+        terms_french: field("terms_french")?,
+        terms_english: field("terms_english")?,
+        results: field("results")?,
     })
 }
 
+/// Choisit l'Énoncé de la Source qui contient le plus de mots de la Requête. À
+/// égalité, le premier Énoncé de la Fiche la plus récente.
 fn knowledge_result_for(
     document: &TantivyDocument,
     fields: &KnowledgeFields,
-) -> Result<KnowledgeResult> {
-    let remote_published_at =
-        stored_search_string(document, fields.remote_published_at, "remote_published_at")?;
-    Ok(KnowledgeResult {
-        text: stored_search_string(document, fields.statement_text, "statement_text")?,
-        kind: stored_search_string(document, fields.statement_kind, "statement_kind")?,
-        reference: serde_json::from_str(&stored_search_string(
-            document,
-            fields.reference,
-            "reference",
-        )?)
-        .context("parsing knowledge Card Reference")?,
-        statement_id: stored_search_string(document, fields.statement_id, "statement_id")?,
-        source: KnowledgeSourceSummary {
-            locator: stored_search_string(document, fields.source_locator, "source_locator")?,
-        },
-        remote_published_at: (!remote_published_at.is_empty()).then_some(remote_published_at),
-        capture_published_at: document
-            .get_first(fields.capture_published_at)
-            .and_then(|value| TantivyValue::as_u64(&value))
-            .context("reading stored knowledge capture_published_at")?,
-    })
+    words: &[KnowledgeWord],
+) -> Result<KnowledgeCandidate> {
+    let candidates: Vec<KnowledgeCandidate> =
+        serde_json::from_str(&stored_search_string(document, fields.results, "results")?)
+            .context("parsing knowledge Results")?;
+    candidates
+        .into_iter()
+        .rev()
+        .max_by_key(|candidate| knowledge_word_matches(&candidate.result.text, words))
+        .context("knowledge Source has no Result")
+}
+
+fn knowledge_word_matches(text: &str, words: &[KnowledgeWord]) -> usize {
+    let tokens = knowledge_raw_tokens(knowledge_statement_content(text));
+    let found = |matches: &dyn Fn(&KnowledgeWord, &str) -> bool| {
+        words
+            .iter()
+            .filter(|word| tokens.iter().any(|token| matches(word, token)))
+            .count()
+    };
+    let exact = found(&|word, token| fold_accents(token) == word.exact);
+    let close = found(&|word, token| {
+        fold_accents(token) == word.exact
+            || knowledge_stem(token, Language::French) == word.french
+            || knowledge_stem(token, Language::English) == word.english
+    });
+    // Un mot proche compte, un mot exact départage.
+    close
+        .saturating_mul(words.len().saturating_add(1))
+        .saturating_add(exact)
 }
 
 fn read_knowledge_metadata() -> Result<KnowledgeIndexMetadata> {
@@ -5257,6 +5426,9 @@ fn reconcile_interrupted(job_id: &str) -> Result<Job> {
 }
 
 fn policy_for(value: &str) -> Result<Policy> {
+    if value == REMOTE_DERIVE_POLICY_NAME {
+        return remote_derive_policy();
+    }
     if value != POLICY_NAME && value != "safe-web@1" {
         let document: PolicyDocument =
             serde_json::from_str(value).context("parsing Policy JSON")?;
@@ -5317,6 +5489,16 @@ fn policy_for(value: &str) -> Result<Policy> {
     )
 }
 
+/// Seule Policy qui laisse sortir le contenu d'une Capture, et seulement vers
+/// le modèle que l'utilisateur a déclaré dans sa configuration.
+fn remote_derive_policy() -> Result<Policy> {
+    let mut snapshot = policy_for(POLICY_NAME)?.snapshot;
+    snapshot.allows_remote_calls = true;
+    snapshot.allowed_providers = vec![REMOTE_DERIVE_PROVIDER.to_string()];
+    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard];
+    normalize_policy("remote-derive".to_string(), 1, snapshot)
+}
+
 fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result<Policy> {
     const LOCAL_PROVIDERS: &[&str] = &[
         "ffmpeg",
@@ -5341,7 +5523,10 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "scriptor-binary-acquirer",
         "yt-dlp",
     ];
-    let valid_identity = matches!((id.as_str(), version), ("safe-local" | "safe-web", 1));
+    let valid_identity = matches!(
+        (id.as_str(), version),
+        ("safe-local" | "safe-web" | "remote-derive", 1)
+    );
     if !valid_identity {
         bail!("invalid Policy identity {id}@{version}");
     }
@@ -5361,10 +5546,10 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     {
         bail!("invalid Policy limits");
     }
-    let (allows_remote_calls, allowed_providers) = if id == "safe-local" {
-        (false, LOCAL_PROVIDERS)
-    } else {
-        (true, WEB_PROVIDERS)
+    let (allows_remote_calls, allowed_providers) = match id.as_str() {
+        "safe-local" => (false, LOCAL_PROVIDERS),
+        "remote-derive" => (true, &[REMOTE_DERIVE_PROVIDER][..]),
+        _ => (true, WEB_PROVIDERS),
     };
     if snapshot.allows_remote_calls != allows_remote_calls
         || snapshot
@@ -5372,6 +5557,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
             .iter()
             .any(|provider| !allowed_providers.contains(&provider.as_str()))
         || (id == "safe-web" && !snapshot.allowed_recipes.is_empty())
+        || (id == "remote-derive" && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard])
         || snapshot.allowed_recipes.iter().any(|recipe| {
             !matches!(
                 recipe,

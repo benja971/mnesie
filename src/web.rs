@@ -74,32 +74,15 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().context("launching binary acquirer")?;
-    loop {
-        if is_cancelled()? {
-            terminate_process_group(&child)?;
-            child.wait().context("reaping cancelled binary acquirer")?;
-            bail!("binary acquisition cancelled");
-        }
-        if SystemTime::now() >= deadline {
-            terminate_process_group(&child)?;
-            child.wait().context("reaping timed out binary acquirer")?;
-            bail!("Capture exceeds safe-web@1 duration budget");
-        }
-        if directory_size(staging)? > disk_byte_limit {
-            terminate_process_group(&child)?;
-            child
-                .wait()
-                .context("reaping disk-limited binary acquirer")?;
-            bail!("Capture exceeds safe-web@1 disk budget");
-        }
-        if child
-            .try_wait()
-            .context("checking binary acquirer status")?
-            .is_some()
-        {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
+    if supervise(
+        &mut child,
+        staging,
+        deadline,
+        disk_byte_limit,
+        &is_cancelled,
+    )? == Supervision::Cancelled
+    {
+        bail!("binary acquisition cancelled");
     }
     let output = child
         .wait_with_output()
@@ -176,30 +159,15 @@ where
         let mut child = command
             .spawn()
             .context("launching Playwright page renderer")?;
-        loop {
-            if is_cancelled()? {
-                terminate_process_group(&child)?;
-                child.wait().context("reaping cancelled page renderer")?;
-                return Ok(Capture::Cancelled);
-            }
-            if SystemTime::now() >= deadline {
-                terminate_process_group(&child)?;
-                child.wait().context("reaping timed out page renderer")?;
-                bail!("Capture exceeds safe-web@1 duration budget");
-            }
-            if directory_size(staging)? > disk_byte_limit {
-                terminate_process_group(&child)?;
-                child.wait().context("reaping disk-limited page renderer")?;
-                bail!("Capture exceeds safe-web@1 disk budget");
-            }
-            if child
-                .try_wait()
-                .context("checking page renderer status")?
-                .is_some()
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
+        if supervise(
+            &mut child,
+            staging,
+            deadline,
+            disk_byte_limit,
+            &is_cancelled,
+        )? == Supervision::Cancelled
+        {
+            return Ok(Capture::Cancelled);
         }
         let renderer_output = child
             .wait_with_output()
@@ -274,6 +242,57 @@ fn isolated_web_command(program: &str) -> Command {
         command.env("PATH", path);
     }
     command
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Supervision {
+    Exited,
+    Cancelled,
+}
+
+/// Attend la fin d'un Provider Web. Toute autre issue, erreur comprise, arrête
+/// son groupe de processus : sinon il tournerait sans limite de durée.
+fn supervise(
+    child: &mut Child,
+    staging: &Path,
+    deadline: SystemTime,
+    disk_byte_limit: u64,
+    is_cancelled: &dyn Fn() -> Result<bool>,
+) -> Result<Supervision> {
+    let outcome = poll_until_exit(child, staging, deadline, disk_byte_limit, is_cancelled);
+    if !matches!(outcome, Ok(Supervision::Exited)) {
+        terminate_process_group(child)?;
+        child.wait().context("reaping stopped Web Provider")?;
+    }
+    outcome
+}
+
+fn poll_until_exit(
+    child: &mut Child,
+    staging: &Path,
+    deadline: SystemTime,
+    disk_byte_limit: u64,
+    is_cancelled: &dyn Fn() -> Result<bool>,
+) -> Result<Supervision> {
+    loop {
+        if is_cancelled()? {
+            return Ok(Supervision::Cancelled);
+        }
+        if SystemTime::now() >= deadline {
+            bail!("Capture exceeds safe-web@1 duration budget");
+        }
+        if directory_size(staging)? > disk_byte_limit {
+            bail!("Capture exceeds safe-web@1 disk budget");
+        }
+        if child
+            .try_wait()
+            .context("checking Web Provider status")?
+            .is_some()
+        {
+            return Ok(Supervision::Exited);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn terminate_process_group(child: &Child) -> Result<()> {
