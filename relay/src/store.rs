@@ -1,4 +1,4 @@
-//! Boîtes de réception des Appareils, dans une base SQLite.
+//! Boîtes de réception des Appareils, dans une base `SQLite`.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
