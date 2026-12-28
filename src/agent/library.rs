@@ -1,5 +1,6 @@
 //! Lectures du Référentiel partagées par les interfaces de Scriptor. Chaque
 //! fonction retourne une valeur, n'imprime rien et ne crée aucune Capture.
+//! Le schéma annonce les entiers en `i64` : Claude Code ignore le format `uint`.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -18,10 +19,12 @@ use super::{
 #[derive(Serialize, JsonSchema)]
 pub(super) struct SearchResults {
     /// Number of matching posts, on all pages.
+    #[schemars(with = "i64")]
     pub total: usize,
     pub results: Vec<SearchResult>,
     /// Offset of the next page, absent on the last one.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<i64>")]
     pub next_offset: Option<usize>,
 }
 
@@ -87,6 +90,7 @@ pub(super) struct TextEntry {
     /// `extraction-caption` is the caption, `…-transcription` the speech, `…-ocr` the on-screen
     /// text of one image.
     pub artifact_id: String,
+    #[schemars(with = "i64")]
     pub size_bytes: u64,
 }
 
@@ -95,6 +99,7 @@ pub(super) struct TextContent {
     pub text: String,
     /// Where to continue, absent at the end of the text.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<i64>")]
     pub next_offset: Option<u64>,
 }
 

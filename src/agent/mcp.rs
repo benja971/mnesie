@@ -36,8 +36,10 @@ struct SearchParameters {
     /// at least half of them, so prefer two to five specific words.
     query: String,
     /// Number of posts to return, from 1 to 20. Default 10.
+    #[schemars(with = "Option<i64>")]
     limit: Option<usize>,
     /// Number of posts to skip: the previous answer's `next_offset`. Default 0.
+    #[schemars(with = "Option<i64>")]
     offset: Option<usize>,
 }
 
@@ -54,6 +56,7 @@ struct TextParameters {
     /// An `artifact_id` from the `texts` of that record.
     artifact_id: String,
     /// Byte to start from: the previous answer's `next_offset`. Default 0.
+    #[schemars(with = "Option<i64>")]
     offset: Option<u64>,
 }
 
