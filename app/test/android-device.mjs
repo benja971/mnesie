@@ -57,13 +57,14 @@ const jobState = () => shell(`dumpsys jobscheduler ${APP} | grep -E "JOB #|Num f
 const deliveredByAndroid = async () => {
   const since = Date.now();
   let arrived = false;
-  const message = relay.next().finally(() => (arrived = true));
+  const message = relay.next(9).finally(() => (arrived = true));
   while (!arrived) {
     console.log(`  ${Date.now() - since} ms : ${shell(`cmd jobscheduler run -f ${APP} 1 2>&1 || true`).trim()}`);
     await Promise.race([message.catch(() => {}), pause(4_000)]);
-    if (!arrived) console.log(jobState());
+    if (!arrived) console.log(jobState(), 'processus :', shell(`pidof ${APP} || true`).trim() || 'aucun');
   }
   console.log(`  reçu après ${Date.now() - since} ms`);
+  if (Date.now() - since > 6_000) console.log(shell(`logcat -d -v time -t 400 | grep -E "${APP}|JobScheduler|JobServiceContext" | cut -c1-220 | tail -40`));
   return message;
 };
 const step = (name) => console.log(`- ${name}`);

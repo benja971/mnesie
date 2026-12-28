@@ -132,11 +132,13 @@ export const startRelay = async () => {
       const body = await seal(key, 'laptop', device, id, { v: 1, ...message });
       await call(`devices/${device}/messages/${id}`, { method: 'PUT', body });
     },
-    // Attend le prochain message du téléphone.
-    next: async () => {
-      const { messages } = await (await call(`messages?after=${after}&wait=10`)).json();
-      const [message] = messages;
-      if (!message) throw new Error('Aucun message du téléphone en 10 secondes');
+    // Attend le prochain message du téléphone, par tranches de 10 secondes.
+    next: async (tries = 1) => {
+      let message;
+      for (let left = tries; !message && left; left -= 1) {
+        [message] = (await (await call(`messages?after=${after}&wait=10`)).json()).messages;
+      }
+      if (!message) throw new Error(`Aucun message du téléphone en ${tries * 10} secondes`);
       after = message.seq;
       const envelope = new Uint8Array(await (await call(`messages/${message.seq}`)).arrayBuffer());
       const content = await open(key, message.sender, 'laptop', message.message_id, envelope);
