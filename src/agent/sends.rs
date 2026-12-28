@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::{
     Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, REMOTE_DERIVE_POLICY_NAME,
-    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, is_terminal, jobs_dir,
-    entries, read_json, reconcile_interrupted,
+    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, entries, is_terminal,
+    jobs_dir, read_json, reconcile_interrupted,
 };
 use crate::config::Config;
 
@@ -63,9 +63,7 @@ pub(super) fn list() -> Result<Vec<Send>> {
 fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
     let item = batch.batch_items.get(position);
     let (state, capture_id, error) = match item {
-        Some(item) if item.reference.is_some() => {
-            (SendState::Done, item.capture_id.clone(), None)
-        }
+        Some(item) if item.reference.is_some() => (SendState::Done, item.capture_id.clone(), None),
         Some(item) => (
             SendState::Failed,
             item.capture_id.clone(),
