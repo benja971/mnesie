@@ -231,6 +231,18 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.ok((await page.locator('.tiles .tile').count()) > 2);
   assert.match(await page.locator('.tiles .tile').first().innerText(), /Trois graphiques/);
   await page.getByRole('button', { name: 'Plus anciennes' }).click();
+  // Les puces tiennent sur une ligne : la molette les fait défiler, et celle choisie se montre.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const chips = page.locator('[data-strip="categories"]');
+  await page.locator('.strip.after').waitFor();
+  assert.equal(await chips.evaluate((row) => new Set([...row.children].map((chip) => chip.offsetTop)).size), 1);
+  await chips.hover();
+  await page.mouse.wheel(0, 400);
+  await page.locator('.strip.before:not(.after)').waitFor();
+  await page.getByRole('button', { name: 'Tout', exact: true }).evaluate((chip) => chip.click());
+  await page.locator('.strip.after:not(.before)').waitFor();
+  await page.setViewportSize(wide);
   await page.getByRole('link', { name: 'Envois' }).first().click();
   await page.getByText('Description des images').waitFor();
   await page.getByText('Post privé ou supprimé.').waitFor();

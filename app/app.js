@@ -173,6 +173,7 @@ const refine = (change) => {
   Object.assign(ui, change);
   render();
   for (const node of document.querySelectorAll('[data-scroll="board"], [data-scroll="list"]')) node.scrollTop = 0;
+  showPressedChip(move ? 'smooth' : 'auto');
   move?.(() => pending && !isBusy() && render());
 };
 
@@ -275,6 +276,44 @@ const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmi
     button.disabled = !input.value.trim();
   };
   return h('form', { class: 'bar', novalidate: true, onsubmit: submit }, icon(picture, 17), h('label', { class: 'sr', for: id }, label), input, button);
+};
+
+// Des puces sur une seule ligne, qui défile. Un fondu et, à la souris, une flèche montrent la suite.
+const strip = (name, attributes, chips) => {
+  const row = h('div', { class: 'chips', 'data-strip': name, ...attributes }, chips);
+  const arrow = (step, picture) =>
+    h('button', { class: `round ${picture}`, type: 'button', tabindex: -1, 'aria-hidden': 'true', onclick: () => row.scrollBy({ left: step * row.clientWidth * 0.7, behavior: wantsMotion() ? 'smooth' : 'auto' }) }, icon(picture, 13));
+  const frame = h('div', { class: 'strip' }, row, arrow(-1, 'back'), arrow(1, 'forward'));
+  const rest = () => row.scrollWidth - row.clientWidth - row.scrollLeft;
+  const mark = () => {
+    frame.classList.toggle('before', row.scrollLeft > 1);
+    frame.classList.toggle('after', rest() > 1);
+  };
+  row.addEventListener('scroll', mark);
+  row.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    // Au bout de la ligne, la molette fait de nouveau défiler la page.
+    if (event.deltaY > 0 ? rest() <= 1 : row.scrollLeft <= 0) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+  });
+  row.addEventListener('keydown', (event) => {
+    const next = { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[event.key];
+    const chip = next && document.activeElement[next];
+    if (!chip?.matches('button')) return;
+    event.preventDefault();
+    chip.focus();
+  });
+  const resized = new ResizeObserver(mark);
+  [row, ...row.children].forEach((node) => resized.observe(node));
+  return frame;
+};
+
+const showPressedChip = (behavior) => {
+  for (const row of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
+    const chip = row.querySelector('[aria-pressed="true"]');
+    if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
+  }
 };
 
 /* Bibliothèque */
@@ -613,11 +652,9 @@ const finder = () => {
           results,
         ),
         suggestions().length > 0 &&
-          h(
-            'div',
-            { class: 'chips' },
+          strip('suggestions', {}, [
             h('span', { class: 'only-pc' }, 'Essaie'),
-            suggestions().map((term) =>
+            ...suggestions().map((term) =>
               h(
                 'button',
                 {
@@ -632,7 +669,7 @@ const finder = () => {
                 term,
               ),
             ),
-          ),
+          ]),
       ),
     ),
   );
@@ -657,9 +694,9 @@ const inspirations = () => {
         ? h(
             'div',
             { class: 'board' },
-            h(
-              'div',
-              { class: 'chips', role: 'group', 'aria-label': "Type d'écran", 'data-move': 'chips' },
+            strip(
+              'categories',
+              { role: 'group', 'aria-label': "Type d'écran", 'data-move': 'chips' },
               categories.map((category) =>
                 h('button', { class: 'chip', type: 'button', 'data-id': category, 'aria-pressed': String(category === ui.category), onclick: choose({ category }) }, category),
               ),
@@ -956,6 +993,7 @@ const render = () => {
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
   for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
   // Une puce touchée du doigt n'a pas à montrer le contour du clavier.
+  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
   const focused = document.activeElement?.closest?.('[data-id]:not(.chip), .chip[data-id]:focus-visible')?.dataset.id;
   const shell = h(
     'div',
@@ -968,6 +1006,8 @@ const render = () => {
   for (const node of [...document.body.children]) if (!move || node !== leaving) node.remove();
   document.body.append(shell);
   for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
+  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+  if (key !== shown) showPressedChip('auto');
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
     shell.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
