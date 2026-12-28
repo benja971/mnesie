@@ -6,6 +6,8 @@ accepted
 
 Le dossier `app/` contient une app web sans étape de compilation. Sur le PC, `scriptor serve` la sert avec une API HTTP locale. Sur Android, elle vit dans un APK, ou s'installe depuis le relais avec Chrome. Elle reçoit les partages et garde une copie des Entrées dans IndexedDB. Seule la source de données change : `laptop.js` lit l'API, `phone.js` lit la copie.
 
+L'adresse du relais sert aussi de site : la largeur de l'écran choisit la mise en page, et chaque navigateur se connecte une fois, comme un téléphone, avec sa propre clé.
+
 ## Considered Options
 
 - Des écrans natifs sur Android et sur le PC : rejeté, car il faudrait écrire et publier trois fois les mêmes écrans.
@@ -19,8 +21,8 @@ La recherche de l'ADR 0009 existe deux fois, en Rust et en JavaScript. `app/test
 
 `scriptor serve` écoute sur `127.0.0.1`. Il refuse un `Host` inconnu et, pour toute écriture, une autre origine : une page web ouverte dans le navigateur ne peut donc pas l'utiliser. Un autre programme du même ordinateur le peut, comme il peut déjà lire les fichiers.
 
-Les vidéos restent sur le PC. Le téléphone ouvre l'original sur Instagram.
+Les vidéos restent sur le PC. Le téléphone et le site ouvrent l'original sur Instagram.
 
-La copie du téléphone n'est protégée que par le verrouillage de l'appareil. Android peut l'effacer si la place manque ; le PC la renvoie alors sur demande.
+La copie d'un téléphone ou d'un navigateur n'est protégée que par le verrouillage de l'appareil. Il peut l'effacer si la place manque ; le PC la renvoie alors sur demande.
 
-Installée depuis le navigateur, la sûreté de l'app dépend du serveur qui livre son code, comme le dit le README du relais. L'APK embarque ce code et n'a pas cette limite. En échange, un changement d'écran demande d'installer un nouvel APK.
+Ouverte dans un navigateur, la sûreté de l'app dépend du serveur qui livre son code, comme le dit le README du relais. L'APK embarque ce code et n'a pas cette limite. En échange, un changement d'écran demande d'installer un nouvel APK.
