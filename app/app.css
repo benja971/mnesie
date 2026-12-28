@@ -192,7 +192,8 @@ dialog::backdrop { background: #000c; }
 @media (max-width: 820px) {
   body { font-size: 15px; line-height: 21px; background: #0d0d0d; }
   .only-phone { display: flex; }
-  .shell { display: block; }
+  body:has(.shell) { overflow: hidden; }
+  .shell { display: block; overflow: clip; }
   .side, .only-pc { display: none !important; }
   main { height: 100%; padding: 0; }
   .panel { border: 0; border-radius: 0; background: none; }
@@ -220,9 +221,22 @@ dialog::backdrop { background: #000c; }
   .tabs > div { padding: 0 5px; }
   .tabs a { display: grid; place-items: center; color: var(--text-3); }
   .tabs div a { width: 64px; height: 48px; border-radius: 999px; }
-  .tabs div a[aria-current] { background: #37373c; color: var(--text); }
+  .tabs div a { position: relative; }
+  .tabs div a[aria-current] { color: var(--text); }
+  .tabs .marker { position: absolute; z-index: -1; inset: 0; border-radius: 999px; background: #37373c; }
   .tabs > a { width: 58px; color: var(--text); }
   .tabs .icon { stroke-width: 1.4; }
+
+  /* Transitions : l'écran quitté, la bulle de la loupe, puis l'écran qui arrive. */
+  .leaving { position: fixed; inset: 0; pointer-events: none; }
+  .arriving { position: relative; z-index: 0; }
+  .above { z-index: 2; }
+  .bloom { position: fixed; z-index: 1; right: calc(45px - 232px); bottom: calc(49px - 232px + var(--bottom)); width: 464px; height: 464px; border-radius: 50%; background: #2a2a2f; pointer-events: none; }
+  .bloom > div { height: 100%; border-radius: 50%; background: #0d0d0d; }
+  .lens, .bloom-lens { position: fixed; z-index: 3; pointer-events: none; }
+  .lens .icon { display: block; stroke-width: 1.4; }
+  .bloom-lens { right: 16px; bottom: calc(20px + var(--bottom)); width: 58px; height: 58px; display: grid; place-items: center; }
+  .bloom-lens .icon { stroke-width: 1.4; }
 
   .finder { padding: calc(12px + var(--top)) 0 0; gap: 10px; }
   .box { border: 0; border-radius: 0; background: none; box-shadow: none; }

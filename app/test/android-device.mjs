@@ -162,6 +162,24 @@ try {
   shell('input keyevent BACK');
   await page.locator('.row').first().waitFor();
 
+  step('la recherche sort de la loupe, et le geste retour l’y ramène');
+  const full = await page.evaluate(() => innerHeight);
+  await page.getByRole('link', { name: 'Rechercher' }).click();
+  await until('le clavier de la recherche est ouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
+  await screenshot('8-recherche');
+  await page.getByRole('link', { name: 'Fermer' }).click();
+  await page.locator('.tabs').waitFor();
+  await page.waitForFunction(() => document.body.children.length === 1);
+  await until('le clavier est refermé', () => page.evaluate((before) => innerHeight === before, full));
+  await page.getByRole('link', { name: 'Rechercher' }).click();
+  await until('le clavier de la recherche est rouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
+  shell('input keyevent BACK');
+  await until('le premier retour ferme le clavier', () => page.evaluate((before) => innerHeight === before, full));
+  shell('input keyevent BACK');
+  await page.locator('.tabs').waitFor();
+  await page.waitForFunction(() => document.body.children.length === 1);
+  await screenshot('9-retour-de-recherche');
+
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();
   shell('input keyevent HOME');

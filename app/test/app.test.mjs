@@ -261,6 +261,29 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.evaluate(() => navigator.serviceWorker.ready);
     assert.deepEqual(page.problems, []);
 
+    // La recherche sort de la loupe et y rentre ; l'onglet et la liste gardent leur place.
+    const moving = () => page.waitForFunction(() => document.querySelectorAll('.shell').length === 2);
+    const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving'));
+    const list = page.locator('[data-scroll=list]');
+    await list.evaluate((node) => (node.scrollTop = 60));
+    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await moving();
+    await still();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
+    await page.goBack();
+    await moving();
+    await still();
+    assert.equal(await list.evaluate((node) => node.scrollTop), 60);
+    await page.getByRole('link', { name: 'Envois' }).last().click();
+    await moving();
+    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await still();
+    await page.getByRole('link', { name: 'Fermer' }).click();
+    await still();
+    assert.equal(await page.evaluate(() => location.hash), '#/envois');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
+    assert.deepEqual(page.problems, []);
+
     // Relais coupé : l'app s'ouvre, cherche et garde les partages.
     await relay.down();
     await page.goto(`${relay.origin}/`);
