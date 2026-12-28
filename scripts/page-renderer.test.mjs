@@ -19,10 +19,12 @@ for (const address of ["0.0.0.0", "192.0.0.8", "255.255.255.255", "::ffff:192.16
 for (const address of ["93.184.216.34", "2606:2800:220:1::1", "::ffff:93.184.216.34", "64:ff9b::5db8:d822"]) {
   assert.equal(privateIp(address), false, `${address} must be accepted`);
 }
-const interfaces = { wlan0: [{ address: "2a01:cb0c:1:2::10", cidr: "2a01:cb0c:1:2::10/128" }, { address: "192.168.1.20", cidr: "192.168.1.20/24" }] };
+const interfaces = { lo: [{ address: "::1", cidr: "::1/128", internal: true }, { address: "127.0.0.1", cidr: "127.0.0.1/8", internal: true }], wlan0: [{ address: "2a01:cb0c:1:2::10", cidr: "2a01:cb0c:1:2::10/128" }, { address: "192.168.1.20", cidr: "192.168.1.20/24" }] };
 assert.equal(sameNetwork("2a01:cb0c:1:2::53", interfaces), true, "a neighbour with a public IPv6 address is local");
 assert.equal(sameNetwork("2a01:cb0c:1:3::53", interfaces), false);
 assert.equal(sameNetwork("93.184.216.34", interfaces), false);
+assert.equal(sameNetwork("93.184.216.34"), false, "a public address is not on the network of this machine");
+assert.equal(sameNetwork("192.168.1.53", interfaces), true);
 
 const proxyServer = createServer((_request, response) => response.writeHead(502).end());
 await new Promise((resolve) => proxyServer.listen(0, "127.0.0.1", resolve));

@@ -43,7 +43,9 @@ export const sameNetwork = (value, interfaces = networkInterfaces()) => {
   const address = value.split("%")[0];
   const family = isIP(address) === 4 ? "ipv4" : "ipv6";
   const networks = new BlockList();
-  for (const { address: own, cidr } of Object.values(interfaces).flat()) {
+  for (const { address: own, cidr, internal } of Object.values(interfaces).flat()) {
+    // `::1` widened to a /64 would hold every IPv4 address; privateIp refuses loopback.
+    if (internal) continue;
     const local = own.split("%")[0];
     const ownFamily = isIP(local) === 4 ? "ipv4" : "ipv6";
     networks.addAddress(local, ownFamily);
