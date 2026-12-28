@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
@@ -19,7 +19,7 @@ use url::Url;
 
 use super::entries::{self, Entry};
 use super::sends::{self, Send, SendState};
-use super::{canonical_batch_source, now_secs, print_json, sha256_bytes};
+use super::{canonical_batch_source, now_secs, print_json, repository_dir, sha256_bytes};
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
 };
@@ -32,6 +32,8 @@ const ERROR_DELAY: Duration = Duration::from_secs(15);
 const REREAD_DELAY: Duration = Duration::from_mins(1);
 /// Délais avant de relancer une Capture qui échoue ou que l'arrêt du PC a coupée.
 const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
+/// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
+const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
 
 #[derive(Args)]
 pub(super) struct SyncCommand {
@@ -205,7 +207,12 @@ struct Sync {
     reread_at: Instant,
     /// Messages illisibles déjà signalés.
     reported: HashSet<u64>,
+    /// État du disque au dernier envoi complet. `None` impose une relecture.
+    published: Option<Stamp>,
 }
+
+/// Dates de modification de ce que les téléphones doivent recevoir.
+type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
@@ -221,7 +228,9 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
         after: 0,
         reread_at: Instant::now(),
         reported: HashSet::new(),
+        published: None,
     };
+    remove_stale_temporaries(&directory)?;
     if command.once {
         return sync.exchange(Duration::ZERO);
     }
@@ -264,10 +273,22 @@ impl Sync {
     }
 
     fn publish(&mut self) -> Result<()> {
+        // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
+        // tour suivant.
+        let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
+        // Relire toute la bibliothèque à chaque tour userait la batterie.
+        if !self.is_busy() && self.published.as_ref() == Some(&stamp) {
+            return Ok(());
+        }
+        self.published = None;
         let entries = entries::entries()?;
         self.advance(&entries)?;
+        let mut complete = true;
         for phone in relay::phones()? {
-            self.update_phone(&phone, &entries)?;
+            complete &= self.update_phone(&phone, &entries)? == Delivery::Delivered;
+        }
+        if complete {
+            self.published = Some(stamp);
         }
         Ok(())
     }
@@ -287,6 +308,8 @@ impl Sync {
             let phones = relay::phones()?;
             for message in &messages {
                 if matches!(self.handle(message, &phones)?, Outcome::Handled) {
+                    // Avant l'accusé de réception, qui peut échouer.
+                    self.published = None;
                     self.client.acknowledge(message.seq)?;
                     handled = true;
                 }
@@ -458,7 +481,7 @@ impl Sync {
         self.save_shares()
     }
 
-    fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<()> {
+    fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
         let path = relay::phone_state_path(&phone.name)?;
         let mut outbox = Outbox {
             client: &self.client,
@@ -481,10 +504,65 @@ impl Sync {
         if statuses(&mut outbox, false)? == Delivery::Delivered
             && outbox.library(entries)? == Delivery::Delivered
         {
-            statuses(&mut outbox, true)?;
+            return statuses(&mut outbox, true);
         }
-        Ok(())
+        Ok(Delivery::MailboxFull)
     }
+}
+
+/// Une Capture, une Dérivation ou une note est publiée par un renommage : la date
+/// de son dossier change.
+fn stamp(repository: &Path, relay: &Path) -> Result<Stamp> {
+    let captures = repository.join("captures");
+    let mut paths = vec![
+        relay.join("phones.json"),
+        repository.join("annotations"),
+        captures.clone(),
+    ];
+    match fs::read_dir(&captures) {
+        Ok(directory) => {
+            for capture in directory {
+                let capture = capture.context("reading Capture directory entry")?;
+                paths.push(capture.path().join("derivatives"));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("listing Captures"),
+    }
+    paths.sort_unstable();
+    paths
+        .into_iter()
+        .map(|path| match fs::metadata(&path) {
+            Ok(metadata) => {
+                let modified = metadata
+                    .modified()
+                    .with_context(|| format!("reading the date of {}", path.display()))?;
+                Ok((path, Some(modified)))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((path, None)),
+            Err(error) => Err(error).with_context(|| format!("checking {}", path.display())),
+        })
+        .collect()
+}
+
+fn remove_stale_temporaries(directory: &Path) -> Result<()> {
+    for entry in fs::read_dir(directory).context("listing relay state")? {
+        let entry = entry.context("reading relay state entry")?;
+        let path = entry.path();
+        let stale = path.extension().is_some_and(|extension| extension == "tmp")
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| {
+                    modified
+                        .elapsed()
+                        .is_ok_and(|age| age >= STALE_TEMPORARY_AGE)
+                });
+        if stale {
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 struct Outbox<'a> {
@@ -645,4 +723,63 @@ fn post_url(link: &str) -> Result<Option<String>> {
         );
     }
     Ok(post(String::from_utf8_lossy(&output.stdout).trim()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
+    use assert_fs::TempDir;
+
+    use super::{remove_stale_temporaries, stamp};
+
+    #[test]
+    fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
+        let repository = TempDir::new().unwrap();
+        let relay = TempDir::new().unwrap();
+        let read = || stamp(repository.path(), relay.path()).unwrap();
+        let old = SystemTime::now() - Duration::from_mins(1);
+        let mut previous = read();
+        assert_eq!(previous, read());
+
+        for created in [
+            "captures/one/derivatives",
+            "captures/one/derivatives/card",
+            "captures/two",
+            "annotations",
+            "annotations/note.json",
+        ] {
+            fs::create_dir_all(repository.path().join(created)).unwrap();
+            assert_ne!(previous, read(), "{created}");
+            for directory in ["captures", "captures/one/derivatives", "annotations"] {
+                if let Ok(directory) = File::open(repository.path().join(directory)) {
+                    directory.set_modified(old).unwrap();
+                }
+            }
+            previous = read();
+        }
+        fs::write(relay.path().join("phones.json"), "[]").unwrap();
+        assert_ne!(previous, read());
+    }
+
+    #[test]
+    fn only_old_temporary_files_are_removed() {
+        let directory = TempDir::new().unwrap();
+        let old = SystemTime::now() - Duration::from_hours(2);
+        for (name, stale) in [("old.tmp", true), ("new.tmp", false), ("phones.json", true)] {
+            let file = File::create(directory.path().join(name)).unwrap();
+            if stale {
+                file.set_modified(old).unwrap();
+            }
+        }
+
+        remove_stale_temporaries(directory.path()).unwrap();
+
+        let left = |name: &str| directory.path().join(name).exists();
+        assert!(!left("old.tmp"));
+        assert!(left("new.tmp"));
+        assert!(left("phones.json"));
+    }
 }
