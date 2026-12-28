@@ -3934,6 +3934,23 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    let responses = call_mcp(
+        &env,
+        &[
+            (
+                "search",
+                serde_json::json!({"query": "react chart library"}),
+            ),
+            ("get_record", serde_json::json!({"capture_id": capture_id})),
+        ],
+    );
+    for described in [
+        &responses[1]["structuredContent"]["results"][0],
+        &responses[2]["structuredContent"],
+    ] {
+        assert_eq!(described["title"], "Bibliothèque de graphiques Nivo");
+        assert_eq!(described["theme"], "Dashboard");
+    }
     assert_eq!(
         files,
         ["content", "context.json", "manifest.json", "prompt.txt"]
@@ -4668,6 +4685,8 @@ fn knowledge_search_social_variants_supersede_only_when_their_proofs_match() {
             &reference,
             &[knowledge_statement("post", "observation", text, &reference)],
         );
+        // Les Fiches sont datées à la seconde.
+        std::thread::sleep(Duration::from_millis(1100));
     }
     let same_state: Value = serde_json::from_slice(
         &env.command()
@@ -5778,4 +5797,208 @@ fn newly_queued_job_is_not_reconciled_before_its_worker_can_register() {
     )
     .expect("Job JSON valide");
     assert_eq!(job["state"], "queued", "{job}");
+}
+
+/// Envoie des appels d'outils au serveur MCP, puis ferme son entrée. Retourne
+/// la réponse d'initialisation suivie d'une réponse par appel.
+fn call_mcp(env: &TestEnv, calls: &[(&str, Value)]) -> Vec<Value> {
+    let mut messages = vec![
+        serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    ];
+    messages.extend((1..).zip(calls).map(|(id, (name, arguments))| {
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": name,
+            "arguments": arguments,
+        }})
+    }));
+    let input = messages
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let output = env
+        .command()
+        .arg("mcp")
+        .write_stdin(format!("{input}\n"))
+        .timeout(Duration::from_secs(20))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let mut responses = String::from_utf8(output)
+        .expect("sortie MCP UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("message MCP JSON"))
+        .collect::<Vec<_>>();
+    responses.sort_by_key(|response| response["id"].as_u64());
+    assert_eq!(
+        responses.iter().skip(1).count(),
+        calls.len(),
+        "{responses:?}"
+    );
+    responses
+        .into_iter()
+        .map(|response| response["result"].clone())
+        .collect()
+}
+
+#[test]
+fn mcp_finds_and_reads_a_record_without_writing_captures() {
+    let env = TestEnv::new("mcp-read");
+    let content = "é".repeat(15_000);
+    let capture_id = create_text_capture_with_content(&env, "charts.txt", &content);
+    let capture = inspect_agent_capture(&env, &capture_id);
+    let reference = artifact_reference(&capture_id, &capture, "proof-source");
+    let repeated = "Aucun texte exploitable.";
+    publish_knowledge_card(
+        &env,
+        &capture_id,
+        &[
+            knowledge_statement("s1", "observation", "Des graphiques React.", &reference),
+            knowledge_statement("s2", "uncertainty", repeated, &reference),
+            knowledge_statement("s3", "uncertainty", repeated, &reference),
+        ],
+    );
+    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let before = fs::read_dir(&captures).expect("Captures").count();
+
+    let id = serde_json::json!(capture_id);
+    let responses = call_mcp(
+        &env,
+        &[
+            ("search", serde_json::json!({"query": "graphique"})),
+            ("get_record", serde_json::json!({"capture_id": id})),
+            (
+                "read_text",
+                serde_json::json!({"capture_id": id, "artifact_id": "proof-source"}),
+            ),
+            (
+                "read_text",
+                serde_json::json!({"capture_id": id, "artifact_id": "proof-source", "offset": 20_000}),
+            ),
+        ],
+    );
+
+    assert_eq!(responses[0]["serverInfo"]["name"], "scriptor");
+    let found = &responses[1]["structuredContent"];
+    assert_eq!(found["total"], 1, "{found}");
+    assert_eq!(found["results"][0]["capture_id"], id);
+    assert_eq!(found["results"][0]["text"], "Des graphiques React.");
+    assert!(found.get("next_offset").is_none());
+    let record = &responses[2]["structuredContent"];
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert_eq!(
+        statements.len(),
+        2,
+        "un Énoncé répété n'apparaît qu'une fois"
+    );
+    assert_eq!(record["texts"][0]["artifact_id"], "proof-source");
+    let first = &responses[3]["structuredContent"];
+    let second = &responses[4]["structuredContent"];
+    assert_eq!(first["next_offset"], 20_000);
+    assert!(second.get("next_offset").is_none());
+    let text = format!(
+        "{}{}",
+        first["text"].as_str().expect("début du texte"),
+        second["text"].as_str().expect("fin du texte")
+    );
+    assert_eq!(text, content);
+    assert_eq!(
+        fs::read_dir(&captures).expect("Captures").count(),
+        before,
+        "le serveur MCP ne crée aucune Capture"
+    );
+}
+
+#[test]
+fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
+    let env = TestEnv::new("mcp-recapture");
+    env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    let mut captures = Vec::new();
+    for (caption, url, id, text) in [
+        (
+            "Caption Instagram complete",
+            "https://www.instagram.com/p/post-1/",
+            "s1",
+            "Ancienne Fiche.",
+        ),
+        (
+            "Caption corrigee",
+            "https://www.instagram.com/alice/p/post-1/",
+            "description-resume",
+            "Fiche avec images.",
+        ),
+        (
+            "Caption sans media",
+            "https://www.instagram.com/bob/p/post-1/",
+            "s1",
+            "Recapture sans description.",
+        ),
+    ] {
+        env.install_binary(
+            "yt-dlp",
+            &FAKE_INSTAGRAM_YT_DLP.replace("Caption Instagram complete", caption),
+        );
+        let capture_id = create_instagram_photo_capture(&env, url);
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "extraction-caption");
+        publish_knowledge_card_from_reference(
+            &env,
+            &capture_id,
+            &reference,
+            &[knowledge_statement(id, "observation", text, &reference)],
+        );
+        captures.push(capture_id);
+        // Les Captures sont datées à la seconde.
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    assert_ne!(captures[0], captures[1]);
+
+    let responses = call_mcp(
+        &env,
+        &[("get_record", serde_json::json!({"capture_id": captures[0]}))],
+    );
+
+    let record = &responses[1]["structuredContent"];
+    assert_eq!(record["capture_id"], *captures[1], "{record}");
+    assert_eq!(record["statements"][0]["text"], "Fiche avec images.");
+    assert_eq!(
+        record["other_capture_ids"],
+        serde_json::json!([captures[2], captures[0]])
+    );
+    assert_eq!(record["account_handle"], "alice_handle");
+}
+
+#[test]
+fn mcp_reports_errors_to_the_model() {
+    let env = TestEnv::new("mcp-errors");
+    let responses = call_mcp(
+        &env,
+        &[
+            ("search", serde_json::json!({"query": "graphique"})),
+            ("search", serde_json::json!({"query": "!!!"})),
+            ("search", serde_json::json!({"query": "a", "limit": 21})),
+            ("get_record", serde_json::json!({"capture_id": "../../etc"})),
+        ],
+    );
+    let messages = responses
+        .iter()
+        .skip(1)
+        .map(|response| {
+            assert_eq!(response["isError"], true, "{response}");
+            response["content"][0]["text"].as_str().expect("erreur")
+        })
+        .collect::<Vec<_>>();
+    assert!(messages[0].starts_with("index_unavailable"));
+    assert!(messages[0].contains("scriptor knowledge index rebuild"));
+    assert!(messages[1].starts_with("invalid_request"));
+    assert!(messages[2].starts_with("invalid_pagination"));
+    assert!(messages[3].starts_with("invalid_identifier"));
 }

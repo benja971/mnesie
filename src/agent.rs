@@ -37,6 +37,8 @@ use crate::{audio, frames, transcribe};
 mod admission;
 mod derive;
 mod error;
+mod library;
+mod mcp;
 mod publication;
 mod social_capture;
 mod web_capture;
@@ -87,6 +89,8 @@ enum AgentCommand {
     Knowledge(KnowledgeCommand),
     Derive(DeriveCommand),
     Job(JobCommand),
+    /// Sert les Fiches en lecture seule à un client MCP, sur stdin et stdout.
+    Mcp,
     #[command(name = "capture-worker", hide = true)]
     CaptureWorker {
         #[arg(long)]
@@ -422,6 +426,14 @@ struct StructuredError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capability: Option<String>,
 }
+
+impl std::fmt::Display for StructuredError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StructuredError {}
 
 #[derive(Serialize)]
 struct CreatedJob<'a> {
@@ -796,6 +808,13 @@ struct KnowledgeCandidate {
     capture_published_at: u64,
 }
 
+/// Sources qui correspondent à une Requête, dans l'ordre de Pertinence lexicale.
+struct KnowledgeMatches {
+    normalized_query: String,
+    snapshot: String,
+    candidates: Vec<KnowledgeCandidate>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct KnowledgeSourceSummary {
     locator: String,
@@ -854,6 +873,8 @@ struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
     #[serde(default)]
     search_terms: Vec<String>,
+    title: Option<String>,
+    theme: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -867,6 +888,8 @@ struct KnowledgeCardRecord {
     derivative: KnowledgeDerivativeManifest,
     statements: Vec<KnowledgeStatement>,
     search_terms: Vec<String>,
+    title: Option<String>,
+    theme: Option<String>,
     source_identity: String,
     supersession_key: String,
     source_locator: String,
@@ -900,6 +923,8 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         Err(error) => return print_agent_error("invalid_command", error.to_string()),
     };
     let result = match cli.command {
+        // stdout porte le protocole MCP : une erreur de démarrage va sur stderr.
+        AgentCommand::Mcp => return mcp::serve(),
         AgentCommand::Capture(command) => run_capture_command(command),
         AgentCommand::Knowledge(command) => run_knowledge_command(command),
         AgentCommand::Derive(command) => run_derive_command(command),
@@ -1112,6 +1137,9 @@ fn print_agent_error(code: &str, message: String) -> Result<()> {
 }
 
 fn agent_error(error: &anyhow::Error) -> StructuredError {
+    if let Some(structured) = error.downcast_ref::<StructuredError>() {
+        return structured.clone();
+    }
     let message = format!("{error:#}");
     if let Some(code) = error.chain().find_map(|cause| {
         cause
@@ -4082,21 +4110,10 @@ fn search_page(mut cursor: SearchCursor, query: &str, limit: usize) -> Result<Se
     })
 }
 
-#[allow(clippy::too_many_lines)]
 fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<()> {
     validate_page_limit(limit)?;
-    let tokens = knowledge_tokens(query);
-    if tokens.is_empty() {
-        return print_json(&AgentError {
-            error: StructuredError {
-                code: "invalid_request".to_string(),
-                message: "knowledge search query must contain at least one token".to_string(),
-                capability: None,
-            },
-        });
-    }
-    let normalized_query = tokens.join(" ");
     if let Some(cursor) = cursor {
+        let normalized_query = normalized_knowledge_query(query)?;
         let cursor = decode_knowledge_cursor(cursor)?;
         let lock = lock_knowledge_index_shared()?;
         let metadata = read_knowledge_metadata()?;
@@ -4112,53 +4129,74 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
         unlock_knowledge_index(&lock)?;
         return print_json(&page);
     }
+    let matches = find_knowledge(query)?;
+    print_json(&knowledge_page(
+        KnowledgeCursor {
+            version: 1,
+            query: matches.normalized_query,
+            snapshot: matches.snapshot,
+            position: 0,
+            results: matches
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.result)
+                .collect(),
+        },
+        limit,
+    )?)
+}
+
+fn structured_error(code: &str, message: impl Into<String>) -> anyhow::Error {
+    StructuredError {
+        code: code.to_string(),
+        message: message.into(),
+        capability: None,
+    }
+    .into()
+}
+
+fn normalized_knowledge_query(query: &str) -> Result<String> {
+    let tokens = knowledge_tokens(query);
+    if tokens.is_empty() {
+        return Err(structured_error(
+            "invalid_request",
+            "knowledge search query must contain at least one token",
+        ));
+    }
+    Ok(tokens.join(" "))
+}
+
+fn find_knowledge(query: &str) -> Result<KnowledgeMatches> {
+    let normalized_query = normalized_knowledge_query(query)?;
+    // Le verrou se libère aussi à la fermeture du fichier, donc sur chaque erreur.
     let lock = lock_knowledge_index_shared()?;
     if let Some(error) = read_knowledge_degradation()? {
-        unlock_knowledge_index(&lock)?;
-        return print_json(&AgentError { error });
+        return Err(error.into());
     }
-    let metadata = match read_knowledge_metadata() {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            unlock_knowledge_index(&lock)?;
-            return print_json(&AgentError {
-                error: StructuredError {
-                    code: "index_unavailable".to_string(),
-                    message: format!("knowledge Index is unavailable: {error:#}"),
-                    capability: None,
-                },
-            });
-        }
-    };
+    let metadata = read_knowledge_metadata().map_err(|error| {
+        structured_error(
+            "index_unavailable",
+            format!("knowledge Index is unavailable: {error:#}"),
+        )
+    })?;
     if metadata.version != KNOWLEDGE_INDEX_VERSION
         || metadata.analyzer != KNOWLEDGE_ANALYZER_VERSION
     {
-        unlock_knowledge_index(&lock)?;
-        return print_json(&AgentError {
-            error: StructuredError {
-                code: "index_degraded".to_string(),
-                message: "knowledge Index has an unsupported format or analyzer".to_string(),
-                capability: None,
-            },
-        });
+        return Err(structured_error(
+            "index_degraded",
+            "knowledge Index has an unsupported format or analyzer",
+        ));
     }
-    let index = match Index::open_in_dir(knowledge_index_path()?) {
-        Ok(index) => index,
-        Err(error) => {
-            unlock_knowledge_index(&lock)?;
-            return print_json(&AgentError {
-                error: StructuredError {
-                    code: "index_unavailable".to_string(),
-                    message: format!("knowledge Index is unavailable: {error}"),
-                    capability: None,
-                },
-            });
-        }
-    };
+    let index = Index::open_in_dir(knowledge_index_path()?).map_err(|error| {
+        structured_error(
+            "index_unavailable",
+            format!("knowledge Index is unavailable: {error}"),
+        )
+    })?;
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
     let words = knowledge_words(query);
-    let query = knowledge_query(&fields, &words, &tokens);
+    let ranked = knowledge_query(&fields, &words, &knowledge_tokens(query));
     let reader = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
@@ -4167,10 +4205,10 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
     let result_limit =
         usize::try_from(searcher.num_docs()).context("counting knowledge Sources")?;
     let hits = searcher
-        .search(&query, &TopDocs::with_limit(result_limit).order_by_score())
+        .search(&ranked, &TopDocs::with_limit(result_limit).order_by_score())
         .map_err(|error| anyhow::anyhow!(error))
         .context("searching knowledge Sources")?;
-    let mut results = hits
+    let mut candidates = hits
         .into_iter()
         .map(|(score, address)| {
             let document: TantivyDocument = searcher
@@ -4180,7 +4218,7 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
             Ok((score, knowledge_result_for(&document, &fields, &words)?))
         })
         .collect::<Result<Vec<_>>>()?;
-    results.sort_unstable_by(|(left_score, left), (right_score, right)| {
+    candidates.sort_unstable_by(|(left_score, left), (right_score, right)| {
         right_score
             .total_cmp(left_score)
             .then_with(|| knowledge_result_date(right).cmp(&knowledge_result_date(left)))
@@ -4191,21 +4229,15 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
                     .cmp(&right.result.reference.artifact_id)
             })
     });
-    let page = knowledge_page(
-        KnowledgeCursor {
-            version: 1,
-            query: normalized_query,
-            snapshot: metadata.snapshot,
-            position: 0,
-            results: results
-                .into_iter()
-                .map(|(_, candidate)| candidate.result)
-                .collect(),
-        },
-        limit,
-    )?;
     unlock_knowledge_index(&lock)?;
-    print_json(&page)
+    Ok(KnowledgeMatches {
+        normalized_query,
+        snapshot: metadata.snapshot,
+        candidates: candidates
+            .into_iter()
+            .map(|(_, candidate)| candidate)
+            .collect(),
+    })
 }
 
 fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<KnowledgePage> {
@@ -4351,6 +4383,14 @@ fn read_artifact(
     requested_length: Option<usize>,
 ) -> Result<()> {
     let request = resolve_read_request(capture_id, artifact_id, reference)?;
+    print_json(&read_text_artifact(&request, offset, requested_length)?)
+}
+
+fn read_text_artifact(
+    request: &ReadRequest,
+    offset: u64,
+    requested_length: Option<usize>,
+) -> Result<ReadArtifact> {
     validate_id(&request.capture_id, "capture")?;
     let length = requested_length.unwrap_or(DEFAULT_READ_LENGTH);
     if length > MAX_READ_LENGTH {
@@ -4371,7 +4411,8 @@ fn read_artifact(
     if sha256_file(&path)? != artifact.sha256
         || request
             .expected_sha256
-            .is_some_and(|expected| expected != artifact.sha256)
+            .as_ref()
+            .is_some_and(|expected| *expected != artifact.sha256)
     {
         bail!("artifact hash does not match its Reference");
     }
@@ -4416,7 +4457,7 @@ fn read_artifact(
     };
     let text_length = text.len();
     let reference = reference_for_artifact(&manifest.capture_id, &artifact);
-    print_json(&ReadArtifact {
+    Ok(ReadArtifact {
         artifact,
         reference,
         content: ReadContent {
@@ -4667,6 +4708,8 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 derivative,
                 statements: card.knowledge_core.statements,
                 search_terms: card.knowledge_core.search_terms,
+                title: card.knowledge_core.title,
+                theme: card.knowledge_core.theme,
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),
