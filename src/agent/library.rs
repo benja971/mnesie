@@ -1,0 +1,218 @@
+//! Lectures du Référentiel partagées par les interfaces de Scriptor. Chaque
+//! fonction retourne une valeur, n'imprime rien et ne crée aucune Capture.
+
+use std::cmp::Reverse;
+use std::collections::HashSet;
+
+use anyhow::{Context, Result};
+use rmcp::schemars::{self, JsonSchema};
+use serde::Serialize;
+
+use super::{
+    KnowledgeCardRecord, Manifest, ReadRequest, RemoteProvenance, artifact_from_extraction,
+    artifact_from_proof, captures_dir, find_knowledge, is_text_mime, knowledge_card_records,
+    knowledge_source_identity, read_json, read_text_artifact, validate_id, validate_page_limit,
+};
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SearchResults {
+    /// Number of matching posts, on all pages.
+    pub total: usize,
+    pub results: Vec<SearchResult>,
+    /// Offset of the next page, absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SearchResult {
+    /// Identifier to pass to `get_record`.
+    pub capture_id: String,
+    /// Address or local path of the post.
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// Nature of the matching statement, as in `get_record`.
+    pub kind: String,
+    /// The statement of the record that contains the most searched words.
+    pub text: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Record {
+    /// Capture that this record describes: the latest described one of the post, which can differ
+    /// from the requested one when the post was captured again.
+    pub capture_id: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// What the record says about the post. Empty when the post was never described.
+    pub statements: Vec<Statement>,
+    /// Full texts of the post, to read with `read_text`.
+    pub texts: Vec<TextEntry>,
+    /// Other described captures of the same post, whose content differed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_capture_ids: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Statement {
+    pub id: String,
+    /// attributed-declaration: the post says it. attributed-recommendation: the post advises it.
+    /// observation: visible in the post. interpretation: concluded by the model that described it.
+    /// uncertainty: cannot be established from the post.
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct TextEntry {
+    /// `extraction-caption` is the caption, `…-transcription` the speech, `…-ocr` the on-screen
+    /// text of one image.
+    pub artifact_id: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct TextContent {
+    pub text: String,
+    /// Where to continue, absent at the end of the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u64>,
+}
+
+/// Cherche dans les Fiches et retourne une page de Résultats, un par Source.
+pub(super) fn search(query: &str, offset: usize, limit: usize) -> Result<SearchResults> {
+    validate_page_limit(limit)?;
+    let candidates = find_knowledge(query)?.candidates;
+    let total = candidates.len();
+    let next_offset = Some(offset.saturating_add(limit)).filter(|next| *next < total);
+    Ok(SearchResults {
+        total,
+        results: candidates
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|candidate| SearchResult {
+                capture_id: candidate.result.reference.capture_id,
+                source: candidate.result.source.locator,
+                published_at: candidate.remote_published_at,
+                kind: candidate.result.kind,
+                text: candidate.result.text,
+            })
+            .collect(),
+        next_offset,
+    })
+}
+
+fn manifest(capture_id: &str) -> Result<Manifest> {
+    validate_id(capture_id, "capture")?;
+    read_json(&captures_dir()?.join(capture_id).join("manifest.json"))
+}
+
+/// Lit la Fiche d'une Source. Une Source recapturée garde ses anciennes Fiches,
+/// souvent plus pauvres : celle de la Capture la plus récente répond pour toutes.
+pub(super) fn record(capture_id: &str) -> Result<Record> {
+    let requested = manifest(capture_id)?;
+    let identity = knowledge_source_identity(&requested);
+    let mut cards = knowledge_card_records()?
+        .into_iter()
+        .filter(|card| card.source_identity == identity)
+        .collect::<Vec<_>>();
+    cards.sort_by_key(|card| {
+        Reverse((
+            card.capture_published_at,
+            card.derivative.created_at,
+            card.derivative.reference.artifact_id.clone(),
+        ))
+    });
+    let mut cards = cards.into_iter();
+    let Some(latest) = cards.next() else {
+        return Ok(describe(requested, Vec::new(), Vec::new()));
+    };
+    let latest_id = latest.derivative.reference.capture_id.clone();
+    let mut seen = HashSet::from([latest_id.clone()]);
+    let others = cards
+        .map(|card| card.derivative.reference.capture_id)
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
+    Ok(describe(manifest(&latest_id)?, statements(latest), others))
+}
+
+/// Le Provider local répète la même Incertitude pour chaque image sans texte.
+fn statements(card: KnowledgeCardRecord) -> Vec<Statement> {
+    let mut seen = HashSet::new();
+    card.statements
+        .into_iter()
+        .filter(|statement| seen.insert((statement.kind.clone(), statement.text.clone())))
+        .map(|statement| Statement {
+            id: statement.id,
+            kind: statement.kind,
+            text: statement.text,
+        })
+        .collect()
+}
+
+fn describe(
+    manifest: Manifest,
+    statements: Vec<Statement>,
+    other_capture_ids: Vec<String>,
+) -> Record {
+    let texts = std::iter::once(&manifest.proof)
+        .chain(&manifest.artifacts)
+        .map(artifact_from_proof)
+        .chain(manifest.extractions.iter().map(artifact_from_extraction))
+        .filter(|artifact| is_text_mime(&artifact.mime))
+        .map(|artifact| TextEntry {
+            artifact_id: artifact.artifact_id,
+            size_bytes: artifact.size_bytes,
+        })
+        .collect();
+    let remote = manifest.remote_provenance;
+    let from_remote = |field: fn(&RemoteProvenance) -> &Option<String>| {
+        remote.as_ref().and_then(|remote| field(remote).clone())
+    };
+    Record {
+        capture_id: manifest.capture_id,
+        source: manifest.source.locator,
+        platform: from_remote(|remote| &remote.platform),
+        author: from_remote(|remote| &remote.author),
+        account_handle: from_remote(|remote| &remote.account_handle),
+        published_at: from_remote(|remote| &remote.published_at),
+        statements,
+        texts,
+        other_capture_ids,
+    }
+}
+
+/// Lit au plus `length` octets d'un texte publié, à partir de `offset`.
+pub(super) fn read_text(
+    capture_id: String,
+    artifact_id: String,
+    offset: u64,
+    length: usize,
+) -> Result<TextContent> {
+    let content = read_text_artifact(
+        &ReadRequest {
+            capture_id,
+            artifact_id,
+            expected_sha256: None,
+        },
+        offset,
+        Some(length),
+    )?
+    .content;
+    let read = u64::try_from(content.length).context("converting read result length")?;
+    Ok(TextContent {
+        next_offset: content
+            .truncated
+            .then(|| content.offset.saturating_add(read)),
+        text: content.text,
+    })
+}

@@ -1,0 +1,81 @@
+// Source de données du PC : le serveur local `scriptor serve`.
+const ACTIVE = new Set(['queued', 'capturing', 'describing']);
+
+const request = async (path, options) => {
+  const response = await fetch(path, options);
+  if (response.ok) return response;
+  const body = await response.json().catch(() => null);
+  throw new Error(body?.error?.message ?? `Scriptor a répondu ${response.status}`);
+};
+
+const write = (method, path, body) =>
+  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+export const isLaptop = async () => {
+  try {
+    const response = await fetch('/api/sends');
+    return response.ok && response.headers.get('Content-Type') === 'application/json';
+  } catch {
+    return false;
+  }
+};
+
+export const openLaptop = () => {
+  let changed = () => {};
+  let timer;
+  const seen = {};
+  const state = { kind: 'laptop', entries: [], themes: [], sends: [], online: true, loaded: false };
+
+  // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.
+  const read = async (path) => {
+    const text = await (await request(path)).text();
+    if (seen[path] === text) return false;
+    seen[path] = text;
+    Object.assign(state, JSON.parse(text));
+    return true;
+  };
+
+  const refresh = async () => {
+    clearTimeout(timer);
+    let moved = false;
+    try {
+      const sendsMoved = await read('/api/sends');
+      const libraryMoved = sendsMoved || !state.loaded || document.hasFocus() ? await read('/api/library') : false;
+      moved = sendsMoved || libraryMoved || !state.online || !state.loaded;
+      state.online = true;
+      state.loaded = true;
+      state.failure = null;
+    } catch (error) {
+      moved = state.online || state.failure !== error.message;
+      state.online = !(error instanceof TypeError);
+      state.failure = error.message;
+    }
+    if (moved) changed();
+    const active = state.sends.some((send) => ACTIVE.has(send.state));
+    timer = setTimeout(refresh, document.hidden ? 60_000 : active ? 2_000 : 10_000);
+  };
+
+  return {
+    state,
+    start: (listener) => {
+      changed = listener;
+      document.addEventListener('visibilitychange', () => document.hidden || refresh());
+      return refresh();
+    },
+    thumbnail: async (entry) => (entry.has_thumbnail ? `/api/thumbnails/${entry.capture_id}` : null),
+    media: (entry) =>
+      entry.media.map(({ artifact_id: id, mime }) => ({ mime, url: `/api/media/${entry.capture_id}/${id}` })),
+    annotate: async (entry, change) => {
+      await write('PUT', `/api/entries/${entry.id}`, change);
+      await refresh();
+    },
+    send: async (text) => {
+      await write('POST', '/api/sends', { url: text });
+      await refresh();
+    },
+    retry: async (send) => {
+      await write('POST', '/api/sends', { url: send.url });
+      await refresh();
+    },
+  };
+};

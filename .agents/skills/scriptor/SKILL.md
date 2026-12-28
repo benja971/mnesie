@@ -98,8 +98,9 @@ do not require a Policy because they do not create a Job.
 ## Recherche de connaissance
 
 Use `knowledge search` when the request is to find an information already
-published from a Source. It returns Énoncés attributed to active Fiches, not
-raw Artefacts. Use `capture search` when the request is to locate text in
+published from a Source. It returns one Result per Source: the Énoncé of its
+active Fiches that contains the most searched words, not raw Artefacts. Words
+are optional and match their variants, so a Result may miss some of them. Use `capture search` when the request is to locate text in
 Preuves, OCR, captions, Frames or transcriptions.
 
 1. Search literal terms only:

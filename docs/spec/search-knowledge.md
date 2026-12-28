@@ -1,5 +1,9 @@
 # Spec : Recherche de connaissance locale
 
+> Mise à jour par l'[ADR-0009](../adr/0009-search-by-source.md) : un Résultat par
+> Source, des mots optionnels et des variantes de mots reconnues. Les passages
+> modifiés décrivent le comportement actuel.
+
 ## Problem Statement
 
 Scriptor sait désormais publier une Fiche de connaissance sourcée avec des
@@ -25,21 +29,21 @@ son type, une Référence vers sa Fiche et un résumé minimal de sa Source. La
 lecture bornée existante de la Fiche donne ensuite accès à la Couverture et aux
 Ancrages de preuve complets.
 
-Une Requête de connaissance est un texte littéral. Tous ses mots doivent
-correspondre après normalisation de la casse et des accents. Le classement
-utilise une Pertinence lexicale locale, avec un bonus lorsque les mots de la
-requête apparaissent comme une phrase exacte ; la date ne départage que les
-résultats de même pertinence. La capacité retourne toutes les informations
-actives correspondantes par pages stables, sans exposer de score numérique ni
-prétendre répondre à la question de l'utilisateur.
+Une Requête de connaissance est un texte littéral. Une Source correspond si ses
+Énoncés contiennent au moins la moitié des mots utiles, après normalisation de la
+casse, des accents et des variantes de mots. Le classement utilise une Pertinence
+lexicale locale, avec un bonus pour un mot exact et pour une phrase exacte ; la
+date ne départage que les résultats de même pertinence. La capacité retourne
+toutes les Sources correspondantes par pages stables, sans exposer de score
+numérique ni prétendre répondre à la question de l'utilisateur.
 
 ## User Stories
 
 1. En tant qu'utilisateur, je veux rechercher une information dans mes Fiches de connaissance, afin de ne pas parcourir des fichiers bruts pour la retrouver.
 2. En tant qu'Agent, je veux appeler une capacité distincte de `capture search`, afin de ne pas confondre recherche d'information et recherche d'Artefact.
-3. En tant qu'Agent, je veux recevoir un Énoncé attribué par Résultat, afin de savoir quelle information correspond à ma recherche.
+3. En tant qu'Agent, je veux recevoir un Résultat par Source, avec son Énoncé le plus proche de ma recherche, afin de parcourir des Sources différentes et non dix fois la même.
 4. En tant qu'utilisateur, je veux recevoir toutes les informations correspondantes par pagination, afin qu'une première page ne limite pas ce que je peux apprendre.
-5. En tant qu'Agent, je veux que les mots d'une Requête à plusieurs mots soient tous présents, afin d'éviter les résultats ne traitant que partiellement mon sujet.
+5. En tant qu'Agent, je veux qu'un mot absent baisse le classement sans éliminer la Source, afin de retrouver un contenu dont je n'ai pas les mots exacts.
 6. En tant qu'utilisateur, je veux que les mots voisins dans le même ordre fassent mieux classer un Résultat, afin que les formulations directement liées à ma recherche apparaissent d'abord.
 7. En tant qu'utilisateur francophone, je veux que `ecole`, `école` et `ÉCOLE` retrouvent la même information, afin que la saisie d'accents ou de majuscules ne masque pas une connaissance.
 8. En tant qu'Agent, je veux que la ponctuation sépare les mots recherchés, afin que des formulations comme `navigation-mobile` restent retrouvables avec `navigation mobile`.
@@ -58,7 +62,7 @@ prétendre répondre à la question de l'utilisateur.
 21. En tant qu'Agent, je veux que les pages d'une même recherche restent stables, afin de ne pas répéter ou manquer des informations entre deux appels.
 22. En tant qu'utilisateur, je veux que la dernière Fiche régénérée depuis le même État observé de Source devienne active, afin que la recherche ne répète pas une même connaissance issue d'une dérivation identique.
 23. En tant qu'utilisateur, je veux conserver et pouvoir lire une Fiche supersédée, afin de conserver l'historique, les Références et les preuves publiés.
-24. En tant qu'utilisateur, je veux que deux États observés différents d'un même post restent tous deux recherchables, afin qu'une modification réelle de la Source ne soit pas cachée.
+24. En tant qu'utilisateur, je veux que deux États observés différents d'un même post restent tous deux recherchables dans l'unique Résultat de ce post, afin qu'une modification réelle de la Source ne soit pas cachée.
 25. En tant qu'utilisateur, je veux que deux posts différents restent deux Sources distinctes même lorsqu'ils se ressemblent, afin de conserver les informations et désaccords entre Sources.
 26. En tant qu'utilisateur de réseau social, je veux que des variantes de Locator d'un même post soient reconnues comme le même post lorsque la plateforme fournit son identifiant, afin qu'une variante d'URL ne crée pas une connaissance active dupliquée.
 27. En tant qu'utilisateur local-first, je veux que la Recherche de connaissance n'effectue aucun appel réseau ni appel à un Provider, afin que la consultation de connaissances n'engage aucun coût ou traitement implicite.
@@ -71,14 +75,14 @@ prétendre répondre à la question de l'utilisateur.
 - Le Contrat agent ajoute `knowledge search <query>` avec les options `--cursor` et `--limit`. Cette capacité est distincte de `capture search`, qui conserve son rôle de recherche technique dans les Artefacts publiés.
 - Une Requête de connaissance doit produire au moins un token après analyse. Une Requête vide ou ne produisant aucun token retourne une erreur structurée `invalid_request`. Une Requête valide sans Énoncé correspondant retourne une page de Résultats vide.
 - Le premier jalon accepte seulement une Requête littérale. Il ne reconnaît ni opérateurs booléens, ni guillemets de phrase, ni exclusions, ni recherche préfixe, ni syntaxe de champ. Un harness d'IA reformule une question en termes de recherche avant l'appel.
-- Chaque token de Requête est obligatoire. La recherche compare uniquement le texte canonique des Énoncés attribués, jamais les URLs, comptes, hashes, Couverture, Ancrages, paramètres de Provider ou texte des Preuves.
-- L'analyseur `knowledge_v1` applique une segmentation Unicode sur ponctuation et espaces, la normalisation en minuscules et le repli des accents vers leur équivalent non accentué. Le même analyseur est utilisé lors de l'indexation et de l'analyse de Requête. Stemming français, suppression de mots vides, correction orthographique, synonymes, fuzzy matching et n-grams ne font pas partie du premier jalon.
-- La Pertinence lexicale est le score BM25 natif sur le seul champ de texte des Énoncés. Une phrase exacte formée de plusieurs tokens ajoute un bonus de classement sans enlever les Résultats où les mêmes mots sont séparés. Aucun score numérique n'est retourné par le Contrat agent.
-- L'ordre total est : Pertinence lexicale décroissante, date de publication distante décroissante lorsqu'elle existe, date de publication de Capture décroissante sinon, puis Référence de Fiche et identifiant d'Énoncé par ordre stable. La date ne constitue pas une prime de pertinence.
+- Les mots vides de la Requête sont ignorés, sauf si elle n'en contient pas d'autre. Une Source correspond si elle contient au moins la moitié des mots restants, arrondie au supérieur. La recherche compare le texte des Énoncés et, avec un poids réduit, les Termes de recherche de la Fiche, jamais les URLs, comptes, hashes, Couverture, Ancrages, paramètres de Provider ou texte des Preuves.
+- L'analyseur `knowledge_v2` applique une segmentation Unicode sur ponctuation et espaces, la normalisation en minuscules et le repli des accents. Il indexe trois formes de chaque mot : exacte, racine française et racine anglaise. La racine se calcule avant le repli des accents, car les règles françaises les lisent. Les préfixes de mise en forme des Fiches, comme « La Source indique : », ne sont pas indexés. Correction orthographique, fuzzy matching et n-grams ne font pas partie de ce jalon.
+- La Pertinence lexicale est la somme, pour chaque mot, du meilleur score BM25 parmi ses formes, calculé par Source. La forme exacte pèse deux fois plus que la racine, et les Termes de recherche deux fois moins. Une phrase exacte de plusieurs mots ajoute un bonus. Aucun score numérique n'est retourné par le Contrat agent.
+- L'ordre total est : Pertinence lexicale décroissante, date de publication distante décroissante lorsqu'elle existe, date de publication de Capture décroissante sinon, puis Référence de Fiche par ordre stable. La date ne constitue pas une prime de pertinence.
 - Une page contient vingt Résultats par défaut et au plus cent. Le curseur est opaque, lié à la Requête normalisée et à un snapshot de la projection. Un curseur d'une autre Requête ou d'un autre snapshot est refusé par erreur structurée. La capacité ne tronque jamais silencieusement l'ensemble correspondant.
-- Un Résultat de connaissance contient le texte complet de l'Énoncé, son type, sa Référence de Fiche, son identifiant stable dans cette Fiche et un résumé minimal de Source, notamment son Locator. Le score, les Ancrages, la Couverture et les Preuves n'apparaissent pas par défaut ; l'Agent les obtient avec la lecture bornée existante de la Fiche référencée.
-- Les cinq types d'Énoncé existants sont tous indexés et retournés. Le type est toujours visible, y compris pour une Incertitude. Aucun type n'obtient de bonus, de malus ou de filtre au premier jalon.
-- La projection dédiée contient un enregistrement par Énoncé de Fiche `knowledge-card` active et de version de format supportée. Elle exclut seulement un Énoncé attribué composé uniquement de hashtags ou de mentions, car ce marqueur social n'est pas une information recherchable. La Fiche et son Ancrage restent lisibles. Elle stocke les données strictement nécessaires à la pagination et au Résultat, sans dupliquer la Fiche complète ni les binaires.
+- Un Résultat de connaissance représente une Source. Il contient le texte complet de l'Énoncé qui contient le plus de mots cherchés, son type, sa Référence de Fiche, son identifiant stable dans cette Fiche et un résumé minimal de Source, notamment son Locator. Le score, les autres Énoncés, les Ancrages, la Couverture et les Preuves n'apparaissent pas ; l'Agent les obtient avec la lecture bornée existante de la Fiche référencée.
+- Les cinq types d'Énoncé existants sont tous indexés et peuvent représenter une Source. Le type est toujours visible, y compris pour une Incertitude. Aucun type n'obtient de bonus, de malus ou de filtre.
+- La projection dédiée contient un enregistrement par Source, avec les Énoncés de ses Fiches `knowledge-card` actives et de version de format supportée. Elle exclut seulement un Énoncé attribué composé uniquement de hashtags ou de mentions, car ce marqueur social n'est pas une information recherchable. La Fiche et son Ancrage restent lisibles. Elle stocke les données strictement nécessaires à la pagination et au Résultat, sans dupliquer la Fiche complète ni les binaires.
 - Une Fiche active est déterminée par la Supersession de Fiche d'ADR-0007. La publication d'une nouvelle Fiche de même Recette et même État observé de Source rend la Fiche la plus récente active et laisse la précédente lisible hors recherche par défaut. Deux États observés distincts restent actifs.
 - L'État observé de Source compare les preuves de contenu conservées, sans tenir compte de la date d'acquisition, de la version de Provider ou du texte produit par une Fiche. Pour une publication sociale, l'Identité logique de Source est `plateforme + post_id` lorsque ces métadonnées sont présentes. Son état compare les Extractions et médias conservés, pas la preuve de métadonnées qui peut varier avec le Locator demandé. Sinon il réutilise l'identité de Source et les Preuves existantes.
 - La publication d'une Fiche met à jour la projection de façon atomique. Une reconstruction explicite recrée la projection depuis les Captures, leurs manifests et leurs Dérivés publiés. Une version de format ou d'analyseur inconnue rend l'Index dégradé par erreur structurée, sans rendre les Fiches illisibles ni tenter une conversion implicite.
@@ -92,13 +96,13 @@ prétendre répondre à la question de l'utilisateur.
 - Un test vérifie qu'une recherche ne retourne que des Énoncés de Fiches `knowledge-card` actives, jamais les captions, OCR, Frames, transcriptions ou autres Artefacts que `capture search` peut encore retrouver.
 - Un test vérifie qu'un Résultat contient le texte entier, son type, sa Référence de Fiche, son identifiant dans cette Fiche et un Locator de Source, sans score ni Ancrages complets, puis que la lecture de la Fiche fournit ces détails.
 - Des tests vérifient que les cinq types, dont Incertitude, sont recherchables et que leur type visible empêche de les confondre avec une vérité externe validée par Scriptor.
-- Des tests vérifient les Requêtes à un et plusieurs mots, l'exigence de tous les mots, la normalisation de casse et d'accents, la segmentation par ponctuation et le bonus de phrase exacte par rapport à des mots séparés comparables.
-- Des tests vérifient que synonymes, faute voisine, opérateur booléen, exclusion, guillemets et syntaxe de champ ne reçoivent aucun sens spécial au premier jalon.
+- Des tests vérifient les mots répartis sur plusieurs Énoncés, le seuil de la moitié des mots, les variantes de mots, les mots vides, la normalisation de casse et d'accents et la segmentation par ponctuation.
+- Des tests vérifient que les Termes de recherche d'une Fiche la rendent retrouvable sans être retournés comme Résultat.
 - Des tests vérifient qu'une Requête vide ou sans token est rejetée, tandis qu'une Requête valide sans correspondance retourne une page vide.
 - Des tests vérifient la pagination à plus de vingt et plus de cent Résultats, l'absence de saut ou de répétition, la stabilité d'un snapshot et le refus d'un curseur associé à une autre Requête ou à une projection reconstruite.
 - Des tests vérifient l'ordre par Pertinence lexicale, puis les départages par date et identifiants stables, sans exposer la valeur du score dans la sortie JSON.
 - Des tests vérifient qu'une redérivation de même État observé et même Recette conserve les deux Fiches lisibles mais ne recherche que la plus récente, alors qu'un changement de Preuve de contenu garde les deux Fiches actives.
-- Des tests de Capture sociale vérifient que deux Locators variants d'un même `plateforme + post_id` et même État observé n'ajoutent pas deux Fiches actives, tandis que deux posts distincts ou un post dont les preuves changent restent deux résultats distincts.
+- Des tests de Capture sociale vérifient que deux Locators variants d'un même `plateforme + post_id` ne donnent qu'un Résultat, même si leurs preuves diffèrent, tandis que deux posts distincts restent deux Résultats distincts.
 - Des tests vérifient qu'une publication et une reconstruction indexent les mêmes Fiches actives, que la projection est atomique et qu'un Index absent, dégradé ou de format inconnu retourne une erreur structurée sans acquisition, Provider, scan silencieux ni altération de Fiche.
 
 ## Out of Scope
@@ -107,8 +111,8 @@ prétendre répondre à la question de l'utilisateur.
 - Recherche sémantique, embeddings, vecteurs, reranking par modèle, évaluation de pertinence par IA, score normalisé ou pourcentage de qualité.
 - Recherche de Preuves, OCR, Frames, captions, transcriptions ou fichiers bruts à la place des Énoncés. `capture search` conserve ce rôle technique.
 - Filtres par compte, plateforme, type d'Énoncé, date, Recette, Provider ou version de format, facettes, suggestions de requêtes, recherche par compte social et browsing de comptes.
-- Syntaxe avancée de Requête, synonymes, stemming, mots vides, correction de fautes, fuzzy matching, préfixes, proximité relâchée ou expansion de Requête.
-- Interface graphique, feed de connaissances récentes, résultats groupés par Fiche, résultat de score visible ou gestion manuelle de ranking.
+- Syntaxe avancée de Requête, dictionnaire de synonymes, correction de fautes, fuzzy matching, préfixes ou proximité relâchée.
+- Interface graphique, feed de connaissances récentes, résultat de score visible ou gestion manuelle de ranking.
 - Nouvelle Capture automatique, vérification d'un post distant, nettoyage destructif des Fiches supersédées, fusion d'historique ou correction rétroactive des Preuves.
 - Profils de dérivation exécutables, nouveaux formats métier de Fiche et prise en charge automatique de versions de format inconnues.
 

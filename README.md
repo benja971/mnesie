@@ -4,6 +4,18 @@ CLI de capture vérifiable de sources locales et web. Une capture conserve sa
 preuve, ses médias, ses extractions et leur provenance dans un Référentiel
 local.
 
+## Installation
+
+Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
+`whisper-cpp`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
+
+```bash
+nix build github:benja971/scriptor -o ~/.local/share/scriptor/package
+ln -s ~/.local/share/scriptor/package/bin/scriptor ~/.local/bin/scriptor
+```
+
+Le lien `package` protège le paquet du ramasse-miettes de Nix.
+
 ## Usage
 
 ```bash
@@ -22,6 +34,28 @@ transcription locale via Whisper et des keyframes via ffmpeg.
 La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle
 insensible à la casse.
+
+`scriptor knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
+connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
+images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
+
+## Claude Code
+
+`scriptor mcp` est un serveur MCP local, en lecture seule. Il laisse Claude Code
+retrouver une Source et lire sa Fiche :
+
+```bash
+claude mcp add --scope user scriptor -- scriptor mcp
+```
+
+| Outil | Rôle |
+| --- | --- |
+| `search` | Recherche de connaissance, un Résultat par Source |
+| `get_record` | Fiche de la Capture la plus récente : auteur, date, Énoncés, liste des textes |
+| `read_text` | Caption, transcription ou texte à l'écran en entier |
+
+Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
+quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
 
 ## Développement
 

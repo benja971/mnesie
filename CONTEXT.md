@@ -129,28 +129,35 @@ La projection reconstruisible des contenus publiés par le Référentiel. Elle
 accélère la recherche sans posséder les Captures ni leurs preuves.
 
 **Recherche de connaissance**:
-La capacité qui retrouve des Énoncés attribués publiés, reliés à leur Fiche,
-leurs Ancrages de preuve et leur Source. Elle répond à une recherche
-d'information, pas à une recherche de fichiers ou d'Artefacts bruts. Elle
-retourne une collection complète d'informations correspondantes, ordonnée par
+La capacité qui retrouve des Sources à partir de leurs Énoncés attribués
+publiés, reliés à leur Fiche et à leurs Ancrages de preuve. Elle répond à une
+recherche d'information, pas à une recherche de fichiers ou d'Artefacts bruts.
+Elle retourne une collection complète de Sources correspondantes, ordonnée par
 Pertinence lexicale, sans la réduire à une réponse unique.
 
 **Pertinence lexicale**:
-L'ordre des Résultats de connaissance selon leur correspondance textuelle avec
-la recherche, renforcée lorsqu'une phrase entière correspond. Cette
-correspondance ignore la casse et les accents. Elle ne mesure ni la vérité
-externe, ni l'autorité ou la valeur générale d'une Source.
+L'ordre des Résultats de connaissance selon la correspondance textuelle de leur
+Source avec la recherche, renforcée par un mot exact ou une phrase entière. Cette
+correspondance ignore la casse, les accents et les variantes d'un mot (pluriel,
+conjugaison), en français et en anglais. Elle ne mesure ni la vérité externe, ni
+l'autorité ou la valeur générale d'une Source.
 
 **Requête de connaissance**:
-Le texte littéral qui demande une Recherche de connaissance. Tous ses mots
-doivent correspondre, sans opérateur ni syntaxe spéciale ; une Requête vide est
-invalide.
+Le texte littéral qui demande une Recherche de connaissance, sans opérateur ni
+syntaxe spéciale. Les mots vides sont ignorés. Une Source correspond si elle
+contient au moins la moitié des autres mots, dans un ou plusieurs Énoncés. Une
+Requête vide est invalide.
 
 **Résultat de connaissance**:
-L'Énoncé attribué individuel retourné par une Recherche de connaissance, avec
-son type, sa Fiche et un résumé minimal de sa Source. Ses Ancrages de preuve
-complets restent lisibles dans sa Fiche. Chaque Énoncé correspondant est un
-Résultat distinct, sans être regroupé avec les autres Énoncés de sa Fiche.
+La Source retournée par une Recherche de connaissance, une seule fois,
+représentée par son Énoncé qui contient le plus de mots de la Requête. Il porte
+le type de cet Énoncé, sa Fiche et un résumé minimal de la Source. Les autres
+Énoncés et les Ancrages de preuve restent lisibles dans la Fiche.
+
+**Termes de recherche**:
+Les mots en français et en anglais qu'un Provider ajoute à une Fiche pour la
+rendre retrouvable. Ils aident la Recherche de connaissance avec un poids faible,
+mais ne sont pas des Énoncés et ne sont jamais retournés comme Résultat.
 
 **Identité logique de Source**:
 L'identité stable qui permet de comparer plusieurs Captures d'une même Source.
