@@ -237,6 +237,25 @@ const APPLY = {
 
 const CONTENT = ['records', 'thumbnails', 'sends', 'meta'];
 
+// Chaque aller-retour avec le relais coûte cher en 4G : on lit plusieurs messages à la fois.
+const TOGETHER = 8;
+
+// Lit des messages qui se suivent, et s'arrête au premier que le réseau n'a pas rendu.
+const readTogether = async (relay, messages) => {
+  const results = await Promise.allSettled(messages.map((message) => relay.read(message)));
+  const read = [];
+  let unreadable = 0;
+  for (const [index, { value, reason }] of results.entries()) {
+    if (value) read.push({ message: messages[index], content: value });
+    // Déjà acquitté ailleurs.
+    else if (reason instanceof RelayError && reason.status === 404) continue;
+    else if (reason instanceof RelayError || reason instanceof TypeError) return { read, unreadable, interrupted: reason };
+    // Illisible : il reste au relais, et l'app le signale.
+    else unreadable += 1;
+  }
+  return { read, unreadable, interrupted: null };
+};
+
 // Reçoit tout ce qui attend. Rend `true` si la copie locale a changé.
 const receive = (relay, progress, wait, signal, advanced) =>
   navigator.locks.request('scriptor-inbox', { signal }, async () => {
@@ -244,26 +263,21 @@ const receive = (relay, progress, wait, signal, advanced) =>
     for (;;) {
       const messages = await relay.list(progress.after, wait, signal);
       if (!messages.length) return moved;
-      for (const message of messages) {
-        let content;
-        try {
-          content = await relay.read(message);
-        } catch (error) {
-          if (error instanceof RelayError && error.status !== 404) throw error;
-          if (error instanceof TypeError) throw error;
-          // Illisible : il reste au relais, et l'app le signale.
-          if (!(error instanceof RelayError)) progress.unreadable += 1;
-          progress.after = message.seq;
-          continue;
+      for (let start = 0; start < messages.length; start += TOGETHER) {
+        const { read, unreadable, interrupted } = await readTogether(relay, messages.slice(start, start + TOGETHER));
+        if (read.length) {
+          await write(CONTENT, async (store) => {
+            for (const { content } of read) await APPLY[content.type]?.(store, content);
+            store('meta').put(read.at(-1).message.received_at, 'heard_at');
+          });
+          // Jamais avant l'écriture : le relais efface ce qui est acquitté.
+          await Promise.all(read.map(({ message }) => relay.acknowledge(message)));
+          moved = true;
+          await advanced();
         }
-        await write(CONTENT, async (store) => {
-          await APPLY[content.type]?.(store, content);
-          store('meta').put(message.received_at, 'heard_at');
-        });
-        await relay.acknowledge(message);
-        progress.after = message.seq;
-        moved = true;
-        await advanced();
+        if (interrupted) throw interrupted;
+        progress.unreadable += unreadable;
+        progress.after = messages[Math.min(start + TOGETHER, messages.length) - 1].seq;
       }
       wait = 0;
     }
