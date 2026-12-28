@@ -6,8 +6,6 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -37,21 +35,21 @@ final class Bridge {
     return true;
   }
 
-  /** Partages reçus d'Android, en JSON : `[{"id", "text"}]`. */
+  /** Partages reçus d'Android, en JSON : voir {@link Shares}. */
   @JavascriptInterface
   public String shares() throws IOException, JSONException {
-    Store shares = Store.shares(activity);
-    JSONArray waiting = new JSONArray();
-    for (String id : shares.ids()) {
-      String text = new String(shares.get(id), StandardCharsets.UTF_8);
-      waiting.put(new JSONObject().put("id", id).put("text", text));
-    }
-    return waiting.toString();
+    return new Shares(activity).waiting().toString();
   }
 
   @JavascriptInterface
   public void shareRead(String id) {
-    Store.shares(activity).remove(id);
+    new Shares(activity).remove(id);
+  }
+
+  /** Un morceau, en base64, du fichier d'un partage. */
+  @JavascriptInterface
+  public String readPart(String id, double offset, int length) throws IOException {
+    return Base64.encodeToString(new Shares(activity).read(id, (long) offset, length), Base64.NO_WRAP);
   }
 
   /** Confie une enveloppe à Android, qui la déposera si l'app n'y arrive pas. */

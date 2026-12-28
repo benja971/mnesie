@@ -14,6 +14,7 @@ const write = (method, path, body) =>
 
 // Le relais, lui, répond 404. Une erreur du serveur local s'affiche dans l'app.
 export const isLaptop = async () => {
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return false;
   try {
     const response = await fetch('/api/sends');
     return response.status !== 404 && response.headers.get('Content-Type') === 'application/json';

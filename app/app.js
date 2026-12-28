@@ -14,9 +14,18 @@ const VIEWS = {
   "Design avec l'IA": "Design avec l'IA",
   'Conseil SaaS': 'Conseils SaaS',
 };
+const kindOf = (entry) => entry.kind ?? (entry.platform ? 'reel' : 'page');
+const KINDS = {
+  reel: { icon: 'image', open: 'Voir sur Instagram' },
+  page: { icon: 'page', open: 'Ouvrir la page' },
+  pdf: { icon: 'document', name: 'PDF' },
+  text: { icon: 'document', name: 'Texte' },
+};
 const FILTERS = {
   Vidéos: (entry) => entry.media.some(({ mime }) => mime.startsWith('video/')),
-  Images: (entry) => entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
+  Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
+  'Pages web': (entry) => kindOf(entry) === 'page',
+  Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described,
 };
@@ -28,13 +37,14 @@ const ORIGINS = {
   screen: "Texte à l'écran",
   caption: 'Légende',
   transcript: 'Dit dans la vidéo',
+  text: 'Dans le texte',
   note: 'Ta note',
 };
 const SEND_STATES = {
   waiting_network: ['En attente du réseau', 0.05],
   waiting_laptop: ['En attente du PC', 0.1],
   queued: ["Dans la file d'attente", 0.1],
-  capturing: ['Vidéo en cours de capture', 0.35],
+  capturing: ['Capture en cours', 0.35],
   describing: ['Description des images', 0.75],
 };
 
@@ -91,7 +101,14 @@ const length = (seconds) => {
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
-const author = (entry) => (entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu'));
+const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
+const author = (entry) => {
+  const kind = kindOf(entry);
+  if (kind === 'page') return entry.author ?? siteOf(entry) ?? 'Page web';
+  if (kind !== 'reel') return joined(KINDS[kind].name, entry.page_count && plural(entry.page_count, 'page'), entry.file_name !== entry.title && entry.file_name);
+  return entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu');
+};
+const openLabel = (entry) => (entry.platform && entry.platform !== 'instagram' ? "Voir l'original" : KINDS[kindOf(entry)].open);
 const joined = (...parts) => parts.filter(Boolean).join(' · ');
 const themeTag = (entry) => entry.theme !== 'Autre' && entry.theme;
 
@@ -105,9 +122,9 @@ const webLink = (value) => {
   }
 };
 
-const thumbnail = (entry) => {
-  if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon('image', 16));
-  const image = h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' });
+const thumbnail = (entry, iconSize = 16) => {
+  if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon(KINDS[kindOf(entry)].icon, iconSize));
+  const image = h('img', { class: `thumb ${kindOf(entry)}`, alt: '', loading: 'lazy', decoding: 'async' });
   image.addEventListener('error', () => image.removeAttribute('src'));
   source.thumbnail(entry).then((url) => url && image.setAttribute('src', url));
   return image;
@@ -115,8 +132,8 @@ const thumbnail = (entry) => {
 
 const entryLink = (entry) => `#/reel/${entry.id}`;
 const inProgress = () => source.state.sends.filter((send) => SEND_STATES[send.state]);
-// Un lien hors Instagram ne se relance pas d'ici : il ne reste pas « à revoir ».
-const failed = () => source.state.sends.filter((send) => send.state === 'failed' && send.entry_id);
+// Un lien illisible ne se relance pas : il ne reste pas « à revoir ».
+const failed = () => source.state.sends.filter((send) => send.state === 'failed' && send.url);
 const sendSummary = () =>
   [
     inProgress().length && `${inProgress().length} en cours`,
@@ -126,10 +143,11 @@ const sendSummary = () =>
     .join(', ');
 
 const laptopStatus = () => {
-  const { kind, online, revoked, heardAt, failure } = source.state;
+  const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
   if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
   if (revoked) return `${DEVICE.This} n'est plus appairé`;
-  const heard = heardAt ? `Dernières nouvelles du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
+  if (receiving) return `Réception : ${plural(entries.length, 'fiche')}`;
+  const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
   return online ? heard : `Hors ligne. ${heard}`;
 };
 
@@ -185,7 +203,7 @@ const side = () => {
       'div',
       { class: 'status', role: 'status' },
       icon('laptop'),
-      h('span', {}, laptopStatus(), inProgress().length > 0 && [h('br'), `${plural(inProgress().length, 'reel')} en cours`]),
+      h('span', {}, laptopStatus(), inProgress().length > 0 && [h('br'), `${plural(inProgress().length, 'envoi')} en cours`]),
     ),
   );
 };
@@ -210,10 +228,11 @@ const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
   if (kind === 'laptop') {
-    return empty('Aucun reel pour le moment', 'Colle un premier lien Instagram, Scriptor fera la fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
+    return empty('Rien pour le moment', 'Colle un premier lien, Scriptor en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
   }
+  if (source.state.receiving) return empty('Réception en cours', 'Les fiches arrivent de ton PC.');
   return empty(
-    `Rien sur ${DEVICE.this} pour le moment`,
+    source.state.heardAt ? 'Rien pour le moment' : 'En attente de ton PC',
     'Les fiches arrivent dès que ton PC est allumé et connecté.',
     h('button', { class: 'pill', type: 'button', onclick: () => source.resync() }, 'Redemander la bibliothèque'),
   );
@@ -236,7 +255,7 @@ const row = (entry, current) =>
       { class: 'grow' },
       h('strong', {}, entry.title),
       h('span', { class: 'meta only-pc' }, author(entry)),
-      h('span', { class: 'meta only-phone' }, joined(themeTag(entry), length(entry.duration_secs), day.format(entry.added_at * 1000))),
+      h('span', { class: 'meta only-phone' }, joined(themeTag(entry), kindOf(entry) === 'reel' ? length(entry.duration_secs) : author(entry), day.format(entry.added_at * 1000))),
     ),
     themeTag(entry) && h('span', { class: 'tag' }, entry.theme),
     h('time', {}, length(entry.duration_secs)),
@@ -256,8 +275,10 @@ const filterMenu = () => {
     h(
       'div',
       {},
-      option('Tous les reels', !ui.filter && !ui.theme, choose({ filter: null, theme: null })),
-      Object.keys(FILTERS).map((name) => option(name, ui.filter === name, choose({ filter: ui.filter === name ? null : name }))),
+      option('Tout', !ui.filter && !ui.theme, choose({ filter: null, theme: null })),
+      Object.keys(FILTERS)
+        .filter((name) => ui.filter === name || source.state.entries.some(FILTERS[name]))
+        .map((name) => option(name, ui.filter === name, choose({ filter: ui.filter === name ? null : name }))),
       compact.matches &&
         Object.entries(VIEWS).map(([theme, label]) => option(label, ui.theme === theme, choose({ theme: ui.theme === theme ? null : theme }))),
     ),
@@ -271,13 +292,13 @@ const library = (selected) => {
   const summary = sendSummary();
   const list = h(
     'section',
-    { class: 'scroll list', 'aria-label': 'Reels', 'data-scroll': 'list' },
+    { class: 'scroll list', 'aria-label': 'Fiches', 'data-scroll': 'list' },
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
     [...groups].map(([name, rows]) => [h('h2', { class: 'day' }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
-    source.state.entries.length > 0 && !entries.length && empty('Aucun reel ici', 'Aucun reel ne correspond à ce filtre.'),
+    source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ce filtre.'),
   );
   return panel(
     ui.theme ? VIEWS[ui.theme] : 'Bibliothèque',
@@ -361,7 +382,7 @@ const cover = (entry) => {
   const media = source.media(entry);
   const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
   const content = [
-    thumbnail(entry),
+    thumbnail(entry, 28),
     video && h('span', { class: 'play' }, compact.matches ? icon('play', 22) : icon(media.length ? 'play' : 'external', 14)),
     entry.media.length > 1 && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
   ];
@@ -370,7 +391,7 @@ const cover = (entry) => {
   }
   const link = webLink(entry.url);
   return link
-    ? h('a', { class: 'cover', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': 'Voir sur Instagram' }, content)
+    ? h('a', { class: 'cover', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, content)
     : h('div', { class: 'cover' }, content);
 };
 
@@ -378,7 +399,7 @@ const card = (entry) => {
   const link = webLink(entry.url);
   return h(
     'article',
-    { class: 'card', 'aria-label': 'Fiche du reel', 'data-scroll': `card-${entry.id}` },
+    { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}` },
     h(
       'div',
       { class: 'lead' },
@@ -389,16 +410,17 @@ const card = (entry) => {
         h('h2', {}, entry.title),
         h('p', { class: 'muted' }, joined(author(entry), length(entry.duration_secs))),
         themeField(entry),
-        link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), entry.platform === 'instagram' ? 'Voir sur Instagram' : "Voir l'original"),
+        link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
       ),
     ),
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
     entry.points.length > 0 && block('À retenir', h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
     entry.visual && block("À l'écran", h('p', {}, entry.visual)),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
-    !entry.described && block('Description', h('p', {}, "Ce reel n'a pas encore été décrit. Sa légende et sa transcription sont quand même cherchables.")),
+    !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
     longText('Transcription', entry.transcript),
     longText('Légende', entry.caption),
+    longText('Texte', entry.text),
     noteField(entry),
   );
 };
@@ -415,8 +437,8 @@ const detail = (id) => {
     'div',
     { class: 'detail', 'data-scroll': `card-${id}` },
     h('a', { class: 'float left', href: '#/bibliotheque', 'aria-label': 'Retour', onclick: back }, icon('back', 18)),
-    link && h('a', { class: 'float right', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': 'Voir sur Instagram' }, icon('external', 18)),
-    entry ? card(entry) : !source.state.loaded ? empty(LOADING) : empty('Fiche introuvable', "Ce reel n'est pas encore arrivé ici, ou il a été retiré."),
+    link && h('a', { class: 'float right', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, icon('external', 18)),
+    entry ? card(entry) : !source.state.loaded ? empty(LOADING) : empty('Fiche introuvable', "Cette fiche n'est pas encore arrivée ici, ou elle a été retirée."),
   );
 };
 
@@ -428,7 +450,8 @@ const view = (entry, media) => {
     const { mime, url } = media[position];
     stage.replaceChildren(
       mime.startsWith('video/')
-        ? h('video', { src: url, controls: true, autoplay: true, playsinline: true })
+        ? // Le format d'un reel, le temps de connaître celui de la vidéo : l'image ne saute pas.
+          h('video', { src: url, controls: true, autoplay: true, playsinline: true, onloadedmetadata: (event) => event.target.classList.add('ready') })
         : h('img', { src: url, alt: `${entry.title}, média ${position + 1} sur ${media.length}` }),
     );
   };
@@ -514,7 +537,7 @@ const finder = () => {
     );
     if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
     else if (ui.query.trim() && !found.length) {
-      results.append(h('p', {}, "Aucun reel trouvé. Essaie un détail vu à l'écran, ou un mot entendu dans la vidéo."));
+      results.append(h('p', {}, "Rien trouvé. Essaie un détail vu à l'écran, un mot lu ou entendu."));
     }
   };
   const input = h('input', {
@@ -547,7 +570,7 @@ const finder = () => {
         h(
           'div',
           { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher un reel'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Scriptor'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
           count,
           results,
         ),
@@ -614,7 +637,7 @@ const inspirations = () => {
               ),
             ),
           )
-        : empty("Pas encore d'inspiration", 'Les reels qui montrent un dashboard, une liste ou une interface apparaîtront ici.'),
+        : empty("Pas encore d'inspiration", 'Les fiches qui montrent un dashboard, une liste ou une interface apparaîtront ici.'),
     ),
   );
 };
@@ -662,7 +685,7 @@ const retryButton = (send) => {
 
 const adder = () => {
   const output = h('output', { for: 'link' });
-  const input = h('input', { class: 'field', id: 'link', type: 'url', required: true, placeholder: 'https://www.instagram.com/reel/…' });
+  const input = h('input', { class: 'field', id: 'link', type: 'url', required: true, placeholder: 'https://…' });
   const button = h('button', { class: 'pill primary', type: 'submit' }, 'Envoyer à Scriptor');
   const submit = async (event) => {
     event.preventDefault();
@@ -686,14 +709,14 @@ const sends = () => {
   const { sends: list, unreadable } = source.state;
   const line = (send) => {
     const entry = entryOf(send);
-    const name = entry?.title ?? send.url.replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
+    const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
     return h(
       'tr',
       {},
       h('th', { scope: 'row', title: name }, name),
       h('td', {}, sendState(send)),
       h('td', { class: 'muted' }, moment(send.sent_at)),
-      h('td', {}, send.state === 'failed' && send.entry_id ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
+      h('td', {}, send.state === 'failed' && send.url ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
     );
   };
   return panel(
@@ -704,8 +727,8 @@ const sends = () => {
       { class: 'scroll', 'data-scroll': 'sends' },
       unreadable > 0 && h('p', { class: 'notice failed empty' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
       list.length
-        ? h('table', { class: 'sends' }, h('thead', {}, h('tr', {}, ['Reel', 'État', 'Partagé', 'Action'].map((title) => h('th', { scope: 'col' }, title)))), h('tbody', {}, list.map(line)))
-        : empty("Aucun envoi pour l'instant", 'Les reels que tu partages apparaissent ici, avec leur avancement.'),
+        ? h('table', { class: 'sends' }, h('thead', {}, h('tr', {}, ['Contenu', 'État', 'Partagé', 'Action'].map((title) => h('th', { scope: 'col' }, title)))), h('tbody', {}, list.map(line)))
+        : empty("Aucun envoi pour l'instant", 'Ce que tu partages apparaît ici, avec son avancement.'),
       adder(),
     ),
   );
@@ -740,7 +763,7 @@ const shareSheet = (id) => {
     location.replace('#/bibliotheque');
     android?.leave();
   };
-  const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "Le reel sera prêt dès que ton PC l'aura traité.";
+  const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "La fiche sera prête dès que ton PC l'aura faite.";
   return h(
     'section',
     { class: 'sheet', 'aria-label': 'Partage vers Scriptor' },
@@ -811,9 +834,10 @@ const SCREENS = {
   envois: sends,
   appairer: pairScreen,
   partage: shareSheet,
-  'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/envois/ajouter' }, 'Coller le lien à la main')),
+  'partage-lecture': () => empty('Lecture du fichier…', 'Scriptor le copie sur ce téléphone.'),
+  'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
-const PLAIN = new Set(['recherche', 'reel', 'appairer', 'partage', 'partage-refuse']);
+const PLAIN = new Set(['recherche', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
 const TABS = ['bibliotheque', 'inspirations', 'envois'];
 const scrolls = new Map();
 let shown = '';
@@ -840,7 +864,7 @@ const render = () => {
   const leaving = document.querySelector('.shell:not(.leaving)');
   const move = motionTo(screen, leaving);
   const scale = settle();
-  const waits = !source.state.loaded && screen !== 'recherche' && screen !== 'reel';
+  const waits = !source.state.loaded && screen !== 'partage-lecture' && screen !== 'recherche' && screen !== 'reel';
   refreshResults = null;
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
@@ -941,9 +965,13 @@ const registerWorker = async () => {
 
 const gate = (title, text, action) => document.body.replaceChildren(h('main', { class: 'gate' }, empty(title, text, action)));
 
-const openShares = async () => {
+const openShares = async (event) => {
   const target = await readAndroidShares();
-  if (!target) return;
+  if (!target) {
+    // La copie du fichier a échoué : Android l'a déjà dit.
+    if (event && route().name === 'partage-lecture') location.replace('#/bibliotheque');
+    return;
+  }
   source.push();
   location.replace(target);
 };

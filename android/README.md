@@ -4,7 +4,8 @@ Les écrans de `app/`, dans une app Android. Elle n'utilise aucun navigateur ins
 le composant web d'Android. Elle ajoute ce qu'une page ne peut pas faire dans tous les
 navigateurs :
 
-- Scriptor apparaît dans le menu « Partager » d'Android.
+- Scriptor apparaît dans le menu « Partager » d'Android, pour un lien, un texte, un PDF ou un
+  fichier Markdown de 50 Mo au plus.
 - Un partage est écrit sur le téléphone avant l'ouverture de l'app, puis chiffré.
 - Android dépose les messages en attente dès que le réseau revient, même app fermée.
 - Le code de l'app vient de l'APK. Le relais ne peut pas le remplacer.

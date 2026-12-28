@@ -8,6 +8,7 @@ export const installAndroid = (context) =>
       pair: (link) => /#pair=v1\.[\w-]+\.[\w-]+\.[\w-]{43}$/.test(link),
       shares: () => localStorage.getItem('shares') ?? '[]',
       shareRead: (id) => without('shares', id),
+      readPart: (id, offset, length) => btoa(localStorage.getItem(`file-${id}`).slice(offset, offset + length)),
       keep: (id, envelope) => write('kept', [...read('kept'), { id, envelope }]),
       delivered: (id) => without('kept', id),
       insets: () => '{"top":40,"bottom":24}',
