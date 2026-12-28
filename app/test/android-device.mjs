@@ -149,6 +149,7 @@ try {
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();
   shell('input keyevent HOME');
+  await until("l'accueil est devant", () => !isInFront());
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
   await page.getByText('Envoyé à Scriptor').waitFor();
   await screenshot('4-partage');

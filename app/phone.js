@@ -124,6 +124,8 @@ export const flush = () =>
         if (!(error instanceof RelayError) || !REFUSED.has(error.status)) throw error;
         refused = error.message;
       }
+      // D'abord Android : coupée entre les deux, l'app renverra et le relais reconnaîtra l'envoi.
+      android?.delivered(id);
       await write(['outbox', 'sends'], async (store) => {
         store('outbox').delete(id);
         const send = type === 'share' && (await result(store('sends').get(id)));
@@ -132,7 +134,6 @@ export const flush = () =>
         send.error = refused ? { message: refused } : null;
         store('sends').put(send, id);
       });
-      android?.delivered(id);
     }
     if (waiting.length) announceSent();
   });
