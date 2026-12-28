@@ -102,6 +102,28 @@ jobs:
           name: android-screenshots
           path: target/android/screenshots
 
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
+          "$RUNNER_TEMP/tests/node_modules/.bin/playwright" install --with-deps chromium
+      - run: npm test
+        env:
+          NODE_PATH: ${{ runner.temp }}/tests/node_modules
+
   release:
     needs: [check, desktop, android]
     if: startsWith(github.ref, 'refs/tags/v')
