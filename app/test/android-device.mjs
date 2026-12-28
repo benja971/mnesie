@@ -68,9 +68,12 @@ await browser.close();
 const relay = await startRelay();
 adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
 adb('install', '-r', apk);
-const [device] = await _android.devices();
+let device;
+// Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
 const openPage = async () => {
-  const view = await device.webView({ pkg: APP });
+  await device?.close();
+  [device] = await _android.devices();
+  const view = await device.webView({ pkg: APP }, { timeout: 20_000 });
   const page = await view.page();
   page.setDefaultTimeout(15_000);
   return page;
@@ -156,7 +159,7 @@ try {
   console.error(shell('logcat -d -t 300 AndroidRuntime:E chromium:I *:S'));
   throw error;
 } finally {
-  await device.close();
+  await device?.close();
   await relay.down().catch(() => {});
 }
 process.exit();
