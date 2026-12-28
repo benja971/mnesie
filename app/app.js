@@ -698,7 +698,7 @@ const adder = () => {
       output.textContent = 'Envoyé.';
     } catch (error) {
       output.className = 'failed';
-      output.textContent = /Instagram post and reel/.test(error.message) ? "Ce lien n'est pas un post ou un reel Instagram." : error.message;
+      output.textContent = error.message;
     }
     button.disabled = false;
   };

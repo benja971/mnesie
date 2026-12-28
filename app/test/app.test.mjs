@@ -146,7 +146,7 @@ test('le serveur local ne répond qu’à cet ordinateur', async () => {
     new Promise((done, failed) => {
       const sent = request({ host: '127.0.0.1', port: PORT, path, method, headers }, (response) => done((response.resume(), response.statusCode)));
       sent.on('error', failed);
-      sent.end(method === 'GET' ? undefined : '{"url":"https://example.com"}');
+      sent.end(method === 'GET' ? undefined : '{"url":"http://192.168.1.1/"}');
     });
   assert.equal(await status({}), 200);
   assert.equal(await status({ Host: 'exemple.fr' }), 403);
@@ -220,10 +220,10 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   await page.getByRole('link', { name: 'Envois' }).first().click();
   await page.getByText('Description des images').waitFor();
   await page.getByText('Post privé ou supprimé').waitFor();
-  await page.getByLabel('Ajouter un lien à la main').fill('https://example.com/autre');
+  await page.getByLabel('Ajouter un lien à la main').fill('http://192.168.1.1/');
   assert.deepEqual(page.problems, []);
   await page.getByRole('button', { name: 'Envoyer à Scriptor' }).click();
-  await page.getByText("Ce lien n'est pas un post ou un reel Instagram.").waitFor();
+  await page.getByText("Cette adresse n'est pas publique.").waitFor();
   await context.close();
 });
 
@@ -443,7 +443,7 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
       await relay.send('navigateur', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
     }
     const entry = entries.find(({ title }) => title.includes('une seule métrique'));
-    const webPage = { ...entry, id: 'f'.repeat(32), url: 'https://www.exemple.fr/grille', platform: null, handle: null, author: null, media: [], has_thumbnail: false, duration_secs: null, title: 'Une grille CSS sans calcul', caption: null, transcript: null };
+    const webPage = { ...entry, id: 'f'.repeat(32), kind: 'page', site: 'exemple.fr', url: 'https://www.exemple.fr/grille', platform: null, handle: null, author: null, media: [], has_thumbnail: false, duration_secs: null, title: 'Une grille CSS sans calcul', caption: null, transcript: null };
     // Partagé depuis le téléphone : l'Envoi se voit ici aussi.
     await relay.send('navigateur', { type: 'share_status', share_id: 'du-telephone', state: 'done', record_id: entry.id, url: entry.url, sent_at: Date.now() / 1000, updated_at: date() });
     await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
