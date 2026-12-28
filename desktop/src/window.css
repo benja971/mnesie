@@ -1,0 +1,21 @@
+/* Couleurs de `app/app.css`, pour que la barre de titre prolonge l'app. */
+window,
+headerbar {
+  background: #090a0b;
+  color: #f7f8f8;
+}
+
+headerbar {
+  min-height: 38px;
+  border: 0;
+  box-shadow: none;
+}
+
+.waiting-title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.waiting-detail {
+  color: #8a8f98;
+}

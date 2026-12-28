@@ -32,6 +32,10 @@ changelog vit uniquement dans le corps de chaque release GitHub.
 
 ### Conventions de code
 
+- `CODING_STANDARDS.md` : règles de jugement pour la review. Les dépendances passent `cargo deny`
+  (`deny.toml`) et `cargo machete`.
+- `desktop/` est une crate à part, avec le shell `nix develop .#desktop`. Ses lints complètent ceux
+  du CLI ; les reprendre dans toute nouvelle crate.
 - Lints clippy stricts dans `Cargo.toml` (`[lints.clippy]`) : `pedantic`/`nursery` en `deny`, plus
   anti-panic explicite (`unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, etc.).
   `anyhow` + `.context(...)` à chaque point d'échec, jamais de raccourci qui paniquerait.
