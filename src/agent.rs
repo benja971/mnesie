@@ -36,10 +36,13 @@ use crate::{audio, frames, transcribe};
 
 mod admission;
 mod derive;
+mod entries;
 mod error;
 mod library;
 mod mcp;
 mod publication;
+mod sends;
+mod serve;
 mod social_capture;
 mod web_capture;
 
@@ -91,6 +94,8 @@ enum AgentCommand {
     Job(JobCommand),
     /// Sert les Fiches en lecture seule à un client MCP, sur stdin et stdout.
     Mcp,
+    /// Sert l'app Scriptor sur ce PC seulement.
+    Serve(serve::ServeCommand),
     #[command(name = "capture-worker", hide = true)]
     CaptureWorker {
         #[arg(long)]
@@ -873,6 +878,10 @@ struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
     #[serde(default)]
     search_terms: Vec<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    theme: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -880,12 +889,16 @@ struct KnowledgeStatement {
     id: String,
     kind: String,
     text: String,
+    #[serde(default)]
+    anchors: Vec<Value>,
 }
 
 struct KnowledgeCardRecord {
     derivative: KnowledgeDerivativeManifest,
     statements: Vec<KnowledgeStatement>,
     search_terms: Vec<String>,
+    title: Option<String>,
+    theme: Option<String>,
     source_identity: String,
     supersession_key: String,
     source_locator: String,
@@ -925,6 +938,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         AgentCommand::Knowledge(command) => run_knowledge_command(command),
         AgentCommand::Derive(command) => run_derive_command(command),
         AgentCommand::Job(command) => run_job_command(command),
+        AgentCommand::Serve(command) => serve::run(&command),
         AgentCommand::CaptureWorker { job_id } => run_worker(&job_id),
     };
     match result {
@@ -4704,6 +4718,8 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 derivative,
                 statements: card.knowledge_core.statements,
                 search_terms: card.knowledge_core.search_terms,
+                title: card.knowledge_core.title,
+                theme: card.knowledge_core.theme,
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),

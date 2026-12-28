@@ -1,0 +1,840 @@
+import { h, icon, progress } from './dom.js';
+import { isLaptop, openLaptop } from './laptop.js';
+import { openPhone, pairFromLink, pairing } from './phone.js';
+import { buildIndex, excerpt, search } from './search.js';
+
+const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
+const VIEWS = {
+  Dashboard: 'Dashboards',
+  Liste: 'Listes et tableaux',
+  Interface: 'Interfaces',
+  "Design avec l'IA": "Design avec l'IA",
+  'Conseil SaaS': 'Conseils SaaS',
+};
+const FILTERS = {
+  Vidéos: (entry) => entry.media.some(({ mime }) => mime.startsWith('video/')),
+  Images: (entry) => entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
+  'Avec une note': (entry) => Boolean(entry.note),
+  'Sans description': (entry) => !entry.described,
+};
+const ORIGINS = {
+  summary: 'Résumé',
+  point: 'À retenir',
+  tools: 'Outils cités',
+  visual: "Vu à l'écran",
+  screen: "Texte à l'écran",
+  caption: 'Légende',
+  transcript: 'Dit dans la vidéo',
+  note: 'Ta note',
+};
+const SEND_STATES = {
+  waiting_network: ['En attente du réseau', 0.05],
+  waiting_laptop: ['En attente du PC', 0.1],
+  queued: ["Dans la file d'attente", 0.1],
+  capturing: ['Vidéo en cours de capture', 0.35],
+  describing: ['Description des images', 0.75],
+};
+
+const compact = matchMedia('(max-width: 820px)');
+const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false };
+const drafts = new Map();
+let source;
+let index;
+let indexed;
+let pending = false;
+
+const route = () => {
+  const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+  return { name: name || 'bibliotheque', id: decodeURIComponent(rest.join('/')) };
+};
+
+const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
+const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' });
+const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' });
+const month = new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' });
+
+const daysAgo = (date) => {
+  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  return Math.round((midnight(new Date()) - midnight(date)) / 86_400_000);
+};
+const dayGroup = (seconds) => {
+  const date = new Date(seconds * 1000);
+  const days = daysAgo(date);
+  if (days <= 0) return "Aujourd'hui";
+  if (days === 1) return 'Hier';
+  if (days < 7) return 'Cette semaine';
+  const name = month.format(date);
+  return name[0].toUpperCase() + name.slice(1);
+};
+const moment = (seconds) => {
+  const date = new Date(seconds * 1000);
+  const minutes = Math.floor((Date.now() - date) / 60_000);
+  if (minutes < 1) return "À l'instant";
+  if (minutes < 60) return `Il y a ${minutes} min`;
+  const days = daysAgo(date);
+  if (days <= 0) return time.format(date);
+  return days === 1 ? `Hier, ${time.format(date)}` : day.format(date);
+};
+const length = (seconds) => {
+  if (!seconds) return '';
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+};
+const author = (entry) => (entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu'));
+const joined = (...parts) => parts.filter(Boolean).join(' · ');
+const themeTag = (entry) => entry.theme !== 'Autre' && entry.theme;
+
+// Un lien capté n'est ouvert que s'il mène à un site web.
+const webLink = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const thumbnail = (entry) => {
+  const image = h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' });
+  image.addEventListener('error', () => image.removeAttribute('src'));
+  source.thumbnail(entry).then((url) => url && image.setAttribute('src', url));
+  return image;
+};
+
+const entryLink = (entry) => `#/reel/${entry.id}`;
+const inProgress = () => source.state.sends.filter((send) => SEND_STATES[send.state]);
+const failed = () => source.state.sends.filter((send) => send.state === 'failed');
+const sendSummary = () =>
+  [
+    inProgress().length && `${plural(inProgress().length, 'reel')} en cours`,
+    failed().length && `${failed().length} à revoir`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+const laptopStatus = () => {
+  const { kind, online, revoked, heardAt, failure } = source.state;
+  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
+  if (revoked) return "Ce téléphone n'est plus appairé";
+  const heard = heardAt ? `Dernières nouvelles du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
+  return online ? heard : `Hors ligne. ${heard}`;
+};
+
+/* Navigation */
+
+const sideLink = (name, label, picture, extra) =>
+  h(
+    'a',
+    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(name) && 'page' },
+    icon(picture),
+    h('span', { class: 'grow' }, label),
+    extra && h('small', {}, extra),
+  );
+
+const isCurrent = (name) => {
+  const current = route().name;
+  return name === current || (name === 'bibliotheque' && current === 'reel');
+};
+
+const showTheme = (theme) => {
+  ui.theme = ui.theme === theme ? null : theme;
+  if (route().name === 'bibliotheque') render();
+  else location.hash = '#/bibliotheque';
+};
+
+const side = () => {
+  const waiting = inProgress().length + failed().length;
+  const themes = Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
+  return h(
+    'nav',
+    { class: 'side', 'aria-label': 'Navigation' },
+    h(
+      'div',
+      { class: 'brand' },
+      h('img', { src: '/icons/icon.svg', alt: '' }),
+      h('span', { class: 'grow' }, 'Scriptor'),
+      h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
+    ),
+    sideLink('recherche', 'Rechercher', 'search', 'Ctrl K'),
+    sideLink('bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
+    sideLink('inspirations', 'Inspirations', 'grid'),
+    sideLink('envois', 'Envois', 'send', waiting || null),
+    themes.length > 0 && h('h2', {}, 'Vues'),
+    themes.map((theme) =>
+      h(
+        'button',
+        { class: 'nav', type: 'button', 'aria-pressed': String(ui.theme === theme), onclick: () => showTheme(theme) },
+        icon('filter'),
+        VIEWS[theme],
+      ),
+    ),
+    h(
+      'div',
+      { class: 'status', role: 'status' },
+      icon('laptop'),
+      h('span', {}, laptopStatus(), inProgress().length > 0 && [h('br'), `${plural(inProgress().length, 'reel')} en cours`]),
+    ),
+  );
+};
+
+const tabs = () => {
+  const tab = (name, label, picture) =>
+    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(name) && 'page' }, icon(picture, 21));
+  return h(
+    'nav',
+    { class: 'tabs', 'aria-label': 'Navigation' },
+    h('div', {}, tab('bibliotheque', 'Bibliothèque', 'library'), tab('inspirations', 'Inspirations', 'grid'), tab('envois', 'Envois', 'send')),
+    tab('recherche', 'Rechercher', 'search'),
+  );
+};
+
+const panel = (title, actions, ...content) =>
+  h('div', { class: 'panel' }, h('header', { class: 'head' }, h('h1', {}, title), actions), content);
+
+const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, title), h('p', {}, text), action);
+
+const emptyLibrary = () => {
+  const { failure, kind } = source.state;
+  if (failure) return empty('La bibliothèque ne se lit pas', failure);
+  if (kind === 'laptop') {
+    return empty('Aucun reel pour le moment', 'Colle un premier lien Instagram, Scriptor fera la fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
+  }
+  return empty(
+    'Rien sur ce téléphone pour le moment',
+    'Les fiches arrivent dès que ton PC est allumé et connecté.',
+    h('button', { class: 'pill', type: 'button', onclick: () => source.resync() }, 'Redemander la bibliothèque'),
+  );
+};
+
+/* Bibliothèque */
+
+const visibleEntries = () =>
+  source.state.entries.filter(
+    (entry) => (!ui.theme || entry.theme === ui.theme) && (!ui.filter || FILTERS[ui.filter](entry)),
+  );
+
+const row = (entry, current) =>
+  h(
+    'a',
+    { class: 'row', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id },
+    thumbnail(entry),
+    h(
+      'span',
+      { class: 'grow' },
+      h('strong', {}, entry.title),
+      h('span', { class: 'meta only-pc' }, author(entry)),
+      h('span', { class: 'meta only-phone' }, joined(themeTag(entry), length(entry.duration_secs), day.format(entry.added_at * 1000))),
+    ),
+    themeTag(entry) && h('span', { class: 'tag' }, entry.theme),
+    h('time', {}, length(entry.duration_secs)),
+  );
+
+const filterMenu = () => {
+  const option = (label, active, choose) =>
+    h('button', { class: 'nav', type: 'button', 'aria-pressed': String(active), onclick: choose }, icon('check'), label);
+  const choose = (change) => () => {
+    Object.assign(ui, change);
+    render();
+  };
+  return h(
+    'details',
+    { class: 'menu' },
+    h('summary', { class: `pill ${ui.filter || (compact.matches && ui.theme) ? 'on' : ''}` }, icon('filter'), ui.filter ?? 'Filtrer'),
+    h(
+      'div',
+      {},
+      option('Tous les reels', !ui.filter && !ui.theme, choose({ filter: null, theme: null })),
+      Object.keys(FILTERS).map((name) => option(name, ui.filter === name, choose({ filter: ui.filter === name ? null : name }))),
+      compact.matches &&
+        Object.entries(VIEWS).map(([theme, label]) => option(label, ui.theme === theme, choose({ theme: ui.theme === theme ? null : theme }))),
+    ),
+  );
+};
+
+const library = (selected) => {
+  const entries = visibleEntries();
+  const current = entries.find(({ id }) => id === selected) ?? source.state.entries.find(({ id }) => id === selected) ?? entries[0];
+  const groups = Map.groupBy(entries, (entry) => dayGroup(entry.added_at));
+  const summary = sendSummary();
+  const list = h(
+    'section',
+    { class: 'scroll list', 'aria-label': 'Reels', 'data-scroll': 'list' },
+    source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
+    summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
+    [...groups].map(([name, rows]) => [h('h2', { class: 'day' }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
+    !source.state.entries.length && emptyLibrary(),
+    source.state.entries.length > 0 && !entries.length && empty('Aucun reel ici', 'Aucun reel ne correspond à ce filtre.'),
+  );
+  return panel(
+    ui.theme ? VIEWS[ui.theme] : 'Bibliothèque',
+    [
+      source.state.entries.length > 0 && filterMenu(),
+      h('a', { class: 'pill only-pc', href: '#/recherche' }, icon('search'), 'Rechercher'),
+      h('a', { class: 'round only-phone', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien' }, icon('plus')),
+    ],
+    current && !compact.matches ? h('div', { class: 'split' }, list, card(current)) : list,
+  );
+};
+
+/* Fiche */
+
+const block = (title, ...content) => h('section', { class: 'block' }, h('h3', {}, title), content);
+
+const longText = (title, text) => {
+  if (!text) return null;
+  const body = h('p', { class: 'clamp' }, text);
+  const more = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      'aria-expanded': 'false',
+      onclick: () => {
+        const open = body.classList.toggle('clamp');
+        more.textContent = open ? 'Tout lire' : 'Réduire';
+        more.setAttribute('aria-expanded', String(!open));
+      },
+    },
+    'Tout lire',
+  );
+  requestAnimationFrame(() => (more.hidden = body.scrollHeight <= body.clientHeight + 2));
+  return block(title, body, more);
+};
+
+const noteField = (entry) => {
+  const saved = h('span', { class: 'saved', role: 'status' });
+  const field = h('textarea', {
+    class: 'field',
+    id: 'note',
+    rows: 2,
+    maxlength: 2000,
+    placeholder: 'Pourquoi tu le gardes ?',
+    value: drafts.get(entry.id) ?? entry.note ?? '',
+  });
+  let timer;
+  const save = async () => {
+    clearTimeout(timer);
+    const note = field.value;
+    if (!drafts.has(entry.id)) return;
+    try {
+      await source.annotate(entry, { note });
+      if (drafts.get(entry.id) === note) drafts.delete(entry.id);
+      saved.textContent = 'Enregistré';
+    } catch (error) {
+      saved.textContent = `Pas enregistré : ${error.message}`;
+    }
+  };
+  field.addEventListener('input', () => {
+    drafts.set(entry.id, field.value);
+    saved.textContent = '';
+    clearTimeout(timer);
+    timer = setTimeout(save, 800);
+  });
+  field.addEventListener('blur', save);
+  return h('section', { class: 'block' }, h('label', { for: 'note' }, 'Ma note'), field, saved);
+};
+
+const themeField = (entry) => {
+  const select = h(
+    'select',
+    { class: 'theme', 'aria-label': 'Thème', onchange: () => source.annotate(entry, { theme: select.value }) },
+    source.state.themes.map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
+  );
+  return select;
+};
+
+const cover = (entry) => {
+  const media = source.media(entry);
+  const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
+  const content = [
+    thumbnail(entry),
+    video && h('span', { class: 'play' }, icon('play', compact.matches ? 22 : 14)),
+    entry.media.length > 1 && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
+  ];
+  if (media.length) {
+    return h('button', { class: 'cover', type: 'button', 'aria-label': video ? 'Lire la vidéo' : "Agrandir l'image", onclick: () => view(entry, media) }, content);
+  }
+  const link = webLink(entry.url);
+  return link
+    ? h('a', { class: 'cover', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': 'Voir sur Instagram' }, content)
+    : h('div', { class: 'cover' }, content);
+};
+
+const card = (entry) => {
+  const link = webLink(entry.url);
+  return h(
+    'article',
+    { class: 'card', 'aria-label': 'Fiche du reel', 'data-scroll': `card-${entry.id}` },
+    h(
+      'div',
+      { class: 'lead' },
+      cover(entry),
+      h(
+        'div',
+        {},
+        h('h2', {}, entry.title),
+        h('p', { class: 'muted' }, joined(author(entry), length(entry.duration_secs))),
+        themeField(entry),
+        link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), entry.platform === 'instagram' ? 'Voir sur Instagram' : "Voir l'original"),
+      ),
+    ),
+    entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
+    entry.points.length > 0 && block('À retenir', h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
+    entry.visual && block("À l'écran", h('p', {}, entry.visual)),
+    entry.tools && block('Outils cités', h('p', {}, entry.tools)),
+    !entry.described && block('Description', h('p', {}, "Ce reel n'a pas encore été décrit. Sa légende et sa transcription sont quand même cherchables.")),
+    longText('Transcription', entry.transcript),
+    longText('Légende', entry.caption),
+    noteField(entry),
+  );
+};
+
+const detail = (id) => {
+  const entry = source.state.entries.find((candidate) => candidate.id === id);
+  const back = (event) => {
+    event.preventDefault();
+    if (history.length > 1) history.back();
+    else location.hash = '#/bibliotheque';
+  };
+  const link = entry && webLink(entry.url);
+  return h(
+    'div',
+    { class: 'detail', 'data-scroll': `card-${id}` },
+    h('a', { class: 'float left', href: '#/bibliotheque', 'aria-label': 'Retour', onclick: back }, icon('back', 18)),
+    link && h('a', { class: 'float right', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': 'Voir sur Instagram' }, icon('external', 18)),
+    entry ? card(entry) : empty('Fiche introuvable', "Ce reel n'est pas encore arrivé ici, ou il a été retiré."),
+  );
+};
+
+const view = (entry, media) => {
+  let position = 0;
+  const stage = h('div', {});
+  const show = (step) => {
+    position = (position + step + media.length) % media.length;
+    const { mime, url } = media[position];
+    stage.replaceChildren(
+      mime.startsWith('video/')
+        ? h('video', { src: url, controls: true, autoplay: true, playsinline: true })
+        : h('img', { src: url, alt: `${entry.title}, média ${position + 1} sur ${media.length}` }),
+    );
+  };
+  const step = (label, picture, name, by) =>
+    media.length > 1 && h('button', { class: `round step ${name}`, type: 'button', 'aria-label': label, onclick: () => show(by) }, icon(picture));
+  const dialog = h(
+    'dialog',
+    { class: 'viewer', 'aria-label': entry.title },
+    stage,
+    step('Média précédent', 'back', 'previous', -1),
+    step('Média suivant', 'forward', 'next', 1),
+    h('button', { class: 'round', type: 'button', 'aria-label': 'Fermer', onclick: () => dialog.close() }, icon('cross')),
+  );
+  dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
+  dialog.addEventListener('keydown', (event) => {
+    if (event.target.tagName === 'VIDEO') return;
+    if (event.key === 'ArrowLeft') show(-1);
+    if (event.key === 'ArrowRight') show(1);
+  });
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  show(0);
+  dialog.showModal();
+};
+
+/* Recherche */
+
+const currentIndex = () => {
+  if (indexed !== source.state.entries) {
+    indexed = source.state.entries;
+    index = buildIndex(indexed);
+  }
+  return index;
+};
+
+const suggestions = () => {
+  const counts = new Map();
+  for (const entry of source.state.entries) {
+    for (const term of new Set(entry.search_terms.map((value) => value.toLowerCase()))) {
+      if (term.includes(' ') && term.length < 28) counts.set(term, (counts.get(term) ?? 0) + 1);
+    }
+  }
+  return [...counts].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([term]) => term);
+};
+
+const finder = () => {
+  const results = h('div', { class: 'results' });
+  const count = h('p', { class: 'sr', role: 'status' });
+  const show = () => {
+    const found = search(currentIndex(), ui.query, compact.matches ? 20 : 10);
+    count.textContent = ui.query.trim() ? plural(found.length, 'résultat') : '';
+    results.replaceChildren(
+      ...found.map(({ entry, match }) =>
+        h(
+          'a',
+          { class: 'result', href: entryLink(entry) },
+          thumbnail(entry),
+          h(
+            'span',
+            {},
+            h('strong', {}, entry.title),
+            h('span', { class: 'extract' }, excerpt(match.text, ui.query)),
+            h('span', { class: 'why' }, ORIGINS[match.origin] ?? 'Fiche', h('span', { class: 'muted only-pc' }, ` · ${joined(author(entry), length(entry.duration_secs))}`)),
+          ),
+        ),
+      ),
+    );
+    if (ui.query.trim() && !found.length) {
+      results.append(h('p', {}, "Aucun reel trouvé. Essaie un détail vu à l'écran, ou un mot entendu dans la vidéo."));
+    }
+  };
+  const input = h('input', {
+    id: 'query',
+    type: 'search',
+    autocomplete: 'off',
+    enterkeyhint: 'search',
+    placeholder: 'Décris ce dont tu te souviens',
+    value: ui.query,
+    oninput: () => {
+      ui.query = input.value;
+      show();
+    },
+    onkeydown: (event) => {
+      if (event.key === 'Enter') compact.matches ? input.blur() : results.querySelector('a')?.click();
+    },
+  });
+  show();
+  return h(
+    'div',
+    { class: 'panel' },
+    h('header', { class: 'head only-pc' }, h('h1', {}, 'Rechercher')),
+    h(
+      'div',
+      { class: 'scroll', 'data-scroll': 'search' },
+      h(
+        'div',
+        { class: 'finder' },
+        h(
+          'div',
+          { class: 'box' },
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher un reel'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer' }, icon('cross', 18))),
+          count,
+          results,
+        ),
+        suggestions().length > 0 &&
+          h(
+            'div',
+            { class: 'chips' },
+            h('span', { class: 'only-pc' }, 'Essaie'),
+            suggestions().map((term) =>
+              h(
+                'button',
+                {
+                  class: 'pill',
+                  type: 'button',
+                  onclick: () => {
+                    ui.query = term;
+                    input.value = term;
+                    show();
+                  },
+                },
+                term,
+              ),
+            ),
+          ),
+      ),
+    ),
+  );
+};
+
+/* Inspirations */
+
+const inspirations = () => {
+  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail);
+  const categories = ['Tout', ...INSPIRING.filter((theme) => inspiring.some((entry) => entry.theme === theme))];
+  if (!categories.includes(ui.category)) ui.category = 'Tout';
+  const shown = inspiring.filter((entry) => ui.category === 'Tout' || entry.theme === ui.category);
+  if (ui.oldest) shown.reverse();
+  const choose = (change) => () => {
+    Object.assign(ui, change);
+    render();
+  };
+  return panel(
+    'Inspirations',
+    inspiring.length > 1 && h('button', { class: 'pill', type: 'button', onclick: choose({ oldest: !ui.oldest }) }, icon('clock'), ui.oldest ? 'Plus anciennes' : 'Plus récentes'),
+    h(
+      'div',
+      { class: 'scroll', 'data-scroll': 'board' },
+      inspiring.length
+        ? h(
+            'div',
+            { class: 'board' },
+            h(
+              'div',
+              { class: 'chips', role: 'group', 'aria-label': "Type d'écran" },
+              categories.map((category) =>
+                h('button', { class: 'chip', type: 'button', 'aria-pressed': String(category === ui.category), onclick: choose({ category }) }, category),
+              ),
+            ),
+            h(
+              'div',
+              { class: 'tiles' },
+              shown.map((entry) =>
+                h('a', { class: 'tile', href: entryLink(entry) }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
+              ),
+            ),
+          )
+        : empty("Pas encore d'inspiration", 'Les reels qui montrent un dashboard, une liste ou une interface apparaîtront ici.'),
+    ),
+  );
+};
+
+/* Envois */
+
+const failureText = ({ error }) => {
+  const message = error?.message ?? '';
+  if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé';
+  if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return 'Description impossible';
+  return 'Capture impossible';
+};
+
+const sendState = (send) => {
+  if (send.state === 'done') return h('span', { class: 'state done' }, icon('check'), 'Ajouté');
+  if (send.state === 'failed') {
+    return h('span', { class: 'state failed', title: send.error?.message }, icon('cross'), failureText(send));
+  }
+  const [label, share] = SEND_STATES[send.state] ?? ['État inconnu', 0];
+  return h('span', { class: 'state' }, progress(share), label);
+};
+
+const entryOf = (send) =>
+  source.state.entries.find((entry) => entry.id === send.entry_id || (send.capture_id && entry.capture_id === send.capture_id));
+
+const retryButton = (send) => {
+  const button = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      onclick: async () => {
+        button.disabled = true;
+        await source.retry(send).catch((error) => {
+          button.disabled = false;
+          button.title = error.message;
+        });
+      },
+    },
+    icon('retry', 13),
+    'Relancer',
+  );
+  return button;
+};
+
+const adder = () => {
+  const output = h('output', { for: 'link' });
+  const input = h('input', { class: 'field', id: 'link', type: 'url', required: true, placeholder: 'https://www.instagram.com/reel/…' });
+  const button = h('button', { class: 'pill primary', type: 'submit' }, 'Envoyer à Scriptor');
+  const submit = async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    output.className = '';
+    output.textContent = '';
+    try {
+      await source.send(input.value);
+      input.value = '';
+      output.textContent = 'Envoyé.';
+    } catch (error) {
+      output.className = 'failed';
+      output.textContent = /Instagram post and reel/.test(error.message) ? "Ce lien n'est pas un post ou un reel Instagram." : error.message;
+    }
+    button.disabled = false;
+  };
+  return h('form', { class: 'adder', onsubmit: submit }, h('label', { for: 'link' }, 'Ajouter un lien à la main'), input, button, output);
+};
+
+const sends = () => {
+  const { sends: list, unreadable } = source.state;
+  const line = (send) => {
+    const entry = entryOf(send);
+    const name = entry?.title ?? send.url.replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
+    return h(
+      'tr',
+      {},
+      h('th', { scope: 'row', title: name }, name),
+      h('td', {}, sendState(send)),
+      h('td', { class: 'muted' }, moment(send.sent_at)),
+      h('td', {}, send.state === 'failed' ? retryButton(send) : send.state === 'done' && entry && h('a', { class: 'pill', href: entryLink(entry) }, 'Ouvrir')),
+    );
+  };
+  return panel(
+    'Envois',
+    h('span', { class: 'muted only-pc' }, sendSummary()),
+    h(
+      'div',
+      { class: 'scroll', 'data-scroll': 'sends' },
+      unreadable > 0 && h('p', { class: 'notice failed empty' }, `${plural(unreadable, 'message')} du PC illisible sur ce téléphone. Appaire-le de nouveau.`),
+      list.length
+        ? h('table', { class: 'sends' }, h('thead', {}, h('tr', {}, ['Reel', 'État', 'Partagé', 'Action'].map((title) => h('th', { scope: 'col' }, title)))), h('tbody', {}, list.map(line)))
+        : empty("Aucun envoi pour l'instant", 'Les reels que tu partages apparaissent ici, avec leur avancement.'),
+      adder(),
+    ),
+  );
+};
+
+/* Partage, sur le téléphone */
+
+const shareSheet = (id) => {
+  const send = source.state.sends.find((candidate) => candidate.id === id);
+  let theme = null;
+  const chips = source.state.themes
+    .filter((name) => name !== 'Autre')
+    .map((name) =>
+      h(
+        'button',
+        {
+          class: 'chip',
+          type: 'button',
+          'aria-pressed': 'false',
+          onclick: () => {
+            theme = theme === name ? null : name;
+            chips.forEach((chip) => chip.setAttribute('aria-pressed', String(chip.textContent === theme)));
+          },
+        },
+        name,
+      ),
+    );
+  const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' });
+  const finish = async () => {
+    const change = { ...(note.value.trim() && { note: note.value }), ...(theme && { theme }) };
+    if (Object.keys(change).length) await source.annotateShare(id, change);
+    location.replace('#/bibliotheque');
+  };
+  const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "Le reel sera prêt dès que ton PC l'aura traité.";
+  return h(
+    'section',
+    { class: 'sheet', 'aria-label': 'Partage vers Scriptor' },
+    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Scriptor'), h('p', {}, later))),
+    h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
+    h('button', { class: 'finish', type: 'button', onclick: finish }, 'Terminé'),
+  );
+};
+
+/* Affichage */
+
+const SCREENS = {
+  bibliotheque: () => library(),
+  reel: (id) => (compact.matches ? detail(id) : library(id)),
+  recherche: finder,
+  inspirations,
+  envois: sends,
+  partage: shareSheet,
+  'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/envois/ajouter' }, 'Coller le lien à la main')),
+};
+const PLAIN = new Set(['recherche', 'reel', 'partage', 'partage-refuse']);
+let shown = '';
+
+const render = () => {
+  const { name, id } = route();
+  const screen = SCREENS[name] ? name : 'bibliotheque';
+  const key = `${screen}/${id}`;
+  const scrolls = new Map([...document.querySelectorAll('[data-scroll]')].map((node) => [node.dataset.scroll, node.scrollTop]));
+  const focused = document.activeElement?.closest?.('[data-id]')?.dataset.id;
+  document.body.replaceChildren(
+    h(
+      'div',
+      { class: 'shell' },
+      side(),
+      h('main', {}, SCREENS[screen](id)),
+      compact.matches && !PLAIN.has(screen) && tabs(),
+    ),
+  );
+  for (const node of document.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
+  if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  if (key !== shown) {
+    if (screen === 'recherche') document.getElementById('query').select();
+    if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
+  }
+  shown = key;
+  pending = false;
+};
+
+// Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
+const isBusy = () =>
+  document.activeElement?.matches('input, textarea, select') ||
+  document.querySelector('dialog[open], details[open]') !== null ||
+  route().name === 'partage';
+const update = () => {
+  if (isBusy()) pending = true;
+  else render();
+};
+
+const moveFocus = (step) => {
+  const links = [...document.querySelectorAll('.row, .result')];
+  const position = links.indexOf(document.activeElement);
+  const next = links[position < 0 && step < 0 ? links.length - 1 : position + step];
+  next?.focus();
+  return Boolean(next);
+};
+
+const listenToKeys = () => {
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      location.hash = '#/recherche';
+      document.getElementById('query')?.select();
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    const typing = document.activeElement?.matches('textarea, select, input:not(#query)');
+    if (!typing && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && moveFocus(event.key === 'ArrowDown' ? 1 : -1)) {
+      event.preventDefault();
+    }
+    if (event.key === 'Escape') {
+      const menu = document.querySelector('details[open]');
+      if (menu) menu.open = false;
+      else if (route().name === 'recherche') location.hash = '#/bibliotheque';
+    }
+  });
+  document.addEventListener('click', (event) => {
+    const menu = document.querySelector('details[open]');
+    if (menu && !menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener('focusout', () => setTimeout(() => pending && !isBusy() && render()));
+};
+
+const registerWorker = async () => {
+  if (!('serviceWorker' in navigator)) return;
+  const replaces = Boolean(navigator.serviceWorker.controller);
+  let stale = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => (stale = replaces));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && stale && !isBusy()) location.reload();
+  });
+  await navigator.serviceWorker.register('/sw.js', { type: 'module' });
+};
+
+const gate = (title, text) => document.body.replaceChildren(h('main', { class: 'gate' }, empty(title, text)));
+
+const start = async () => {
+  try {
+    await pairFromLink();
+  } catch (error) {
+    gate("L'appairage a échoué", error.message);
+    return;
+  }
+  if (await pairing()) {
+    source = openPhone();
+    registerWorker();
+  } else if (await isLaptop()) {
+    source = openLaptop();
+  } else {
+    gate('Ce téléphone ne connaît pas encore ton PC', "Sur ton PC, affiche le QR code d'appairage de Scriptor, puis scanne-le avec l'appareil photo.");
+    return;
+  }
+  listenToKeys();
+  compact.addEventListener('change', render);
+  window.addEventListener('hashchange', render);
+  await source.start(update);
+  if (!shown) render();
+};
+
+start();

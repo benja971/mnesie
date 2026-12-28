@@ -1,0 +1,163 @@
+//! Envois : les Sources confiées à `knowledge batch`, lues depuis ses Jobs.
+
+use std::collections::HashSet;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{
+    Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, REMOTE_DERIVE_POLICY_NAME,
+    REMOTE_DERIVE_PROVIDER, StructuredError, canonical_batch_source, is_terminal, jobs_dir,
+    entries, read_json, reconcile_interrupted,
+};
+use crate::config::Config;
+
+const CAPTURE_POLICY: &str = "safe-web@1";
+const MAX_SENDS: usize = 100;
+
+#[derive(Debug, Serialize)]
+pub(super) struct Send {
+    job_id: String,
+    url: String,
+    state: SendState,
+    entry_id: Option<String>,
+    capture_id: Option<String>,
+    error: Option<StructuredError>,
+    sent_at: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SendState {
+    Queued,
+    Capturing,
+    Describing,
+    Done,
+    Failed,
+}
+
+/// Le dernier Envoi de chaque lien, du plus récent au plus ancien.
+pub(super) fn list() -> Result<Vec<Send>> {
+    let jobs = jobs()?;
+    let mut seen = HashSet::new();
+    let mut sends = Vec::new();
+    for batch in &jobs {
+        let JobOperation::KnowledgeBatch { sources, .. } = &batch.operation else {
+            continue;
+        };
+        for (position, source) in sources.iter().enumerate() {
+            if sends.len() == MAX_SENDS {
+                return Ok(sends);
+            }
+            if seen.insert(source.clone()) {
+                sends.push(send(batch, position, source, &jobs));
+            }
+        }
+    }
+    Ok(sends)
+}
+
+fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
+    let item = batch.batch_items.get(position);
+    let (state, capture_id, error) = match item {
+        Some(item) if item.reference.is_some() => {
+            (SendState::Done, item.capture_id.clone(), None)
+        }
+        Some(item) => (
+            SendState::Failed,
+            item.capture_id.clone(),
+            item.error.clone(),
+        ),
+        None if is_terminal(&batch.state) => (SendState::Failed, None, batch.error.clone()),
+        None if batch.state == "queued" || position > batch.batch_items.len() => {
+            (SendState::Queued, None, None)
+        }
+        None => running(batch, source, jobs),
+    };
+    Send {
+        job_id: batch.id.clone(),
+        url: source.to_string(),
+        state,
+        entry_id: entries::entry_id_for_url(source),
+        capture_id,
+        error,
+        sent_at: batch.created_at,
+    }
+}
+
+/// Étape en cours : le lot n'enregistre une Source qu'une fois terminée, donc
+/// l'étape se lit dans le Job de Capture qu'il a lancé.
+fn running(
+    batch: &Job,
+    source: &str,
+    jobs: &[Job],
+) -> (SendState, Option<String>, Option<StructuredError>) {
+    let capture = jobs.iter().find(|job| {
+        matches!(job.operation, JobOperation::Capture { .. })
+            && job.created_at >= batch.created_at
+            && job.source == source
+    });
+    match capture {
+        Some(job) if is_terminal(&job.state) => {
+            (SendState::Describing, job.capture_id.clone(), None)
+        }
+        _ => (SendState::Capturing, None, None),
+    }
+}
+
+/// Tous les Jobs, du plus récent au plus ancien. Un Job actif sans Worker vivant
+/// est d'abord marqué interrompu.
+fn jobs() -> Result<Vec<Job>> {
+    let mut jobs = Vec::new();
+    for entry in std::fs::read_dir(jobs_dir()?).context("listing Jobs")? {
+        let path = entry.context("reading Job entry")?.path();
+        if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
+            continue;
+        }
+        let job: Job = read_json(&path)?;
+        let job = if is_terminal(&job.state) {
+            job
+        } else {
+            reconcile_interrupted(&job.id)?
+        };
+        jobs.push(job);
+    }
+    jobs.sort_unstable_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    Ok(jobs)
+}
+
+/// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré.
+/// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
+/// peut donc s'arrêter sans l'interrompre.
+pub(super) fn start(url: &str) -> Result<()> {
+    let source = canonical_batch_source(url.trim().to_string());
+    if entries::entry_id_for_url(&source).is_none() {
+        bail!("only Instagram post and reel links can be sent");
+    }
+    let (provider, policy) = if Config::load()?.remote_derive.is_some() {
+        (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME)
+    } else {
+        (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
+    };
+    let output = Command::new(std::env::current_exe().context("resolving current executable")?)
+        .args(["knowledge", "batch", "--source", &source])
+        .args(["--capture-policy", CAPTURE_POLICY])
+        .args(["--derive-policy", policy])
+        .args(["--recipe", "knowledge-card", "--provider", provider])
+        .stdin(Stdio::null())
+        .output()
+        .context("launching knowledge batch")?;
+    let response: Value =
+        serde_json::from_slice(&output.stdout).context("parsing knowledge batch response")?;
+    if let Some(message) = response.pointer("/error/message").and_then(Value::as_str) {
+        bail!("knowledge batch refused the Source: {message}");
+    }
+    Ok(())
+}

@@ -1,0 +1,59 @@
+const SVG = 'http://www.w3.org/2000/svg';
+
+const append = (node, children) => {
+  for (const child of children.flat(Infinity)) {
+    if (child !== null && child !== undefined && child !== false) node.append(child);
+  }
+  return node;
+};
+
+// Les textes captés passent toujours par des nœuds texte, jamais par du HTML.
+export const h = (tag, properties = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(properties ?? {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else if (name === 'value') node.value = value;
+    else node.setAttribute(name, value === true ? '' : value);
+  }
+  return append(node, children);
+};
+
+const svg = (tag, attributes) => {
+  const node = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+};
+
+const PATHS = {
+  search: ['M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z', 'M10.5 10.5 14 14'],
+  library: ['M4.5 3h7a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z', 'M2.5 6.5h11'],
+  grid: [2.5, 9].flatMap((x) => [2.5, 9].map((y) => `M${x + 1} ${y}h2.5a1 1 0 0 1 1 1v2.5a1 1 0 0 1-1 1h-2.5a1 1 0 0 1-1-1v-2.5a1 1 0 0 1 1-1Z`)),
+  send: ['M8 10.5v-8M5 5.5l3-3 3 3', 'M3 9.5V12a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12V9.5'],
+  filter: ['M3 4.5h10M5 8h6M7 11.5h2'],
+  plus: ['M8 3v10M3 8h10'],
+  play: ['M5.5 3.5v9l7-4.5z'],
+  external: ['M6 3.5H4A1.5 1.5 0 0 0 2.5 5v7A1.5 1.5 0 0 0 4 13.5h7a1.5 1.5 0 0 0 1.5-1.5v-2', 'M9 2.5h4.5V7M13 3 7.5 8.5'],
+  laptop: ['M4 3h8a1.5 1.5 0 0 1 1.5 1.5V9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 9V4.5A1.5 1.5 0 0 1 4 3Z', 'M6 13h4'],
+  check: ['m3.5 8.5 3 3 6-7'],
+  cross: ['m4 4 8 8M12 4l-8 8'],
+  back: ['M10 3 5 8l5 5'],
+  forward: ['m6 3 5 5-5 5'],
+  retry: ['M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5'],
+  clock: ['M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M8 5v3l2 1.5'],
+};
+
+export const icon = (name, size = 15) => {
+  const node = svg('svg', { viewBox: '0 0 16 16', width: size, height: size, class: 'icon', 'aria-hidden': 'true' });
+  for (const d of PATHS[name]) node.append(svg('path', { d }));
+  return node;
+};
+
+export const progress = (share) => {
+  const node = svg('svg', { viewBox: '0 0 16 16', width: 15, height: 15, class: 'progress', 'aria-hidden': 'true' });
+  node.append(
+    svg('circle', { cx: 8, cy: 8, r: 5 }),
+    svg('circle', { cx: 8, cy: 8, r: 5, pathLength: 100, 'stroke-dasharray': `${share * 100} 100` }),
+  );
+  return node;
+};
