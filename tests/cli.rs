@@ -3889,6 +3889,23 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    let responses = call_mcp(
+        &env,
+        &[
+            (
+                "search",
+                serde_json::json!({"query": "react chart library"}),
+            ),
+            ("get_record", serde_json::json!({"capture_id": capture_id})),
+        ],
+    );
+    for described in [
+        &responses[1]["structuredContent"]["results"][0],
+        &responses[2]["structuredContent"],
+    ] {
+        assert_eq!(described["title"], "Bibliothèque de graphiques Nivo");
+        assert_eq!(described["theme"], "Dashboard");
+    }
     assert_eq!(
         files,
         ["content", "context.json", "manifest.json", "prompt.txt"]

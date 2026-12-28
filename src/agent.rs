@@ -883,9 +883,7 @@ struct KnowledgeCore {
     statements: Vec<KnowledgeStatement>,
     #[serde(default)]
     search_terms: Vec<String>,
-    #[serde(default)]
     title: Option<String>,
-    #[serde(default)]
     theme: Option<String>,
 }
 

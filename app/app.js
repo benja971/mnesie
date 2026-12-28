@@ -106,7 +106,7 @@ const inProgress = () => source.state.sends.filter((send) => SEND_STATES[send.st
 const failed = () => source.state.sends.filter((send) => send.state === 'failed');
 const sendSummary = () =>
   [
-    inProgress().length && `${plural(inProgress().length, 'reel')} en cours`,
+    inProgress().length && `${inProgress().length} en cours`,
     failed().length && `${failed().length} à revoir`,
   ]
     .filter(Boolean)

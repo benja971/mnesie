@@ -21,6 +21,7 @@ jobs:
       - run: nix develop -c cargo clippy --all-targets -- -D warnings
       - run: nix develop -c cargo build
       - run: nix develop -c scriptor-page-renderer-test
+      - run: nix develop -c scriptor-app-test
       - run: nix develop -c cargo test
       - run: nix develop -c cargo fmt --manifest-path relay/Cargo.toml --check
       - run: nix develop -c cargo clippy --manifest-path relay/Cargo.toml --all-targets -- -D warnings

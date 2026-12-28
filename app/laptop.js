@@ -11,10 +11,11 @@ const request = async (path, options) => {
 const write = (method, path, body) =>
   request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+// Le relais, lui, répond 404. Une erreur du serveur local s'affiche dans l'app.
 export const isLaptop = async () => {
   try {
     const response = await fetch('/api/sends');
-    return response.ok && response.headers.get('Content-Type') === 'application/json';
+    return response.status !== 404 && response.headers.get('Content-Type') === 'application/json';
   } catch {
     return false;
   }
@@ -39,8 +40,8 @@ export const openLaptop = () => {
     clearTimeout(timer);
     let moved = false;
     try {
+      const libraryMoved = await read('/api/library');
       const sendsMoved = await read('/api/sends');
-      const libraryMoved = sendsMoved || !state.loaded || document.hasFocus() ? await read('/api/library') : false;
       moved = sendsMoved || libraryMoved || !state.online || !state.loaded;
       state.online = true;
       state.loaded = true;

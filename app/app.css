@@ -108,7 +108,7 @@ main { min-width: 0; min-height: 0; padding: 8px 8px 8px 0; }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .field { width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); padding: 8px 10px; }
 textarea.field { resize: vertical; min-height: 58px; display: block; }
-.theme { appearance: none; padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; font-size: 12px; line-height: 16px; color: var(--text-2); cursor: pointer; }
+.theme { appearance: none; field-sizing: content; max-width: 100%; padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; font-size: 12px; line-height: 16px; color: var(--text-2); cursor: pointer; }
 .theme option { background: #171819; color: var(--text); }
 .saved { font-size: 12px; color: var(--text-3); min-height: 20px; }
 
@@ -170,7 +170,10 @@ dialog::backdrop { background: #000c; }
 .viewer .previous { left: 12px; right: auto; }
 
 /* Téléphone */
-.tabs, .only-phone { display: none; }
+.tabs { display: none; }
+@media (min-width: 821px) {
+  .only-phone { display: none !important; }
+}
 @media (hover: hover) {
   :is(.nav, .row, .result, .pill, .round, .chip):hover { background: var(--raised); }
   .primary:hover { background: #fff; }
@@ -188,9 +191,9 @@ dialog::backdrop { background: #000c; }
   .side, .only-pc { display: none !important; }
   main { height: 100%; padding: 0; }
   .panel { border: 0; border-radius: 0; background: none; }
-  .head { min-height: 0; padding: calc(16px + env(safe-area-inset-top)) 20px 10px; border: 0; }
+  .head { min-height: calc(70px + env(safe-area-inset-top)); padding: calc(16px + env(safe-area-inset-top)) 20px 10px; border: 0; }
   .head h1 { font-size: 26px; line-height: 32px; letter-spacing: -0.025em; }
-  .head .round { width: 44px; height: 44px; }
+  .head .round { width: 44px; height: 44px; justify-content: center; }
   .head .icon { width: 18px; height: 18px; }
   .scroll { padding-bottom: calc(104px + env(safe-area-inset-bottom)); scrollbar-width: none; }
   .split { display: block; min-height: 0; overflow-y: auto; }
@@ -242,7 +245,7 @@ dialog::backdrop { background: #000c; }
   .sends thead { display: none; }
   .sends tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); }
   .sends :is(th, td) { display: block; height: auto; padding: 0; border: 0; }
-  .sends tbody th { grid-area: 1 / 1; width: auto; }
+  .sends tbody th:nth-child(1) { grid-area: 1 / 1; width: auto; }
   .sends td:nth-child(2) { grid-area: 2 / 1; font-size: 14px; }
   .sends td:nth-child(3) { grid-area: 1 / 2 / 3; font-size: 13px; }
   .sends td:nth-child(4) { grid-area: 1 / 2 / 3; }
@@ -256,7 +259,7 @@ dialog::backdrop { background: #000c; }
   .detail .card { border: 0; padding: 0 20px calc(32px + env(safe-area-inset-bottom)); gap: 16px; overflow: visible; }
   .lead { flex-direction: column; gap: 18px; }
   .cover { width: auto; height: 330px; margin: 0 -20px; border: 0; border-radius: 0; background: #23262e; }
-  .cover .thumb { object-fit: contain; }
+  .cover .thumb { object-fit: contain; background: none; }
   .cover .play { left: auto; right: 16px; bottom: 16px; width: 52px; height: 52px; }
   .cover .count { right: auto; left: 16px; bottom: 16px; font-size: 13px; padding: 3px 10px; }
   .lead h2 { font-size: 21px; line-height: 27px; letter-spacing: -0.02em; }
