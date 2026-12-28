@@ -189,4 +189,7 @@ tronquée échoue le Job sans rien publier.
 
 Le `knowledge_core` accepte un champ facultatif `search_terms`, une liste de
 Termes de recherche non vides. Ils servent à la Recherche de connaissance et ne
-sont pas des Énoncés.
+sont pas des Énoncés. Il accepte aussi `title` et `theme`, deux textes non vides et
+facultatifs, faits pour l'affichage : la Recherche de connaissance les ignore.
+Le Provider distant choisit `theme` parmi « Dashboard », « Liste », « Interface »,
+« Design avec l'IA », « Conseil SaaS » et « Autre ».
