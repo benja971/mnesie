@@ -1,0 +1,50 @@
+[package]
+name = "scriptor-relay"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Relais de messages chiffrés entre le laptop et le téléphone"
+repository = "https://github.com/benja971/scriptor"
+publish = false
+
+# Crate autonome : son verrou et son image Docker ne dépendent pas du CLI.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.104"
+axum = "0.8.9"
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = "0.10.9"
+tokio = { version = "1.55.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+
+[dev-dependencies]
+ureq = { version = "3", features = ["json"] }
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+# Deny panic-prone operations
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+# Already part of `pedantic`, repeated here for documentation
+enum_glob_use = "deny"
+unchecked_time_subtraction = "deny"
+
+# Additional opinionated idiom lints
+clone_on_ref_ptr = "deny"
+clone_on_copy = "deny"
+undocumented_unsafe_blocks = "deny"

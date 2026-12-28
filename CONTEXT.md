@@ -181,3 +181,17 @@ affirmation publiée.
 **Job**:
 L’exécution persistante d’une Capture ou d’un Dérivé. Il expose son état et
 ses erreurs structurées.
+
+**Appareil**:
+Le laptop ou un téléphone appairé, avec son jeton et sa boîte de réception sur
+le Relais.
+
+**Relais**:
+Le service hébergé qui garde les Enveloppes jusqu’à l’accusé de réception de
+leur destinataire. Il ne peut pas les lire.
+
+**Enveloppe**:
+Le message chiffré échangé entre deux Appareils par le Relais.
+
+**Envoi**:
+Le partage d’un post depuis un téléphone, suivi jusqu’à sa Fiche ou son échec.
