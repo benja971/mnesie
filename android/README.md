@@ -46,8 +46,8 @@ nix shell nixpkgs#apksigner -c apksigner verify --print-certs scriptor.apk
 
 1. Sur le téléphone, ouvrir `https://<relais>/scriptor.apk`, puis autoriser le navigateur à
    installer des apps.
-2. Sur le PC, `scriptor phone pair <nom>`. Un nom déjà pris se libère avec
-   `scriptor phone revoke <nom>`.
+2. Sur le PC, `scriptor device pair <nom>`. Un nom déjà pris se libère avec
+   `scriptor device revoke <nom>`.
 3. Dans l'app, « Scanner le QR code ».
 
 Une mise à jour s'installe par-dessus la précédente : l'appairage et les fiches restent.
