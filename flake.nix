@@ -99,7 +99,7 @@
       desktopLibraries = [
         pkgs.gtk4
         pkgs.webkitgtk_6_0
-        # Lecture des vidéos dans WebKitGTK : MP4 et sortie son, puis H.264 et AAC.
+        # Lecture des vidéos dans WebKitGTK : MP4 et sortie son, puis les décodeurs de FFmpeg.
         pkgs.gst_all_1.gstreamer
         pkgs.gst_all_1.gst-plugins-base
         pkgs.gst_all_1.gst-plugins-good

@@ -18,6 +18,6 @@ accepted
 
 Le moteur est WebKit, pas Chromium : un écran nouveau doit marcher dans les deux. `scriptor-desktop-test` pilote la vraie fenêtre à la souris et au clavier, et lit l'écran. Il vérifie qu'une vidéo H.264 avec du son AAC avance.
 
-WebKitGTK lit les vidéos avec GStreamer. Sans `gst-plugins-good` et `gst-libav` dans le paquet, l'app s'ouvre mais les vidéos ne se lisent pas.
+WebKitGTK lit les vidéos avec GStreamer, dont le paquet doit fournir les greffons. `gst-libav` apporte les décodeurs de FFmpeg, déjà présent avec le CLI : ils lisent plus de profils H.264 que ceux des autres greffons.
 
 La fenêtre ne sort jamais de `http://localhost:8420`. Un autre site s'ouvre dans le navigateur par défaut, et toute adresse qui n'est ni `http` ni `https` est refusée. Elle ne garde sur le disque que sa taille.
