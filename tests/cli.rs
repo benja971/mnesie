@@ -475,6 +475,7 @@ case "$url" in
     final="$url"
     ;;
   https://93.184.216.34/slow-child)
+    printf '%s' "$$" > "$out/renderer-pid"
     printf 'x' > "$out/renderer-started"
     while :; do :; done
     ;;
@@ -692,6 +693,27 @@ fn wait_for_capture_staging_file(captures: &Path, name: &str, timeout: Duration)
             return true;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn staging_renderer_pid(captures: &Path) -> String {
+    fs::read_dir(captures)
+        .expect("Référentiel de Captures")
+        .filter_map(Result::ok)
+        .find_map(|entry| fs::read_to_string(entry.path().join("renderer-pid")).ok())
+        .expect("PID du renderer")
+}
+
+fn wait_for_process_exit(pid: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(Instant::now);
+    while Instant::now() < deadline {
+        if !Path::new("/proc").join(pid).exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     false
 }
@@ -2280,36 +2302,59 @@ fn capture_continue_fails_cleanly_when_a_child_acquisition_crashes() {
     );
 }
 
-#[test]
-fn capture_continue_cancellation_stops_a_running_web_child() {
-    let env = TestEnv::new("continue-web-cancellation");
+/// Lance une Capture enfant dont le renderer ne finit jamais.
+fn start_endless_web_child(env: &TestEnv) -> (String, String) {
     env.install_binary(
         "scriptor-page-renderer",
         FAKE_PAGE_RENDERER_RESOLUTION_CASES,
     );
-    let created = create_safe_web_capture(&env, "https://93.184.216.34/slow-root");
-    let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
+    let created = create_safe_web_capture(env, "https://93.184.216.34/slow-root");
+    let root = wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
-    let continued = continue_safe_web_capture(&env, root_capture);
+    let continued = continue_safe_web_capture(env, root_capture);
     let continuation_id = continued["job"]["job_id"]
         .as_str()
         .expect("Job de continuation");
+    let captures = env.xdg_data.join("scriptor/v2/captures");
     assert!(
-        wait_for_capture_staging_file(
-            &env.xdg_data.join("scriptor/v2/captures"),
-            "renderer-started",
-            Duration::from_secs(2)
-        ),
+        wait_for_capture_staging_file(&captures, "renderer-started", Duration::from_secs(2)),
         "le renderer enfant ne démarre pas"
     );
+    (continuation_id.to_string(), staging_renderer_pid(&captures))
+}
+
+#[test]
+fn capture_continue_cancellation_stops_a_running_web_child() {
+    let env = TestEnv::new("continue-web-cancellation");
+    let (continuation_id, renderer) = start_endless_web_child(&env);
     env.command()
-        .args(["job", "cancel", continuation_id])
+        .args(["job", "cancel", &continuation_id])
         .assert()
         .success()
         .stdout(predicate::str::contains("\"state\":\"cancelled\""));
-    let cancelled = wait_for_agent_job(&env, continuation_id);
+    let cancelled = wait_for_agent_job(&env, &continuation_id);
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
     assert_eq!(cancelled["child_capture_ids"], serde_json::json!([]));
+    assert!(
+        wait_for_process_exit(&renderer, Duration::from_secs(5)),
+        "le renderer {renderer} survit à l'annulation"
+    );
+}
+
+#[test]
+fn an_unreadable_job_stops_its_running_web_renderer() {
+    let env = TestEnv::new("web-unreadable-job");
+    let (continuation_id, renderer) = start_endless_web_child(&env);
+    fs::remove_file(
+        env.xdg_data
+            .join("scriptor/v2/jobs")
+            .join(format!("{continuation_id}.json")),
+    )
+    .expect("suppression du Job");
+    assert!(
+        wait_for_process_exit(&renderer, Duration::from_secs(5)),
+        "le renderer {renderer} survit à son Job"
+    );
 }
 
 #[test]
