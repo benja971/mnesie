@@ -161,7 +161,9 @@ export const flush = () =>
     const known = await pairing();
     if (!known) return;
     const relay = connect(known);
-    const waiting = (await all('outbox')).sort((left, right) => left.queued_at - right.queued_at);
+    // Rangés dans la même milliseconde, les morceaux passent avant l'annonce du fichier.
+    const isPart = ({ type }) => Number(type === 'share_part');
+    const waiting = (await all('outbox')).sort((left, right) => left.queued_at - right.queued_at || isPart(right) - isPart(left));
     for (const { id, type, envelope } of waiting) {
       let refused = null;
       try {
