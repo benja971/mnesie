@@ -184,6 +184,20 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.ok(row.y > 0 && row.y + row.height <= 400, 'La ligne ouverte est visible');
   await page.setViewportSize({ width: 1280, height: 800 });
 
+  // Une recherche tapée pendant la première lecture se complète toute seule.
+  const early = await context.newPage();
+  await early.route('**/api/library', async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await early.goto(PC);
+  await early.getByText('Lecture de la bibliothèque…').waitFor();
+  await early.keyboard.press('Control+k');
+  await early.keyboard.type('kanban');
+  await early.locator('.results', { hasText: 'Lecture de la bibliothèque…' }).waitFor();
+  await early.locator('.result', { hasText: 'Kanban' }).waitFor();
+  await early.close();
+
   // Le champ est prêt dès le raccourci : aucune lettre tapée ensuite n'est perdue.
   const focused = await page.evaluate(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));

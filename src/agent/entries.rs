@@ -12,11 +12,11 @@ use serde_json::Value;
 use url::Url;
 
 use super::{
-    ArtifactMetadata, KnowledgeCardRecord, KnowledgeStatement, Manifest, artifact_from_extraction,
-    artifact_from_proof, canonical_batch_source, captures_dir, derive, is_metadata_only_statement,
-    is_not_found, knowledge_card_records, knowledge_source_identity, knowledge_statement_content,
-    knowledge_tokens, library, list_manifests, now_secs, read_json, repository_dir, sha256_bytes,
-    unique_id, write_json,
+    ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Manifest,
+    artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
+    is_metadata_only_statement, is_not_found, knowledge_card_records, knowledge_source_identity,
+    knowledge_statement_content, knowledge_tokens, library, list_manifests, now_secs, read_json,
+    repository_dir, sha256_bytes, unique_id, write_json,
 };
 
 pub(super) const THEMES: &[&str] = &[
@@ -31,6 +31,7 @@ const OTHER_THEME: &str = "Autre";
 const MAX_TITLE_CHARS: usize = 90;
 const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
+const PLAIN_FRAME_RATIO: u64 = 4;
 const THUMBNAIL_WIDTH: u32 = 480;
 
 #[derive(Debug, Serialize)]
@@ -450,13 +451,21 @@ fn thumbnail_source(manifest: &Manifest) -> Option<ArtifactMetadata> {
         .chain(&manifest.artifacts)
         .find(|proof| proof.mime.starts_with("image/"))
         .map(artifact_from_proof);
-    image.or_else(|| {
-        manifest
-            .extractions
+    image.or_else(|| cover_frame(&manifest.extractions).map(artifact_from_extraction))
+}
+
+/// Première image de la vidéo, sauf si elle est presque unie : son fichier est alors
+/// bien plus léger que celui de l'image la plus détaillée, qui la remplace.
+fn cover_frame(extractions: &[Extraction]) -> Option<&Extraction> {
+    let frames = || {
+        extractions
             .iter()
-            .find(|extraction| extraction.mime.starts_with("image/"))
-            .map(artifact_from_extraction)
-    })
+            .filter(|extraction| extraction.mime.starts_with("image/"))
+    };
+    let first = frames().next()?;
+    let detailed = frames().max_by_key(|frame| frame.size_bytes)?;
+    let is_plain = first.size_bytes.saturating_mul(PLAIN_FRAME_RATIO) < detailed.size_bytes;
+    Some(if is_plain { detailed } else { first })
 }
 
 /// Miniature JPEG d'une Entrée, produite une fois puis gardée en cache.

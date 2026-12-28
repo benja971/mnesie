@@ -35,6 +35,8 @@ const SEND_STATES = {
   describing: ['Description des images', 0.75],
 };
 
+const LOADING = 'Lecture de la bibliothèque…';
+
 const compact = matchMedia('(max-width: 820px)');
 const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false };
 const drafts = new Map();
@@ -42,6 +44,7 @@ let source;
 let index;
 let indexed;
 let pending = false;
+let refreshResults = null;
 
 const route = () => {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
@@ -104,7 +107,8 @@ const thumbnail = (entry) => {
 
 const entryLink = (entry) => `#/reel/${entry.id}`;
 const inProgress = () => source.state.sends.filter((send) => SEND_STATES[send.state]);
-const failed = () => source.state.sends.filter((send) => send.state === 'failed');
+// Un lien hors Instagram ne se relance pas d'ici : il ne reste pas « à revoir ».
+const failed = () => source.state.sends.filter((send) => send.state === 'failed' && send.entry_id);
 const sendSummary = () =>
   [
     inProgress().length && `${inProgress().length} en cours`,
@@ -192,7 +196,7 @@ const tabs = () => {
 const panel = (title, actions, ...content) =>
   h('div', { class: 'panel' }, h('header', { class: 'head' }, h('h1', {}, title), actions), content);
 
-const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, title), h('p', {}, text), action);
+const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, title), text && h('p', {}, text), action);
 
 const emptyLibrary = () => {
   const { failure, kind } = source.state;
@@ -403,7 +407,7 @@ const detail = (id) => {
     { class: 'detail', 'data-scroll': `card-${id}` },
     h('a', { class: 'float left', href: '#/bibliotheque', 'aria-label': 'Retour', onclick: back }, icon('back', 18)),
     link && h('a', { class: 'float right', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': 'Voir sur Instagram' }, icon('external', 18)),
-    entry ? card(entry) : empty('Fiche introuvable', "Ce reel n'est pas encore arrivé ici, ou il a été retiré."),
+    entry ? card(entry) : !source.state.loaded ? empty(LOADING) : empty('Fiche introuvable', "Ce reel n'est pas encore arrivé ici, ou il a été retiré."),
   );
 };
 
@@ -483,7 +487,8 @@ const finder = () => {
         ),
       ),
     );
-    if (ui.query.trim() && !found.length) {
+    if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
+    else if (ui.query.trim() && !found.length) {
       results.append(h('p', {}, "Aucun reel trouvé. Essaie un détail vu à l'écran, ou un mot entendu dans la vidéo."));
     }
   };
@@ -503,6 +508,7 @@ const finder = () => {
     },
   });
   show();
+  refreshResults = show;
   return h(
     'div',
     { class: 'panel' },
@@ -741,6 +747,8 @@ const place = () => {
 
 const render = () => {
   const { screen, id, key } = place();
+  const waits = !source.state.loaded && screen !== 'recherche' && screen !== 'reel';
+  refreshResults = null;
   const scrolls = new Map([...document.querySelectorAll('[data-scroll]')].map((node) => [node.dataset.scroll, node.scrollTop]));
   const focused = document.activeElement?.closest?.('[data-id]')?.dataset.id;
   document.body.replaceChildren(
@@ -748,7 +756,7 @@ const render = () => {
       'div',
       { class: 'shell' },
       side(),
-      h('main', {}, SCREENS[screen](id)),
+      h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
       compact.matches && !PLAIN.has(screen) && tabs(),
     ),
   );
@@ -770,11 +778,13 @@ const showRoute = () => {
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
 const isBusy = () =>
   document.activeElement?.matches('input, textarea, select') ||
-  document.querySelector('dialog[open], details[open]') !== null ||
-  route().name === 'partage';
+  document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
-  if (isBusy()) pending = true;
-  else render();
+  if (!isBusy()) render();
+  else {
+    pending = true;
+    refreshResults?.();
+  }
 };
 
 const moveFocus = (step) => {
@@ -844,8 +854,8 @@ const start = async () => {
   listenToKeys();
   compact.addEventListener('change', render);
   window.addEventListener('hashchange', showRoute);
+  render();
   await source.start(update);
-  if (!shown) render();
 };
 
 start();
