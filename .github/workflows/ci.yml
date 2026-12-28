@@ -117,12 +117,14 @@ jobs:
       - run: npm run build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - run: |
-          npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
-          "$RUNNER_TEMP/tests/node_modules/.bin/playwright" install --with-deps chromium
+      # Le Chrome du runner : Playwright ne fournit pas de navigateur pour cette version d'Ubuntu.
+      - run: npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
       - run: npm test
         env:
           NODE_PATH: ${{ runner.temp }}/tests/node_modules
+          PLAYWRIGHT_CHANNEL: chrome
 
   release:
     needs: [check, desktop, android]

@@ -28,7 +28,7 @@ const QUERIES = {
   'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'assemblage en bois': 'queue', 'trois jours à lisbonne': 'lisbonne',
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
 const open = async (options, path = '/') => {
   const page = await browser.newPage(options);
   page.on('pageerror', (error) => assert.fail(error.message));
