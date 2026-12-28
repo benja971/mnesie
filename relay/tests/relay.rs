@@ -340,4 +340,7 @@ fn the_app_is_served_without_a_token_from_the_same_origin() {
     assert_eq!(page, "<title>Scriptor</title>");
     assert_eq!(relay.call("GET", "/../relay.db", PHONE, b"").0, 404);
     assert_eq!(relay.call("GET", "/v1/inconnu", PHONE, b"").0, 404);
+    // Le service worker de l'app intercepte ce partage. S'il manque, le relais
+    // refuse le lien en clair.
+    assert_eq!(relay.call("POST", "/partage", "", b"lien").0, 405);
 }

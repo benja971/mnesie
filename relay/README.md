@@ -134,7 +134,8 @@ Du téléphone au laptop :
 
 | `type` | Champs | Sens |
 | --- | --- | --- |
-| `share` | `text`, `note`, `themes`, `shared_at` | Un reel partagé. `text` est le texte reçu d'Android. Le `message_id` est l'identifiant de l'envoi |
+| `share` | `text`, `shared_at` | Un reel partagé. `text` est le texte reçu d'Android. Le `message_id` est l'identifiant de l'envoi |
+| `annotate` | `share_id` ou `record_id`, `note`, `theme`, `updated_at` | Note et thème d'un envoi ou d'une fiche. Un champ absent garde sa valeur, un champ vide l'efface |
 | `retry` | `share_id` | Relance un envoi en échec |
 | `resync` | aucun | Redemande toute la bibliothèque |
 
@@ -148,14 +149,19 @@ Du laptop au téléphone :
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 
-Les dates sont en RFC 3339, UTC. Les champs `note`, `themes`, `record_id` et
+Les dates sont en RFC 3339, UTC. Les champs `note`, `theme`, `record_id` et
 `error` peuvent manquer. Un message plus ancien que l'état déjà connu, d'après
 `updated_at`, est ignoré : l'ordre d'arrivée ne compte donc pas.
+
+Le lien part dès le partage, sans attendre la note : elle suit dans un
+`annotate`. Un `annotate` peut donc arriver avant la fin de la capture, ou avant
+son `share` si le réseau a coupé. Dans ce dernier cas, le laptop attend le
+`share` avant d'en accuser réception.
 
 Exemple :
 
 ```json
-{"v": 1, "type": "share", "text": "https://www.instagram.com/reel/EXAMPLE/", "note": "tableau de bord", "themes": [], "shared_at": "2026-12-28T05:00:00Z"}
+{"v": 1, "type": "share", "text": "https://www.instagram.com/reel/EXAMPLE/", "shared_at": "2026-12-28T05:00:00Z"}
 ```
 
 ## Développement
