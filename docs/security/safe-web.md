@@ -6,7 +6,14 @@ been acquired. Each URL is checked before the renderer or binary acquirer
 starts, before each routed resource request, and again after navigation or
 redirect: unsupported schemes,
 credentials, localhost, private, link-local, loopback, multicast and DNS
-answers containing non-public addresses are refused.
+answers containing non-public addresses are refused. IPv4 addresses hidden in
+IPv6 ones (mapped, compatible, NAT64, 6to4) are read, and so are the networks of
+this machine: a home device often has a public IPv6 address.
+
+A refused page fails the Capture. A refused resource of an accepted page is only
+blocked, before any connection, and counted in `blocked_requests` of the renderer
+provenance: many public pages open a WebSocket or load a tracker that a DNS
+filter sends to `0.0.0.0`.
 
 The renderer and binary acquirer receive a cleared environment with only the
 current `PATH`; caller variables, including credentials, cookies and tokens,
@@ -31,9 +38,9 @@ WebRTC cannot escape the boundary: Firefox disables PeerConnection with launch
 preferences, while Chromium is launched with its non-proxied UDP policy and no
 media permissions. Page JavaScript sees no WebRTC API as defense in depth.
 
-This is still an application-layer SSRF guard. DNS rebinding can change an
-accepted hostname between validation and the browser's own connection.
-Deployments requiring a kernel-level guarantee must enforce an egress firewall
+This is still an application-layer SSRF guard. The proxy resolves each hostname
+once and connects to the address it checked, so DNS rebinding does not reach a
+private address through it. A browser flaw could bypass the proxy. Deployments requiring a kernel-level guarantee must enforce an egress firewall
 or isolated network namespace that blocks private and link-local ranges for the
 renderer process.
 

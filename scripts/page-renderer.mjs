@@ -5,10 +5,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
-import { assertPublic, createPinnedProxy, privateIp } from "./web-safety.mjs";
+import { assertPublic, createPinnedProxy, privateIp, sameNetwork } from "./web-safety.mjs";
 
 const { chromium, firefox } = createRequire(import.meta.url)("playwright");
-export { assertPublic, createPinnedProxy, privateIp };
+export { assertPublic, createPinnedProxy, privateIp, sameNetwork };
 
 // Proxying alone is insufficient: WebRTC can send UDP outside it. Firefox
 // disables PeerConnection. Chromium forbids non-proxied UDP at process launch.
@@ -29,17 +29,48 @@ export const launchBrowser = async (name, proxyAddress) => {
 const disableWebRtc = async (context) => context.addInitScript(() => {
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) Object.defineProperty(globalThis, name, { configurable: false, value: undefined, writable: false });
 });
+// Every refused request is stopped before a connection. Only a refused page fails
+// the capture: many sites load a tracker that a DNS filter sends to 0.0.0.0, or
+// open a WebSocket.
 export const protectContext = async (context, assertPublicUrl = assertPublic) => {
   await disableWebRtc(context);
   let rejection;
+  let blocked = 0;
   await context.route("**/*", async (route) => {
-    try { await assertPublicUrl(route.request().url()); await route.continue(); } catch (error) {
-      rejection = error instanceof Error ? error : new Error(String(error));
-      await route.abort("blockedbyclient");
+    const request = route.request();
+    try { await assertPublicUrl(request.url()); await route.continue(); } catch (error) {
+      blocked += 1;
+      if (request.isNavigationRequest() && !request.frame().parentFrame()) rejection ??= error instanceof Error ? error : new Error(String(error));
+      await route.abort("blockedbyclient").catch(() => undefined);
     }
   });
-  await context.routeWebSocket("**/*", async (socket) => { rejection = new Error("web_websocket_refused"); await socket.close({ code: 1008, reason: "WebSocket capture is disabled" }); });
-  return () => rejection;
+  await context.routeWebSocket("**/*", async (socket) => { blocked += 1; await socket.close({ code: 1008, reason: "WebSocket capture is disabled" }); });
+  return { rejection: () => rejection, blocked: () => blocked };
+};
+const NAVIGATION_TIMEOUT = 45_000;
+const isCoded = (error) => /^web_[a-z_]+/.test(error?.message ?? "");
+const navigate = async (page, url, protection, proxy) => {
+  let navigation;
+  try { navigation = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT }); } catch (error) {
+    if (protection.rejection()) throw protection.rejection();
+    if (error.name === "TimeoutError") throw new Error("web_navigation_failed: timeout");
+    if (/download is starting|ERR_ABORTED/i.test(error.message)) throw new Error("web_not_a_page");
+    const failure = proxy.failure();
+    if (isCoded(failure)) throw failure;
+    throw new Error(`web_navigation_failed: ${error.message.split("\n")[0]}`);
+  }
+  if (navigation && !navigation.ok()) throw new Error(`web_navigation_failed: ${navigation.status()}`);
+  const mime = (navigation?.headers()["content-type"] ?? "text/html").split(";")[0].trim().toLowerCase();
+  if (!["text/html", "application/xhtml+xml", "text/plain"].includes(mime)) throw new Error(`web_not_a_page: ${mime}`);
+  // A site that never stops loading is captured as it stands.
+  await page.waitForLoadState("load", { timeout: 15_000 }).catch(() => undefined);
+  await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+  return navigation;
+};
+const assertRendered = async (page, protection, proxy, assertPublicUrl) => {
+  if (protection.rejection()) throw protection.rejection();
+  if (proxy.failure()?.message === "web_download_budget_exceeded") throw proxy.failure();
+  await assertPublicUrl(page.url());
 };
 const settleLazyContent = async (page) => {
   let previousHeight = -1;
@@ -135,24 +166,19 @@ export const render = async (args, dependencies = {}) => {
     }
     browser = await launchBrowser(browserName, proxy.address);
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 720 }, permissions: [] });
-    const routeRejection = await protectContext(context, assertPublicUrl); const page = await context.newPage();
-    let navigation; try { navigation = await page.goto(initialUrl, { waitUntil: "networkidle", timeout: 30_000 }); } catch (error) {
-      const rejection = routeRejection() ?? proxy.failure();
-      if (rejection) throw rejection;
-      throw error;
-    }
-    const rejection = routeRejection() ?? proxy.failure(); if (rejection) throw rejection;
-    if (navigation && !navigation.ok()) throw new Error(`web_navigation_failed: ${navigation.status()}`);
-    await assertPublicUrl(page.url()); await settleLazyContent(page);
-    const lazyRejection = routeRejection() ?? proxy.failure(); if (lazyRejection) throw lazyRejection;
+    const protection = await protectContext(context, assertPublicUrl); const page = await context.newPage();
+    const navigation = await navigate(page, initialUrl, protection, proxy);
+    await assertRendered(page, protection, proxy, assertPublicUrl); await settleLazyContent(page);
+    await assertRendered(page, protection, proxy, assertPublicUrl);
     const [dom, markdown, discoveries] = await page.evaluate(() => {
       const extensions = /\.(pdf|docx?|odt|rtf)$/i;
       const cssPath = (node) => { const parts = []; for (let current = node; current && current.nodeType === 1; current = current.parentElement) { const parent = current.parentElement; if (!parent) { parts.unshift(current.tagName.toLowerCase()); continue; } const siblings = [...parent.children].filter((item) => item.tagName === current.tagName); parts.unshift(`${current.tagName.toLowerCase()}:nth-of-type(${siblings.indexOf(current) + 1})`); } return parts.join(" > "); };
-      const text = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,blockquote,pre")].map((node) => { const value = node.innerText.trim(); if (!value) return ""; if (/^H[1-6]$/.test(node.tagName)) return `${"#".repeat(Number(node.tagName[1]))} ${value}`; if (node.tagName === "LI") return `- ${value}`; if (node.tagName === "BLOCKQUOTE") return `> ${value}`; return value; }).filter(Boolean).join("\n\n");
-      const findings = []; for (const node of document.querySelectorAll("img,audio,video,source,iframe,embed,object,a[href]")) { const attributes = node.tagName === "A" ? [node.getAttribute("href")] : [node.getAttribute("src"), node.getAttribute("data"), ...(node.getAttribute("srcset") ?? "").split(",").map((entry) => entry.trim().split(/\s+/)[0])]; for (const raw of attributes.filter(Boolean)) { const url = new URL(raw, document.baseURI).href; if (node.tagName !== "A" || extensions.test(new URL(url).pathname)) findings.push({ parent_locator: { kind: "url", value: document.baseURI }, locator: { kind: "css-selector", value: cssPath(node) }, url, order: findings.length, status: "inventoried", reason: node.tagName === "A" ? "linked_document" : "embedded_content", ...(node.tagName === "IFRAME" ? { kind: "web" } : {}) }); } } return [document.documentElement.outerHTML, text, findings];
+      const root = [...document.querySelectorAll("article,main,[role=main]")].sort((left, right) => right.innerText.length - left.innerText.length).find((node) => node.innerText.trim().length >= 500) ?? document.body ?? document.documentElement;
+      const text = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,blockquote,pre")].filter((node) => !node.parentElement?.closest("li,blockquote,pre")).map((node) => { const value = node.innerText.trim(); if (!value) return ""; if (/^H[1-6]$/.test(node.tagName)) return `${"#".repeat(Number(node.tagName[1]))} ${value}`; if (node.tagName === "LI") return `- ${value}`; if (node.tagName === "BLOCKQUOTE") return `> ${value}`; return value; }).filter(Boolean).join("\n\n"); const whole = root.innerText.trim(); const title = document.title.trim(); const content = text.length * 2 < whole.length ? whole : text;
+      const findings = []; for (const node of document.querySelectorAll("img,audio,video,source,iframe,embed,object,a[href]")) { const attributes = node.tagName === "A" ? [node.getAttribute("href")] : [node.getAttribute("src"), node.getAttribute("data"), ...(node.getAttribute("srcset") ?? "").split(",").map((entry) => entry.trim().split(/\s+/)[0])]; for (const raw of attributes.filter(Boolean)) { let url; try { url = new URL(raw, document.baseURI).href; } catch { continue; } if (node.tagName !== "A" || extensions.test(new URL(url).pathname)) findings.push({ parent_locator: { kind: "url", value: document.baseURI }, locator: { kind: "css-selector", value: cssPath(node) }, url, order: findings.length, status: "inventoried", reason: node.tagName === "A" ? "linked_document" : "embedded_content", ...(node.tagName === "IFRAME" ? { kind: "web" } : {}) }); } } return [document.documentElement.outerHTML, title && !content.startsWith(`# ${title}`) ? `# ${title}\n\n${content}` : content, findings];
     });
     await writeBudgeted(join(outputDir, "proofs/dom.html"), dom); await writeBudgeted(join(outputDir, "extractions/page.md"), markdown); await writeBudgeted(join(outputDir, "discoveries.json"), JSON.stringify(discoveries));
-    const redirects = []; for (let request = navigation?.request(); request; request = request.redirectedFrom()) redirects.unshift(request.url()); await writeBudgeted(join(outputDir, "proofs/screenshot.png"), await page.screenshot({ type: "png" })); await writeBudgeted(join(outputDir, "provenance.json"), JSON.stringify({ initial_url: initialUrl, final_url: page.url(), redirect_chain: redirects, browser: browserName }));
+    const redirects = []; for (let request = navigation?.request(); request; request = request.redirectedFrom()) redirects.unshift(request.url()); await writeBudgeted(join(outputDir, "proofs/screenshot.png"), await page.screenshot({ type: "png" })); await writeBudgeted(join(outputDir, "provenance.json"), JSON.stringify({ initial_url: initialUrl, final_url: page.url(), redirect_chain: redirects, browser: browserName, blocked_requests: protection.blocked() }));
   } finally { if (browser) await browser.close(); await new Promise((resolve) => proxy.server.close(resolve)); }
 };
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) { try { await render(process.argv.slice(2)); } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 1; } }

@@ -74,11 +74,11 @@ mod tests {
     )]
 
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::extract_audio_with_path;
+    use crate::fake_binary::write_executable;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -90,16 +90,6 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("creating test temporary directory");
         dir
-    }
-
-    fn write_fake_ffmpeg(bin_dir: &Path, script: &str) {
-        let path = bin_dir.join("ffmpeg");
-        fs::write(&path, script).expect("writing fake ffmpeg");
-        let mut perms = fs::metadata(&path)
-            .expect("reading fake ffmpeg metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod on fake ffmpeg");
     }
 
     const FAKE_FFMPEG_SUCCESS: &str = r#"#!/bin/sh
@@ -119,7 +109,7 @@ exit 1
     #[test]
     fn extract_audio_success_writes_wav() {
         let bin_dir = unique_temp_dir("bin-ok");
-        write_fake_ffmpeg(&bin_dir, FAKE_FFMPEG_SUCCESS);
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_SUCCESS);
         let work_dir = unique_temp_dir("work-ok");
         let input = work_dir.join("input.mp4");
         fs::write(&input, "fake video bytes").expect("writing fake input file");
@@ -137,7 +127,7 @@ exit 1
     #[test]
     fn extract_audio_failure_surfaces_stderr() {
         let bin_dir = unique_temp_dir("bin-fail");
-        write_fake_ffmpeg(&bin_dir, FAKE_FFMPEG_FAILURE);
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_FAILURE);
         let work_dir = unique_temp_dir("work-fail");
         let input = work_dir.join("input.mp4");
         fs::write(&input, "fake video bytes").expect("writing fake input file");

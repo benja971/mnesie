@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -34,14 +34,19 @@ fn unique_temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+/// La copie finale est faite par un autre processus : un test parallèle qui lance
+/// un binaire au même moment hériterait sinon du fichier ouvert en écriture, et
+/// Linux refuserait de l'exécuter (`ETXTBSY`).
 fn write_executable(dir: &Path, name: &str, script: &str) {
-    let path = dir.join(name);
-    fs::write(&path, script).expect("écriture du faux binaire");
-    let mut perms = fs::metadata(&path)
-        .expect("lecture des métadonnées du faux binaire")
-        .permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod du faux binaire");
+    let source = dir.join(format!("{name}.source"));
+    fs::write(&source, script).expect("écriture du faux binaire");
+    let status = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .arg(&source)
+        .arg(dir.join(name))
+        .status()
+        .expect("lancement d'install");
+    assert!(status.success(), "installation du faux binaire {name}");
 }
 
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
@@ -6001,4 +6006,600 @@ fn mcp_reports_errors_to_the_model() {
     assert!(messages[1].starts_with("invalid_request"));
     assert!(messages[2].starts_with("invalid_pagination"));
     assert!(messages[3].starts_with("invalid_identifier"));
+}
+
+const PHONE: &str = "s22";
+
+/// Le vrai Relais, compilé depuis `relay/`, sur un port libre.
+struct RunningRelay {
+    process: std::process::Child,
+    url: String,
+}
+
+impl Drop for RunningRelay {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn start_relay(env: &TestEnv) -> RunningRelay {
+    use std::io::{BufRead, BufReader};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let target = root.join("target/relay");
+    let built = std::process::Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "--locked", "--manifest-path"])
+        .arg(root.join("relay/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("compilation du Relais");
+    assert!(built.success());
+
+    // 32 octets en base64url.
+    let token = "A".repeat(43);
+    let mut process = std::process::Command::new(target.join("debug/scriptor-relay"))
+        .env("SCRIPTOR_RELAY_LISTEN", "127.0.0.1:0")
+        .env("SCRIPTOR_RELAY_DATABASE", env.work_dir.join("relay.db"))
+        .env(
+            "SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256",
+            format!("{:x}", Sha256::digest(&token)),
+        )
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("démarrage du Relais");
+    let mut line = String::new();
+    BufReader::new(process.stdout.take().expect("sortie du Relais"))
+        .read_line(&mut line)
+        .expect("adresse du Relais");
+    let url = format!(
+        "http://{}",
+        line.trim()
+            .strip_prefix("écoute sur ")
+            .expect("adresse annoncée")
+    );
+
+    let token_file = env.work_dir.join("relay.token");
+    fs::write(&token_file, token).expect("jeton du laptop");
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let previous = fs::read_to_string(&config).unwrap_or_default();
+    fs::create_dir_all(config.parent().expect("dossier")).expect("dossier de configuration");
+    fs::write(
+        &config,
+        format!(
+            "{previous}\n[relay]\nurl = \"{url}\"\ntoken_file = \"{}\"\n",
+            token_file.display()
+        ),
+    )
+    .expect("configuration du Relais");
+    let curl = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|directory| directory.join("curl"))
+        .find(|path| path.is_file())
+        .expect("curl est installé");
+    std::os::unix::fs::symlink(&curl, env.bin_dir.join("curl")).expect("lien vers curl");
+    RunningRelay { process, url }
+}
+
+/// Un téléphone appairé, qui parle au Relais comme l'app.
+struct TestPhone {
+    name: String,
+    url: String,
+    token: String,
+    cipher: aes_gcm::Aes256Gcm,
+}
+
+impl TestPhone {
+    fn pair(env: &TestEnv) -> Self {
+        Self::pair_as(env, PHONE)
+    }
+
+    fn pair_as(env: &TestEnv, name: &str) -> Self {
+        use aes_gcm::KeyInit;
+        use base64::Engine;
+
+        let output = env
+            .command()
+            .args(["device", "pair", name])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let output = String::from_utf8(output).expect("sortie UTF-8");
+        let link = output
+            .lines()
+            .find(|line| line.contains("#pair="))
+            .expect("lien d'appairage");
+        let (url, secret) = link.split_once("/#pair=v1.").expect("lien v1");
+        let parts = secret.split('.').collect::<Vec<_>>();
+        assert_eq!(parts[0], name);
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(parts[2])
+            .expect("clé en base64url");
+        Self {
+            name: name.to_string(),
+            url: url.to_string(),
+            token: parts[1].to_string(),
+            cipher: aes_gcm::Aes256Gcm::new_from_slice(&key).expect("clé de 32 octets"),
+        }
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<&Path>) -> Vec<u8> {
+        let mut command = std::process::Command::new("curl");
+        command
+            .args(["-sS", "--fail", "-X", method, "-H"])
+            .arg(format!("Authorization: Bearer {}", self.token));
+        if let Some(body) = body {
+            command
+                .arg("--data-binary")
+                .arg(format!("@{}", body.display()));
+        }
+        let output = command
+            .arg(format!("{}/v1/{path}", self.url))
+            .output()
+            .expect("curl");
+        assert!(output.status.success(), "{method} {path}: {output:?}");
+        output.stdout
+    }
+
+    fn send(&self, env: &TestEnv, id: &str, message: &Value) {
+        use aes_gcm::aead::{Aead, Payload};
+
+        let nonce = [7; 12];
+        let sealed = self
+            .cipher
+            .encrypt(
+                &nonce.into(),
+                Payload {
+                    msg: message.to_string().as_bytes(),
+                    aad: format!("{}\nlaptop\n{id}", self.name).as_bytes(),
+                },
+            )
+            .expect("chiffrement");
+        let path = env.work_dir.join(format!("{id}.envelope"));
+        fs::write(&path, [b"SCR1".as_slice(), &nonce, &sealed].concat()).expect("enveloppe");
+        self.call("PUT", &format!("devices/laptop/messages/{id}"), Some(&path));
+    }
+
+    fn receive(&self) -> Vec<Value> {
+        use aes_gcm::aead::{Aead, Payload};
+
+        let page: Value =
+            serde_json::from_slice(&self.call("GET", "messages", None)).expect("liste");
+        page["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| {
+                let path = format!("messages/{}", message["seq"]);
+                let envelope = self.call("GET", &path, None);
+                let nonce: [u8; 12] = envelope[4..16].try_into().expect("nonce");
+                let id = message["message_id"].as_str().expect("identifiant");
+                let clear = self
+                    .cipher
+                    .decrypt(
+                        &nonce.into(),
+                        Payload {
+                            msg: &envelope[16..],
+                            aad: format!("laptop\n{}\n{id}", self.name).as_bytes(),
+                        },
+                    )
+                    .expect("déchiffrement");
+                self.call("DELETE", &path, None);
+                serde_json::from_slice(&clear).expect("message JSON")
+            })
+            .collect()
+    }
+}
+
+fn sync_once(env: &TestEnv) {
+    env.command().args(["sync", "--once"]).assert().success();
+}
+
+/// Synchronise jusqu'à l'état attendu de l'Envoi, et rend tout ce que le
+/// téléphone a reçu en chemin.
+fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> Vec<Value> {
+    let started = Instant::now();
+    let mut received = Vec::new();
+    loop {
+        sync_once(env);
+        received.extend(phone.receive());
+        if received
+            .iter()
+            .any(|message| message["share_id"] == share_id && message["state"] == state)
+        {
+            return received;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn of_type<'a>(messages: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    messages
+        .iter()
+        .filter(|message| message["type"] == kind)
+        .collect()
+}
+
+fn instagram_env(label: &str) -> TestEnv {
+    let env = TestEnv::new(label);
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_BINARY_ACQUIRER_FAILURE,
+    );
+    env
+}
+
+#[test]
+fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
+    let env = instagram_env("sync-share");
+    let relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    assert_eq!(phone.url, relay.url);
+
+    // Aucun `sync` ne tourne : le partage, puis sa note, attendent au Relais.
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "le tableau", "updated_at": "2026-12-28T05:00:01Z"}),
+    );
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "Regarde https://www.instagram.com/p/post-1/?igsh=abc", "shared_at": "2026-12-28T05:00:00Z"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("dernier message");
+    assert_eq!(
+        status["state"], "done",
+        "la fiche arrive avant l'état final"
+    );
+    let records = of_type(&received, "record");
+    let record = records.last().expect("fiche reçue");
+    assert_eq!(record["record_id"], status["record_id"]);
+    assert_eq!(record["record"]["id"], record["record_id"]);
+    assert_eq!(record["record"]["note"], "le tableau");
+
+    // Rien de nouveau : rien n'est renvoyé.
+    sync_once(&env);
+    assert_eq!(phone.receive().len(), 0);
+
+    phone.send(&env, "tout", &json!({"v": 1, "type": "resync"}));
+    sync_once(&env);
+    let again = phone.receive();
+    assert_eq!(of_type(&again, "record").len(), 1);
+    assert_eq!(
+        of_type(&again, "library")[0]["record_ids"],
+        json!([record["record_id"]])
+    );
+}
+
+#[test]
+fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
+    let env = TestEnv::new("sync-page");
+    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "Un article\nhttps://93.184.216.34/article?utm_source=x#suite"}),
+    );
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "à relire"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("dernier message");
+    assert_eq!(status["url"], "https://93.184.216.34/article");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche reçue")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "page");
+    assert_eq!(record["site"], "93.184.216.34");
+    // L'adresse finale, lue par la Capture.
+    assert_eq!(record["url"], "https://93.184.216.34/");
+    assert_eq!(record["note"], "à relire");
+    assert!(record["text"].as_str().expect("texte").contains("contenu"));
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .all(|statement| statement["origin"] == "text"
+                && !statement["text"].as_str().expect("texte").contains('<')),
+        "seul le texte lisible de la page est cherché : {statements:#?}"
+    );
+}
+
+#[test]
+fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
+    let env = TestEnv::new("sync-page-private");
+    env.install_binary(
+        "scriptor-page-renderer",
+        "#!/bin/sh\necho web_private_target_refused >&2\nexit 1\n",
+    );
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://93.184.216.34/redirige"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Cette adresse n'est pas publique."
+    );
+}
+
+/// Partage un fichier comme l'app : ses morceaux, puis son annonce.
+fn share_file(
+    env: &TestEnv,
+    phone: &TestPhone,
+    id: &str,
+    (name, mime): (&str, &str),
+    parts: &[&[u8]],
+) {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    for (index, part) in parts.iter().enumerate().rev() {
+        phone.send(
+            env,
+            &format!("{id}-{index}"),
+            &json!({"v": 1, "type": "share_part", "share_id": id, "index": index, "data": STANDARD.encode(part)}),
+        );
+    }
+    let content = parts.concat();
+    phone.send(
+        env,
+        id,
+        &json!({
+            "v": 1, "type": "share_file", "name": name, "mime": mime,
+            "size": content.len(), "sha256": format!("{:x}", Sha256::digest(&content)),
+            "parts": parts.len(), "path": "/etc/passwd",
+        }),
+    );
+}
+
+#[test]
+fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
+    let env = TestEnv::new("sync-file");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    // Un modèle distant est configuré, mais un fichier ne lui est jamais confié.
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let previous = fs::read_to_string(&config).expect("configuration");
+    fs::write(
+        &config,
+        format!("[remote_derive]\nbase_url = \"https://127.0.0.1:1\"\nmodel = \"m\"\napi_key_file = \"/absent\"\n{previous}"),
+    )
+    .expect("configuration");
+
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "pour Lille"}),
+    );
+    let filler = "remplissage ".repeat(400);
+    let end = "La clé du garage est sous le pot bleu.";
+    share_file(
+        &env,
+        &phone,
+        "envoi-1",
+        ("Notes ../maison.md", "text/markdown"),
+        &[b"# Maison\n\n", filler.as_bytes(), end.as_bytes()],
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("état");
+    assert_eq!(status["title"], "Notes ../maison.md");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "text");
+    assert_eq!(record["url"], Value::Null);
+    assert_eq!(record["file_name"], "maison.md");
+    assert_eq!(record["title"], "maison");
+    assert_eq!(record["note"], "pour Lille");
+    assert_eq!(record["described"], false);
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .any(|statement| statement["origin"] == "text"
+                && statement["text"]
+                    .as_str()
+                    .expect("texte")
+                    .contains("pot bleu")),
+        "la fin du texte se cherche aussi"
+    );
+    assert!(
+        !env.xdg_data.join("scriptor/relay/files/envoi-1").exists(),
+        "les morceaux reçus sont effacés"
+    );
+    assert!(phone.receive().is_empty());
+}
+
+#[test]
+fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
+    let env = TestEnv::new("sync-file-refused");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    share_file(
+        &env,
+        &phone,
+        "faux-pdf",
+        ("faux.pdf", "application/pdf"),
+        &[b"<script>"],
+    );
+    let received = sync_until(&env, &phone, "faux-pdf", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Ce fichier n'est pas un PDF lisible."
+    );
+    share_file(&env, &phone, "zip", ("a.zip", "application/zip"), &[b"PK"]);
+    let received = sync_until(&env, &phone, "zip", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("pas ce type de fichier")
+    );
+
+    // Il manque un morceau : l'Envoi attend, sans rien lancer.
+    phone.send(
+        &env,
+        "partiel",
+        &json!({"v": 1, "type": "share_file", "name": "a.txt", "mime": "text/plain", "size": 9, "sha256": "0", "parts": 1}),
+    );
+    sync_until(&env, &phone, "partiel", "queued");
+    phone.send(
+        &env,
+        "partiel-0",
+        &json!({"v": 1, "type": "share_part", "share_id": "partiel", "index": 0, "data": "YXV0cmU="}),
+    );
+    let received = sync_until(&env, &phone, "partiel", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("abîmé")
+    );
+    let files = env.xdg_data.join("scriptor/relay/files");
+    let left = fs::read_dir(files).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "rien ne reste d'un fichier refusé");
+}
+
+#[test]
+fn a_failed_capture_is_retried_before_the_phone_hears_of_a_failure() {
+    let env = instagram_env("sync-failure");
+    env.install_binary(
+        "yt-dlp",
+        "#!/bin/sh\necho 'ERROR: indisponible' >&2\nexit 1\n",
+    );
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/reel/caption-only/"}),
+    );
+    let shares = env.xdg_data.join("scriptor/relay/shares.json");
+    let started = Instant::now();
+    loop {
+        sync_once(&env);
+        let content: Value =
+            serde_json::from_slice(&fs::read(&shares).expect("Envois")).expect("JSON");
+        let share = &content["envoi-1"];
+        if share["error"].is_string() {
+            assert_eq!(share["state"], "queued", "{share}");
+            assert_eq!(share["attempts"], 1, "{share}");
+            assert!(
+                phone
+                    .receive()
+                    .iter()
+                    .all(|message| message["state"] != "failed")
+            );
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{share}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
+    let env = instagram_env("sync-unsupported");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    assert!(received.last().expect("état")["error"].is_string());
+
+    for file in ["phones.json", "shares.json"] {
+        let path = env.xdg_data.join("scriptor/relay").join(file);
+        let mode = fs::metadata(path).expect("fichier").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{file}");
+    }
+    env.command()
+        .args(["device", "pair", PHONE])
+        .assert()
+        .stdout(predicate::str::contains("already paired"));
+    env.command()
+        .args(["device", "revoke", PHONE])
+        .assert()
+        .success();
+    let refused = std::process::Command::new("curl")
+        .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H"])
+        .arg(format!("Authorization: Bearer {}", phone.token))
+        .arg(format!("{}/v1/messages", phone.url))
+        .output()
+        .expect("curl");
+    assert_eq!(refused.stdout, b"401");
+}
+
+#[test]
+fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
+    let env = instagram_env("sync-two-devices");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let browser = TestPhone::pair_as(&env, "navigateur");
+    assert_ne!(phone.token, browser.token);
+    env.command()
+        .args(["phone", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(PHONE).and(predicate::str::contains("navigateur")));
+
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/"}),
+    );
+    sync_until(&env, &phone, "envoi-1", "done");
+    // Déchiffrés avec la clé du navigateur, qui suit aussi l'Envoi du téléphone.
+    let received = browser.receive();
+    assert!(!of_type(&received, "record").is_empty());
+    let statuses = of_type(&received, "share_status");
+    let status = statuses.last().expect("état de l'Envoi");
+    assert_eq!(status["share_id"], "envoi-1");
+    assert_eq!(status["state"], "done");
+    assert_eq!(status["url"], "https://www.instagram.com/p/post-1/");
+    assert!(status["sent_at"].is_u64());
+
+    let record = of_type(&received, "record")[0]["record_id"].clone();
+    phone.send(
+        &env,
+        "envoi-2",
+        &json!({"v": 1, "type": "share", "text": "http://localhost:8420/"}),
+    );
+    sync_until(&env, &phone, "envoi-2", "failed");
+    assert!(of_type(&browser.receive(), "share_status").is_empty());
+
+    env.command()
+        .args(["device", "revoke", "navigateur"])
+        .assert()
+        .success();
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "record_id": record, "note": "encore là"}),
+    );
+    sync_once(&env);
+    let received = phone.receive();
+    assert_eq!(
+        of_type(&received, "record")[0]["record"]["note"],
+        "encore là"
+    );
 }

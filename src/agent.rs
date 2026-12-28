@@ -36,11 +36,16 @@ use crate::{audio, frames, transcribe};
 
 mod admission;
 mod derive;
+mod entries;
 mod error;
 mod library;
 mod mcp;
 mod publication;
+mod sends;
+mod serve;
+mod shared_file;
 mod social_capture;
+mod sync;
 mod web_capture;
 
 use error::CodedError;
@@ -91,6 +96,13 @@ enum AgentCommand {
     Job(JobCommand),
     /// Sert les Fiches en lecture seule à un client MCP, sur stdin et stdout.
     Mcp,
+    /// Sert l'app Scriptor sur ce PC seulement.
+    Serve(serve::ServeCommand),
+    /// Échange avec les appareils appairés, par le Relais.
+    Sync(sync::SyncCommand),
+    /// Gère les téléphones et les navigateurs appairés.
+    #[command(alias = "phone")]
+    Device(sync::DeviceCommand),
     #[command(name = "capture-worker", hide = true)]
     CaptureWorker {
         #[arg(long)]
@@ -882,6 +894,8 @@ struct KnowledgeStatement {
     id: String,
     kind: String,
     text: String,
+    #[serde(default)]
+    anchors: Vec<Value>,
 }
 
 struct KnowledgeCardRecord {
@@ -925,10 +939,14 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
     let result = match cli.command {
         // stdout porte le protocole MCP : une erreur de démarrage va sur stderr.
         AgentCommand::Mcp => return mcp::serve(),
+        // Un service lit l'échec dans son code de sortie et ses journaux.
+        AgentCommand::Sync(command) => return sync::run(&command),
+        AgentCommand::Device(command) => sync::run_device(&command),
         AgentCommand::Capture(command) => run_capture_command(command),
         AgentCommand::Knowledge(command) => run_knowledge_command(command),
         AgentCommand::Derive(command) => run_derive_command(command),
         AgentCommand::Job(command) => run_job_command(command),
+        AgentCommand::Serve(command) => serve::run(&command),
         AgentCommand::CaptureWorker { job_id } => run_worker(&job_id),
     };
     match result {
@@ -1013,12 +1031,14 @@ fn canonical_batch_source(source: String) -> String {
         return source;
     };
     let canonical_path = match segments.as_slice() {
-        [kind @ ("p" | "reel" | "tv"), post_id, ""]
-        | [kind @ ("p" | "reel" | "tv"), post_id]
-        | [_, kind @ ("p" | "reel" | "tv"), post_id, ""]
-        | [_, kind @ ("p" | "reel" | "tv"), post_id]
-            if !post_id.is_empty() =>
+        [kind @ ("p" | "reel" | "reels" | "tv"), post_id, ""]
+        | [kind @ ("p" | "reel" | "reels" | "tv"), post_id]
+        | [_, kind @ ("p" | "reel" | "reels" | "tv"), post_id, ""]
+        | [_, kind @ ("p" | "reel" | "reels" | "tv"), post_id]
+            // `/reels/audio/…` est la page d'un son.
+            if !post_id.is_empty() && *post_id != "audio" =>
         {
+            let kind = if *kind == "reels" { "reel" } else { *kind };
             format!("/{kind}/{post_id}/")
         }
         _ => return source,
@@ -1620,7 +1640,9 @@ fn complete_knowledge_batch_job(job_id: &str, partial: bool) -> Result<()> {
     unlock_job(&lock)
 }
 
+/// Garde le code précis d'un refus quand l'erreur en porte un.
 fn batch_item_error(code: &str, error: &anyhow::Error) -> StructuredError {
+    let code = coded_reason(error).unwrap_or(code);
     batch_message_error(code, format!("{error:#}"))
 }
 
@@ -3895,15 +3917,15 @@ fn fail_job(job_id: &str, error: &anyhow::Error) -> Result<()> {
 }
 
 fn error_code(error: &anyhow::Error) -> String {
-    error
-        .chain()
-        .find_map(|cause| {
-            cause
-                .downcast_ref::<CodedError>()
-                .map(|error| error.code.as_str())
-        })
-        .unwrap_or("capture_failed")
-        .to_string()
+    coded_reason(error).unwrap_or("capture_failed").to_string()
+}
+
+fn coded_reason(error: &anyhow::Error) -> Option<&'static str> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<CodedError>()
+            .map(|error| error.code.as_str())
+    })
 }
 
 fn print_job(job_id: &str) -> Result<()> {

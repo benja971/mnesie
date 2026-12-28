@@ -429,7 +429,6 @@ mod tests {
     )]
 
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -438,6 +437,7 @@ mod tests {
         ExtractedFrame, FrameExtractionParams, extract_frames_with_path, is_near_uniform_color,
         merge_and_write, parse_showinfo_timestamps, parse_signalstat,
     };
+    use crate::fake_binary::write_executable;
     use crate::resource::ResourceBudget;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -450,16 +450,6 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("creating test temporary directory");
         dir
-    }
-
-    fn write_script(bin_dir: &Path, name: &str, script: &str) {
-        let path = bin_dir.join(name);
-        fs::write(&path, script).expect("writing fake binary");
-        let mut perms = fs::metadata(&path)
-            .expect("reading fake binary metadata")
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod on fake binary");
     }
 
     fn params() -> FrameExtractionParams {
@@ -602,10 +592,10 @@ exit 1
     #[test]
     fn no_video_stream_returns_zero_frames_without_running_ffmpeg() {
         let bin_dir = unique_temp_dir("bin-no-video");
-        write_script(&bin_dir, "ffprobe", &fake_ffprobe(false));
+        write_executable(&bin_dir, "ffprobe", &fake_ffprobe(false));
         // Si `extract_frames` invoquait quand même `ffmpeg` malgré l'absence
         // de flux vidéo, cette fausse commande échouerait bruyamment.
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_FAILURE);
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_FAILURE);
 
         let work_dir = unique_temp_dir("work-no-video");
         let input = work_dir.join("audio.mp3");
@@ -631,8 +621,8 @@ exit 1
     #[test]
     fn video_stream_extracts_and_dedups_frames() {
         let bin_dir = unique_temp_dir("bin-video");
-        write_script(&bin_dir, "ffprobe", &fake_ffprobe(true));
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_MIXED_PASSES);
+        write_executable(&bin_dir, "ffprobe", &fake_ffprobe(true));
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_MIXED_PASSES);
 
         let work_dir = unique_temp_dir("work-video");
         let input = work_dir.join("video.mp4");
@@ -671,8 +661,8 @@ exit 1
     #[test]
     fn ffmpeg_failure_surfaces_stderr() {
         let bin_dir = unique_temp_dir("bin-fail");
-        write_script(&bin_dir, "ffprobe", &fake_ffprobe(true));
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_FAILURE);
+        write_executable(&bin_dir, "ffprobe", &fake_ffprobe(true));
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_FAILURE);
 
         let work_dir = unique_temp_dir("work-fail");
         let input = work_dir.join("video.mp4");
@@ -730,7 +720,7 @@ exit 1
     #[test]
     fn uniform_frame_is_detected_via_narrow_luma_range() {
         let bin_dir = unique_temp_dir("bin-uniform-check");
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
 
         // `frame-000002` déclenche la branche "uniforme" (YMIN=4, YMAX=50,
         // écart 46) du fake ; tout autre chemin déclenche la branche
@@ -751,8 +741,8 @@ exit 1
     #[test]
     fn uniform_color_frame_is_filtered_out_of_the_final_frames() {
         let bin_dir = unique_temp_dir("bin-uniform-e2e");
-        write_script(&bin_dir, "ffprobe", &fake_ffprobe(true));
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_ONE_UNIFORM_ONE_NORMAL);
+        write_executable(&bin_dir, "ffprobe", &fake_ffprobe(true));
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_ONE_UNIFORM_ONE_NORMAL);
 
         let work_dir = unique_temp_dir("work-uniform-e2e");
         let input = work_dir.join("video.mp4");
@@ -790,7 +780,7 @@ exit 1
     #[test]
     fn frame_copy_does_not_exceed_disk_budget() {
         let bin_dir = unique_temp_dir("bin-frame-copy-budget");
-        write_script(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
 
         let work_dir = unique_temp_dir("work-frame-copy-budget");
         let source = work_dir.join("retained-frame.jpg");

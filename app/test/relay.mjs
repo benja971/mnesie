@@ -1,0 +1,152 @@
+// Relais en mémoire, pour les tests : les routes de relay/README.md dont l'app se sert.
+// `SCRIPTOR_RELAY` désigne un vrai binaire du relais, testé à la place.
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes, webcrypto } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { open, seal } from '../relay.js';
+
+const APP = fileURLToPath(new URL('..', import.meta.url));
+const MIMES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const PORT = 8431;
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+
+const serve = (state) => async (request, response) => {
+  const url = new URL(request.url, 'http://relay');
+  const reply = (status, body = '', type = 'application/json') => response.writeHead(status, { 'Content-Type': type }).end(body);
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const body = Buffer.concat(chunks);
+  const [, version, resource, first, , last] = url.pathname.split('/');
+  if (version !== 'v1') {
+    if (request.method !== 'GET') return reply(405);
+    const file = url.pathname === '/' ? '/index.html' : url.pathname;
+    try {
+      return reply(200, readFileSync(join(APP, file)), MIMES[extname(file)]);
+    } catch {
+      return reply(404);
+    }
+  }
+  const token = sha256((request.headers.authorization ?? '').replace('Bearer ', ''));
+  const caller = [...state.devices].find(([, known]) => known === token)?.[0];
+  if (!caller) return reply(401);
+  if (resource === 'devices' && last) {
+    const known = state.messages.find((message) => message.sender === caller && message.message_id === last);
+    if (known) return reply(known.body.equals(body) ? 200 : 409);
+    state.messages.push({ seq: (state.seq += 1), message_id: last, sender: caller, recipient: first, size: body.length, received_at: Math.floor(Date.now() / 1000), body });
+    state.wake.splice(0).forEach((wake) => wake());
+    return reply(201);
+  }
+  if (resource === 'devices') {
+    if (request.method === 'DELETE') state.devices.delete(first);
+    else state.devices.set(first, JSON.parse(body).token_sha256);
+    return reply(204);
+  }
+  const mine = () => state.messages.filter((message) => message.recipient === caller && !message.gone);
+  if (first) {
+    const message = mine().find(({ seq }) => seq === Number(first));
+    if (!message) return reply(404);
+    if (request.method !== 'DELETE') return reply(200, message.body, 'application/octet-stream');
+    message.gone = true;
+    return reply(204);
+  }
+  const waiting = () => mine().filter(({ seq }) => seq > Number(url.searchParams.get('after')));
+  const deadline = Date.now() + Number(url.searchParams.get('wait')) * 1000;
+  while (!waiting().length && Date.now() < deadline && !response.destroyed) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, deadline - Date.now());
+      state.wake.push(() => (clearTimeout(timer), resolve()));
+      response.on('close', () => (clearTimeout(timer), resolve()));
+    });
+  }
+  return reply(200, JSON.stringify({ messages: waiting().slice(0, 100).map(({ body: _, recipient: __, gone: ___, ...message }) => message) }));
+};
+
+const startFake = (laptopToken) => {
+  const state = { seq: 0, devices: new Map([['laptop', sha256(laptopToken)]]), messages: [], wake: [] };
+  let server;
+  return {
+    up: async () => {
+      server = createServer(serve(state)).listen(PORT, '127.0.0.1');
+      await once(server, 'listening');
+    },
+    down: async () => {
+      if (!server?.listening) return;
+      server.close();
+      server.closeAllConnections();
+      await once(server, 'close');
+    },
+  };
+};
+
+const startReal = (binary, laptopToken) => {
+  const env = {
+    ...process.env,
+    SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256: sha256(laptopToken),
+    SCRIPTOR_RELAY_LISTEN: `127.0.0.1:${PORT}`,
+    SCRIPTOR_RELAY_DATABASE: join(mkdtempSync(join(tmpdir(), 'relay-')), 'relay.db'),
+    SCRIPTOR_RELAY_APP: APP,
+  };
+  let running;
+  return {
+    up: async () => {
+      running = spawn(binary, { env, stdio: ['ignore', 'ignore', 'inherit'] });
+      while (!(await fetch(`http://localhost:${PORT}/health`).catch(() => null))?.ok) await new Promise((resolve) => setTimeout(resolve, 50));
+    },
+    down: async () => {
+      if (!running || running.signalCode || running.exitCode !== null) return;
+      running.kill('SIGKILL');
+      await once(running, 'exit');
+    },
+  };
+};
+
+// Un relais et le laptop qui lui parle, avec les mêmes enveloppes que l'app.
+export const startRelay = async () => {
+  const token = randomBytes(32).toString('base64url');
+  const relay = process.env.SCRIPTOR_RELAY ? startReal(process.env.SCRIPTOR_RELAY, token) : startFake(token);
+  await relay.up();
+  const origin = `http://localhost:${PORT}`;
+  // Sans `Connection: close`, l'appel suivant reprendrait la connexion d'un relais arrêté.
+  const call = async (path, options) => {
+    const response = await fetch(`${origin}/v1/${path}`, { ...options, headers: { Connection: 'close', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    if (!response.ok) throw new Error(`${path} : ${response.status}`);
+    return response;
+  };
+  let key;
+  let after = 0;
+  return {
+    ...relay,
+    origin,
+    pair: async (device) => {
+      const deviceToken = randomBytes(32).toString('base64url');
+      const bytes = randomBytes(32);
+      key = await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+      await call(`devices/${device}`, { method: 'PUT', body: JSON.stringify({ token_sha256: sha256(deviceToken) }) });
+      return `${origin}/#pair=v1.${device}.${deviceToken}.${bytes.toString('base64url')}`;
+    },
+    revoke: (device) => call(`devices/${device}`, { method: 'DELETE' }),
+    send: async (device, message) => {
+      const id = webcrypto.randomUUID();
+      const body = await seal(key, 'laptop', device, id, { v: 1, ...message });
+      await call(`devices/${device}/messages/${id}`, { method: 'PUT', body });
+    },
+    // Attend le prochain message du téléphone, par tranches de 10 secondes.
+    next: async (tries = 1) => {
+      let message;
+      for (let left = tries; !message && left; left -= 1) {
+        [message] = (await (await call(`messages?after=${after}&wait=10`)).json()).messages;
+      }
+      if (!message) throw new Error(`Aucun message du téléphone en ${tries * 10} secondes`);
+      after = message.seq;
+      const envelope = new Uint8Array(await (await call(`messages/${message.seq}`)).arrayBuffer());
+      const content = await open(key, message.sender, 'laptop', message.message_id, envelope);
+      await call(`messages/${message.seq}`, { method: 'DELETE' });
+      return { id: message.message_id, ...content };
+    },
+  };
+};

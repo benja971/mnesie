@@ -179,6 +179,18 @@ dans la Recherche de connaissance. Une modification de l'État observé produit
 une Fiche distincte, qui ne la supersède pas. La Fiche supersédée demeure
 immuable, lisible et vérifiable par sa Référence.
 
+**Entrée**:
+Une Source telle que l'app la montre : sa Fiche la plus récente, son auteur, sa
+miniature, ses textes et son Annotation. Elle se recalcule depuis les Captures.
+
+**Annotation**:
+La note et le thème que l'utilisateur donne à une Entrée. Elle appartient à
+l'utilisateur : elle vit hors des Captures et ne modifie ni Fiche ni Énoncé.
+
+**Envoi**:
+Un lien confié à Scriptor depuis l'app, suivi jusqu'à sa Fiche ou son échec. Sur le
+PC, il se lit dans les Jobs. Sur le téléphone, il attend d'abord le réseau et le PC.
+
 **Réponse à question**:
 L'usage externe où un Agent sélectionne des résultats de Recherche de
 connaissance, les interprète et peut effectuer d'autres recherches. Elle ne
@@ -188,3 +200,17 @@ affirmation publiée.
 **Job**:
 L’exécution persistante d’une Capture ou d’un Dérivé. Il expose son état et
 ses erreurs structurées.
+
+**Appareil**:
+Le laptop, ou un téléphone ou un navigateur appairé, avec son jeton et sa boîte de réception sur
+le Relais.
+
+**Relais**:
+Le service hébergé qui garde les Enveloppes jusqu’à l’accusé de réception de
+leur destinataire. Il ne peut pas les lire.
+
+**Enveloppe**:
+Le message chiffré échangé entre deux Appareils par le Relais.
+
+**Envoi**:
+Le partage d’un post ou d’une page web depuis un appareil, suivi jusqu’à sa Fiche ou son échec.

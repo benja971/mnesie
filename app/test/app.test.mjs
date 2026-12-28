@@ -1,0 +1,516 @@
+// Tests de l'app dans un vrai navigateur, sur des reels inventés.
+// Lancer avec `scriptor-app-test`, après `cargo build`.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash, webcrypto } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, before, test } from 'node:test';
+import { promisify } from 'node:util';
+import { open, seal } from '../relay.js';
+import { buildIndex, search } from '../search.js';
+import { REELS, drawScreens, writeLibrary, writeSends } from './demo.mjs';
+import { installAndroid, receiveShare } from './android.mjs';
+import { startRelay } from './relay.mjs';
+
+const run = promisify(execFile);
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
+const PORT = 8432;
+const PC = `http://localhost:${PORT}`;
+
+let browser;
+let images;
+let server;
+const home = mkdtempSync(join(tmpdir(), 'scriptor-app-'));
+const env = (name) => ({ ...process.env, XDG_DATA_HOME: join(home, name), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') });
+const scriptor = (name, ...args) => JSON.parse(execFileSync(SCRIPTOR, args, { env: env(name) }));
+
+const serve = async (name, port) => {
+  const child = spawn(SCRIPTOR, ['serve', '--port', String(port)], { env: env(name), stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready, failed) => {
+    child.stdout.once('data', ready);
+    child.once('exit', (code) => failed(new Error(`scriptor serve s'est arrêté (${code})`)));
+  });
+  return child;
+};
+
+before(async () => {
+  browser = await chromium.launch();
+  images = await drawScreens(browser);
+  mkdirSync(join(home, 'demo'));
+  writeLibrary(join(home, 'demo'), images);
+  writeSends(join(home, 'demo'));
+  scriptor('demo', 'knowledge', 'index', 'rebuild');
+  server = await serve('demo', PORT);
+});
+
+after(async () => {
+  server?.kill();
+  await browser?.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const openPage = async (context, url) => {
+  const page = await context.newPage();
+  page.problems = [];
+  page.on('pageerror', (error) => page.problems.push(error.message));
+  page.on('console', (message) => message.type() === 'error' && page.problems.push(`${message.text()} ${message.location().url}`));
+  await page.goto(url);
+  return page;
+};
+
+// Tirage reproductible, pour que l'échec d'une Requête se rejoue.
+const random = (seed) => () => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+  return seed / 2_147_483_648;
+};
+
+test('la recherche classe comme `scriptor knowledge search`', async () => {
+  const draw = random(7);
+  const words = [...new Set(REELS.flatMap((reel) => `${reel.caption} ${reel.transcript ?? ''} ${reel.visual ?? ''} ${(reel.terms ?? []).join(' ')}`.toLowerCase().match(/[\p{L}\d]+/gu)))];
+  const pick = () => words[Math.floor(draw() ** 1.6 * words.length)];
+  const text = (longest) => Array.from({ length: 3 + Math.floor(draw() * longest) }, pick).join(' ');
+  const reels = Array.from({ length: 60 }, (_, rank) => ({
+    ...REELS[0], post: `RANDOM${rank}`, video: false, ago: rank, title: text(5), caption: text(40), transcript: text(300), summary: text(20), points: [text(8), text(8)], visual: text(20), tools: [], terms: [text(2), text(2)],
+  }));
+  mkdirSync(join(home, 'random'));
+  writeLibrary(join(home, 'random'), images, [...REELS, ...reels]);
+  scriptor('random', 'knowledge', 'index', 'rebuild');
+  const child = await serve('random', PORT + 1);
+  const { entries } = await (await fetch(`http://localhost:${PORT + 1}/api/library`)).json();
+  child.kill();
+  assert.equal(entries.length, REELS.length + reels.length);
+
+  const index = buildIndex(entries);
+  const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets'];
+  const queries = [...known, ...Array.from({ length: 80 }, () => Array.from({ length: 1 + Math.floor(draw() * 5) }, pick).join(' '))];
+  const answers = new Map();
+  const ask = async (waiting) => {
+    for (const query of waiting) {
+      const { stdout } = await run(SCRIPTOR, ['knowledge', 'search', query, '--limit', '20'], { env: env('random') });
+      answers.set(query, JSON.parse(stdout));
+    }
+  };
+  const waiting = queries.values();
+  await Promise.all(Array.from({ length: 4 }, () => ask(waiting)));
+  for (const query of queries) {
+    const expected = answers.get(query).results.map((result) => `${result.source.locator} ${result.statement_id}`);
+    const found = search(index, query, 20).map(({ entry, match }) => `${entry.url} ${match.id}`);
+    assert.deepEqual(found, expected, `Requête « ${query} »`);
+  }
+});
+
+test('une recapture sans média ni description garde la fiche décrite', async () => {
+  const [reel] = REELS;
+  const recaptured = { post: reel.post, capture: 'RECAPTURE', screen: reel.screen, handle: reel.handle, caption: reel.caption, ago: 0 };
+  mkdirSync(join(home, 'recapture'));
+  writeLibrary(join(home, 'recapture'), images, [reel, recaptured]);
+  const child = await serve('recapture', PORT + 2);
+  const { entries } = await (await fetch(`http://localhost:${PORT + 2}/api/library`)).json();
+  child.kill();
+  assert.equal(entries.length, 1);
+  assert.deepEqual([entries[0].described, entries[0].title, entries[0].has_thumbnail], [true, reel.title, true]);
+});
+
+test('la durée est lue dans la vidéo quand la plateforme ne la donne pas', async () => {
+  const [reel] = REELS;
+  mkdirSync(join(home, 'duration'));
+  writeLibrary(join(home, 'duration'), images, [{ ...reel, unknown_duration: true }]);
+  const child = await serve('duration', PORT + 3);
+  const read = async () => (await (await fetch(`http://localhost:${PORT + 3}/api/library`)).json()).entries[0].duration_secs;
+  const durations = [await read(), await read()];
+  child.kill();
+  assert.deepEqual(durations, [2, 2]);
+});
+
+test("l'enveloppe chiffrée suit le vecteur de test du relais", async () => {
+  const bytes = Uint8Array.from({ length: 32 }, (_, position) => position);
+  const nonce = Uint8Array.from({ length: 12 }, (_, position) => 0xa0 + position);
+  const key = await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const message = { v: 1, type: 'share', text: 'https://www.instagram.com/reel/EXAMPLE/' };
+  const envelope = await seal(key, 'phone-1', 'laptop', 'example-1', message, nonce);
+  assert.equal(
+    Buffer.from(envelope).toString('hex'),
+    '53435231a0a1a2a3a4a5a6a7a8a9aaab9d3a0a0f7ffa2e9d161cf7b62540e2ad18cd2b75b09b6018f97652a445891d75a60634c5800d244a28b26da67a0ee29e357a2b6601bf7751333b6e328b35ddf1f9ecc92a1f87998790df756eca2b7117a7ec741d8b46f6',
+  );
+  assert.deepEqual(await open(key, 'phone-1', 'laptop', 'example-1', envelope), message);
+  await assert.rejects(open(key, 'phone-1', 'laptop', 'example-2', envelope));
+});
+
+test('le serveur local ne répond qu’à cet ordinateur', async () => {
+  const status = (headers, method = 'GET', path = '/api/library') =>
+    new Promise((done, failed) => {
+      const sent = request({ host: '127.0.0.1', port: PORT, path, method, headers }, (response) => done((response.resume(), response.statusCode)));
+      sent.on('error', failed);
+      sent.end(method === 'GET' ? undefined : '{"url":"http://192.168.1.1/"}');
+    });
+  assert.equal(await status({}), 200);
+  assert.equal(await status({ Host: 'exemple.fr' }), 403);
+  assert.equal(await status({ Origin: 'https://exemple.fr' }), 403);
+  assert.equal(await status({ Origin: 'https://exemple.fr', 'Content-Type': 'application/json' }, 'POST', '/api/sends'), 403);
+  assert.equal(await status({ Origin: PC, 'Content-Type': 'text/plain' }, 'POST', '/api/sends'), 415);
+  assert.equal(await status({ 'Content-Type': 'application/json' }, 'POST', '/api/sends'), 403);
+  assert.equal(await status({ Origin: PC, 'Content-Type': 'application/json' }, 'POST', '/api/sends'), 400);
+  assert.equal(await status({}, 'GET', '/api/media/..%2f..%2fjobs/media-0'), 400);
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const media = await fetch(`${PC}/api/media/${entries[0].capture_id}/media-0`, { headers: { Range: 'bytes=0-9' } });
+  assert.equal(media.status, 206);
+  assert.equal((await media.arrayBuffer()).byteLength, 10);
+});
+
+test('le PC : bibliothèque, recherche, inspirations, envois et note', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await openPage(context, PC);
+  await page.getByRole('heading', { name: 'Bibliothèque', exact: true }).waitFor();
+  await page.locator('.row').first().waitFor();
+  assert.equal(await page.locator('.row').count(), REELS.length);
+  await page.locator('.row', { hasText: 'Kanban' }).click();
+  await page.locator('.card h2', { hasText: 'Kanban' }).waitFor();
+  await page.getByRole('button', { name: 'Tout lire' }).waitFor({ state: 'hidden' });
+
+  await page.locator('#note').fill('Pour le suivi de mes projets');
+  await page.getByText('Enregistré').waitFor();
+  await page.reload();
+  assert.equal(await page.locator('#note').inputValue(), 'Pour le suivi de mes projets');
+  await page.getByLabel('Thème').selectOption('Interface');
+  await page.locator('.row', { hasText: 'Kanban' }).locator('.tag', { hasText: 'Interface' }).waitFor();
+
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.goto(`${PC}/#/reel/${await page.locator('.row').last().getAttribute('data-id')}`);
+  await page.locator('.card h2', { hasText: 'crêpes' }).waitFor();
+  const row = await page.locator('.row[aria-current]').boundingBox();
+  assert.ok(row.y > 0 && row.y + row.height <= 400, 'La ligne ouverte est visible');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Une recherche tapée pendant la première lecture se complète toute seule.
+  const early = await context.newPage();
+  await early.route('**/api/library', async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await early.goto(PC);
+  await early.getByText('Lecture de la bibliothèque…').waitFor();
+  await early.keyboard.press('Control+k');
+  await early.keyboard.type('kanban');
+  await early.locator('.results', { hasText: 'Lecture de la bibliothèque…' }).waitFor();
+  await early.locator('.result', { hasText: 'Kanban' }).waitFor();
+  await early.close();
+
+  // Le champ est prêt dès le raccourci : aucune lettre tapée ensuite n'est perdue.
+  const focused = await page.evaluate(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    return document.activeElement.id;
+  });
+  assert.equal(focused, 'query');
+  await page.keyboard.type('le grand chiffre avec la courbe violette');
+  assert.match(await page.locator('.result').first().innerText(), /une seule métrique/);
+  await page.keyboard.press('Enter');
+  await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
+  await page.getByRole('button', { name: 'Lire la vidéo' }).click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('link', { name: 'Inspirations' }).click();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  assert.equal(await page.locator('.tiles .tile').count(), 2);
+  // Les vignettes gardées glissent, les autres s'effacent, même si on change d'avis en route.
+  const leaving = await page.evaluate(() => {
+    const press = (name) => [...document.querySelectorAll('main button')].find((button) => button.textContent === name).click();
+    press('Liste');
+    const count = document.querySelectorAll('.ghosts .tile').length;
+    press('Plus récentes');
+    press('Tout');
+    return count;
+  });
+  assert.equal(leaving, 2);
+  await page.waitForFunction(() => !document.querySelector('.ghosts') && !document.getAnimations().length);
+  assert.ok((await page.locator('.tiles .tile').count()) > 2);
+  assert.match(await page.locator('.tiles .tile').first().innerText(), /Trois graphiques/);
+  await page.getByRole('button', { name: 'Plus anciennes' }).click();
+  // Les puces tiennent sur une ligne : la molette les fait défiler, et celle choisie se montre.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const chips = page.locator('[data-strip="categories"]');
+  await page.locator('.strip.after').waitFor();
+  assert.equal(await chips.evaluate((row) => new Set([...row.children].map((chip) => chip.offsetTop)).size), 1);
+  await chips.hover();
+  await page.mouse.wheel(0, 400);
+  await page.locator('.strip.before:not(.after)').waitFor();
+  await page.getByRole('button', { name: 'Tout', exact: true }).evaluate((chip) => chip.click());
+  await page.locator('.strip.after:not(.before)').waitFor();
+  await page.setViewportSize(wide);
+  await page.getByRole('link', { name: 'Envois' }).first().click();
+  await page.getByText('Description des images').waitFor();
+  await page.getByText('Post privé ou supprimé.').waitFor();
+  await page.getByLabel('Ajouter un lien', { exact: true }).last().fill('http://192.168.1.1/');
+  assert.deepEqual(page.problems, []);
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  await page.getByText("Cette adresse n'est pas publique.").waitFor();
+  await context.close();
+});
+
+// Une vidéo du QR code, dessiné par `qrencode`, pour la fausse caméra de Chromium.
+const filmQrCode = async (link, video) => {
+  const picture = join(home, 'qr.png');
+  execFileSync('qrencode', ['-s', '6', '-m', '6', '-o', picture, link]);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-i', picture, '-vf', 'pad=1280:720:(ow-iw)/2:(oh-ih)/2:gray,format=yuvj420p', '-t', '1', '-r', '10', video]);
+};
+
+const shareFromAndroid = (page, text) =>
+  page.evaluate((value) => {
+    const form = Object.assign(document.createElement('form'), { method: 'post', action: '/partage', enctype: 'multipart/form-data' });
+    form.append(Object.assign(document.createElement('input'), { name: 'text', value }));
+    document.body.append(form);
+    form.submit();
+  }, text);
+
+test('le téléphone : copie hors ligne, partage et note, chiffrés par le relais', async (t) => {
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const relay = await startRelay();
+  t.after(relay.down);
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    const page = await openPage(context, await relay.pair('phone-1'));
+    await page.getByText('En attente de ton PC').waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '');
+    const date = () => new Date().toISOString();
+    for (const entry of entries) {
+      await relay.send('phone-1', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
+      const image = Buffer.from(await (await fetch(`${PC}/api/thumbnails/${entry.capture_id}`)).arrayBuffer());
+      await relay.send('phone-1', { type: 'thumbnail', record_id: entry.id, updated_at: date(), mime: 'image/jpeg', data: image.toString('base64') });
+    }
+    await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    assert.deepEqual(page.problems, []);
+
+    // La recherche sort de la loupe et y rentre ; l'onglet et la liste gardent leur place.
+    const moving = () => page.waitForFunction(() => document.querySelectorAll('.shell').length === 2);
+    const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving'));
+    const list = page.locator('[data-scroll=list]');
+    const screen = page.viewportSize();
+    await page.setViewportSize({ width: screen.width, height: 500 });
+    await list.evaluate((node) => (node.scrollTop = 60));
+    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await moving();
+    await still();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
+    await page.goBack();
+    await moving();
+    await still();
+    assert.equal(await list.evaluate((node) => node.scrollTop), 60);
+    await page.setViewportSize(screen);
+    await page.getByRole('link', { name: 'Envois' }).last().click();
+    await moving();
+    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await still();
+    await page.getByRole('link', { name: 'Fermer' }).click();
+    await still();
+    assert.equal(await page.evaluate(() => location.hash), '#/envois');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
+    assert.deepEqual(page.problems, []);
+
+    // Relais coupé : l'app s'ouvre, cherche et garde les partages.
+    await relay.down();
+    await page.goto(`${relay.origin}/`);
+    await page.locator('.row').first().waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 3).every((image) => image.naturalWidth > 0));
+    await page.goto(`${relay.origin}/#/recherche`);
+    await page.locator('#query').fill('courbe violette');
+    assert.match(await page.locator('.result').first().innerText(), /une seule métrique/);
+    await shareFromAndroid(page, 'Regarde ce reel https://www.instagram.com/reel/NOUVEAU/?igsh=abc');
+    await page.getByText('Il partira dès le retour du réseau.').waitFor();
+    await page.getByRole('textbox').fill('Pour ma page de tarifs');
+    await page.getByRole('button', { name: 'Interface' }).click();
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.waitForURL('**/#/bibliotheque');
+    await page.goto(`${relay.origin}/#/envois`);
+    await page.getByText('En attente du réseau').waitFor();
+
+    // Retour du réseau : le partage part, avec sa note, une seule fois.
+    await relay.up();
+    await page.reload();
+    const share = await relay.next();
+    assert.equal(share.type, 'share');
+    assert.match(share.text, /reel\/NOUVEAU\//);
+    const note = await relay.next();
+    assert.deepEqual([note.type, note.share_id, note.note, note.theme], ['annotate', share.id, 'Pour ma page de tarifs', 'Interface']);
+    await page.getByText('En attente du PC').waitFor();
+    await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error: 'This post is private', updated_at: date() });
+    await page.getByText('Post privé ou supprimé.').waitFor();
+    await page.getByRole('button', { name: 'Relancer' }).click();
+    assert.deepEqual(await relay.next().then(({ type, share_id: id }) => [type, id]), ['retry', share.id]);
+    await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });
+    await page.locator('.sends a.row', { hasText: 'une seule métrique' }).click();
+    await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
+
+    // Une fiche retirée sur le PC disparaît, un téléphone révoqué le dit.
+    await relay.send('phone-1', { type: 'library', record_ids: entries.slice(1).map(({ id }) => id), updated_at: date() });
+    await page.getByText('Fiche introuvable').waitFor();
+    await relay.revoke('phone-1');
+    await page.goto(`${relay.origin}/#/bibliotheque`);
+    await page.reload();
+    await page.locator('.synced', { hasText: "Ce téléphone n'est plus appairé" }).waitFor();
+    assert.equal(await page.locator('.row').count(), entries.length - 1);
+  } finally {
+    await context.close();
+  }
+});
+
+test("l'app Android : appairage par la caméra, partage gardé par le téléphone", async (t) => {
+  const relay = await startRelay();
+  t.after(relay.down);
+  const link = await relay.pair('s22');
+  const video = join(home, 'qr.mjpeg');
+  await filmQrCode(link, video);
+  const phone = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${video}`],
+  });
+  const context = await phone.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    await installAndroid(context);
+    const page = await openPage(context, relay.origin);
+    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+    await page.getByLabel('Ou colle le lien').fill('https://example.com/');
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByRole('button', { name: 'Scanner le QR code' }).click();
+    await page.getByText('En attente de ton PC').waitFor();
+    assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistration()), undefined);
+
+    await relay.down();
+    const id = '0f1e2d3c-1111-4222-8333-444455556666';
+    await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
+    await page.getByText('Envoyé à Scriptor').waitFor();
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('kept')));
+    assert.deepEqual(kept.map((message) => message.id), [id]);
+    assert.match(Buffer.from(kept[0].envelope, 'base64').toString('latin1'), /^SCR1/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('shares')), '[]');
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.waitForFunction(() => localStorage.getItem('left') === 'true');
+
+    // Le même partage relu après un arrêt brutal ne part pas deux fois.
+    await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
+    await page.getByText('Envoyé à Scriptor').waitFor();
+    await relay.up();
+    await page.reload();
+    const share = await relay.next();
+    assert.deepEqual([share.id, share.type], [id, 'share']);
+    await page.waitForFunction(() => localStorage.getItem('kept') === '[]');
+
+    // Un texte sans lien, puis un fichier en deux morceaux, arrivent entiers.
+    const received = async (shareId) => {
+      const parts = [];
+      for (;;) {
+        const message = await relay.next();
+        if (message.type !== 'share_part') return { ...message, content: Buffer.concat(parts) };
+        assert.deepEqual([message.share_id, message.index, message.id], [shareId, parts.length, `${shareId}-${parts.length}`]);
+        parts.push(Buffer.from(message.data, 'base64'));
+      }
+    };
+    await receiveShare(page, 'note-1', 'Idée : montrer le prix annuel\nen premier');
+    const text = await received('note-1');
+    assert.deepEqual([text.type, text.id, text.name, text.mime, text.parts], ['share_file', 'note-1', 'Idée : montrer le prix annuel.txt', 'text/plain', 1]);
+    assert.equal(text.content.toString(), 'Idée : montrer le prix annuel\nen premier');
+    assert.equal(createHash('sha256').update(text.content).digest('hex'), text.sha256);
+
+    const size = 2 ** 20 + 10;
+    await page.evaluate((length) => {
+      localStorage.setItem('file-pdf-1', '%PDF'.padEnd(length, 'x'));
+      localStorage.setItem('shares', JSON.stringify([{ id: 'pdf-1', file: { name: 'guide.pdf', mime: 'application/pdf', size: length, sha256: 'a'.repeat(64) } }]));
+      window.dispatchEvent(new Event('scriptor-share'));
+    }, size);
+    const pdf = await received('pdf-1');
+    assert.deepEqual([pdf.name, pdf.mime, pdf.size, pdf.parts, pdf.content.length], ['guide.pdf', 'application/pdf', size, 2, size]);
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.getByRole('link', { name: 'Envois' }).last().click();
+    await page.locator('.sends', { hasText: 'guide.pdf' }).waitFor();
+
+    await page.evaluate(() => {
+      localStorage.setItem('shares', JSON.stringify([{ id: 'refus', error: 'Ce fichier dépasse 50 Mo.' }]));
+      window.dispatchEvent(new Event('scriptor-share'));
+    });
+    await page.getByText('Ce fichier dépasse 50 Mo.').waitFor();
+
+    await relay.revoke('s22');
+    await page.goto(`${relay.origin}/#/bibliotheque`);
+    await page.reload();
+    await page.getByRole('link', { name: 'Relier de nouveau ce téléphone' }).click();
+    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+  } finally {
+    await phone.close();
+  }
+});
+
+test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode PC', async (t) => {
+  const relay = await startRelay();
+  t.after(relay.down);
+  const date = () => new Date().toISOString();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  const page = await openPage(context, relay.origin);
+  try {
+    await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
+    await page.getByText('scriptor device pair navigateur').waitFor();
+    await page.getByLabel("Lien d'appairage").fill('https://example.com/');
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByLabel("Lien d'appairage").fill(await relay.pair('navigateur'));
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText('En attente de ton PC').waitFor();
+
+    const { entries } = await (await fetch(`${PC}/api/library`)).json();
+    for (const entry of entries) {
+      await relay.send('navigateur', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
+    }
+    const entry = entries.find(({ title }) => title.includes('une seule métrique'));
+    const webPage = { ...entry, id: 'f'.repeat(32), kind: 'page', site: 'exemple.fr', url: 'https://www.exemple.fr/grille', platform: null, handle: null, author: null, media: [], has_thumbnail: false, duration_secs: null, title: 'Une grille CSS sans calcul', caption: null, transcript: null };
+    // Partagé depuis le téléphone : l'Envoi se voit ici aussi.
+    await relay.send('navigateur', { type: 'share_status', share_id: 'du-telephone', state: 'done', record_id: entry.id, url: entry.url, sent_at: Date.now() / 1000, updated_at: date() });
+    await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+    await page.locator('.row', { hasText: 'une seule métrique' }).click();
+    await page.locator('.split .card h2', { hasText: 'une seule métrique' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Lire la vidéo' }).count(), 0);
+    assert.equal(await page.locator('.card a.cover').getAttribute('href'), entry.url);
+    // Une page web n'est reliée à sa fiche qu'une fois lue par le PC.
+    await relay.send('navigateur', { type: 'share_status', share_id: 'page', state: 'running', url: 'https://exemple.fr/grille?de=mail', sent_at: Date.now() / 1000, updated_at: date() });
+    await relay.send('navigateur', { type: 'record', record_id: webPage.id, updated_at: date(), record: webPage });
+    await relay.send('navigateur', { type: 'share_status', share_id: 'page', state: 'done', record_id: webPage.id, url: 'https://exemple.fr/grille?de=mail', sent_at: Date.now() / 1000, updated_at: date() });
+    await page.locator('.row', { hasText: 'Une grille CSS' }).click();
+    await page.locator('.split .card', { hasText: 'exemple.fr' }).waitFor();
+    assert.equal(await page.locator('.card a.pill', { hasText: 'Ouvrir la page' }).getAttribute('href'), webPage.url);
+    await page.getByRole('link', { name: 'Envois' }).first().click();
+    await page.locator('.sends', { hasText: 'une seule métrique' }).waitFor();
+    await page.locator('.sends', { hasText: 'Une grille CSS' }).waitFor();
+
+    // Ajouter un lien : un texte est refusé, une adresse sans « https:// » est complétée.
+    const link = page.getByRole('textbox', { name: 'Ajouter un lien' });
+    await link.fill('une idée en passant');
+    await link.press('Enter');
+    await page.getByText('Colle une adresse web, par exemple').waitFor();
+    await link.fill('exemple.fr/article');
+    await link.press('Enter');
+    assert.deepEqual(await relay.next().then(({ type, text }) => [type, text]), ['share', 'https://exemple.fr/article']);
+    await page.locator('.sends li', { hasText: 'exemple.fr/article' }).waitFor();
+    assert.equal(await link.inputValue(), '');
+    // Une saisie en cours survit aux nouvelles du PC.
+    await link.fill('https://exemple.fr/en-cours');
+    await link.blur();
+    await relay.send('navigateur', { type: 'share_status', share_id: 'autre', state: 'failed', error: 'Le site est introuvable.', url: 'https://introuvable.example/', sent_at: Date.now() / 1000, updated_at: date() });
+    await page.locator('.sends li', { hasText: 'Le site est introuvable.' }).waitFor();
+    assert.equal(await link.inputValue(), 'https://exemple.fr/en-cours');
+
+    await relay.revoke('navigateur');
+    await page.getByRole('link', { name: 'Bibliothèque' }).first().click();
+    await page.reload();
+    await page.getByRole('link', { name: 'Relier de nouveau ce navigateur' }).click();
+    await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
+  } finally {
+    await context.close();
+  }
+});
