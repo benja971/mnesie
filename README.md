@@ -6,6 +6,36 @@ local.
 
 ## Installation
 
+### N'importe quel Linux : AppImage
+
+Un seul fichier de 544 Mo, pour les PC x86-64 : la commande `scriptor`, l'app dans sa fenêtre
+et les outils dont ils ont besoin. Il n'y a rien d'autre à installer, ni droit administrateur.
+
+```bash
+chmod +x scriptor-x86_64.AppImage
+./scriptor-x86_64.AppImage --install
+```
+
+Scriptor apparaît alors dans le lanceur d'applications, et la commande `scriptor` dans
+`~/.local/bin`. Le fichier téléchargé peut être supprimé. Sans `--install`, un double clic
+suffit pour ouvrir la fenêtre.
+
+| Commande | Effet |
+| --- | --- |
+| `scriptor` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
+| `scriptor --download-model` | Télécharge le Modèle de transcription, 488 Mo, depuis Hugging Face |
+| `<nouvelle AppImage> --install` | Met à jour |
+| `scriptor --uninstall` | Retire l'app, sans toucher à la bibliothèque |
+
+L'AppImage se monte avec FUSE, présent sur la plupart des bureaux Linux. Si `fusermount3`
+manque, installe le paquet `fuse3`, ou lance le fichier avec `--appimage-extract-and-run`.
+
+L'essai automatique couvre Ubuntu 22.04, 24.04 et 26.04, Debian 12, Fedora 43 et Arch, sur un
+écran virtuel. Une carte NVIDIA avec le pilote propriétaire affiche la fenêtre sans
+accélération. Alpine et les PC ARM ne sont pas essayés.
+
+### Nix
+
 Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
 `whisper-cpp`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
 
@@ -15,6 +45,19 @@ ln -s ~/.local/share/scriptor/package/bin/scriptor ~/.local/bin/scriptor
 ```
 
 Le lien `package` protège le paquet du ramasse-miettes de Nix.
+
+### Ce qui marche sans rien configurer
+
+| Fonction | Sans réglage | Pour aller plus loin |
+| --- | --- | --- |
+| Capturer un reel public, une page web, un PDF, un texte | oui | |
+| Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
+| Transcrire les vidéos | non | Le Modèle : `scriptor --download-model` |
+| Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
+| Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
+
+Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
+quitte alors le PC, à part les demandes aux sites capturés.
 
 ## Usage
 
@@ -45,7 +88,8 @@ images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
 inspirations et envois. Elle n'est visible que depuis cet ordinateur.
 
 `scriptor-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
-lanceur. Il attend `scriptor serve`, qui doit tourner à côté :
+lanceur. L'AppImage le contient déjà. Avec Nix, il attend `scriptor serve`, qui doit tourner à
+côté :
 
 ```bash
 nix build github:benja971/scriptor#desktop -o ~/.local/share/scriptor/desktop
@@ -116,6 +160,9 @@ nouvelle version que si cette empreinte change. Pour voir l'app avec ces reels :
 node app/test/demo.mjs /tmp/demo
 XDG_DATA_HOME=/tmp/demo scriptor serve
 ```
+
+`nix build .#appimage` construit l'AppImage, et `packaging/appimage/test.sh result` l'essaie dans
+six distributions. Elle est décrite dans l'[ADR 0014](docs/adr/0014-appimage-from-the-nix-packages.md).
 
 La fenêtre du PC a son propre shell, `nix develop .#desktop`. Après `cargo build` à la
 racine, `scriptor-desktop-test` pilote la vraie fenêtre et garde ses captures d'écran dans

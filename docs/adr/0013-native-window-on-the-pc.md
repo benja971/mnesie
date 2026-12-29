@@ -12,7 +12,7 @@ accepted
 - Electron : les vidéos y sont lues sans greffon. Il pèse environ 380 Mo de plus que le CLI, contre 270 Mo pour WebKitGTK et ses greffons, sans compter le pilote graphique décrit plus bas. Mais il apporte Node et un second moteur Chromium pour une seule fenêtre.
 - Tauri ou wry : même moteur WebKitGTK, mais par GTK 3. Leur intérêt est de viser plusieurs systèmes et de relier la page à du code Rust. Scriptor ne vise ici que Linux, et la page parle déjà à `scriptor serve` par HTTP.
 - Réécrire les écrans en GTK : rejeté pour la raison de l'ADR 0012.
-- Démarrer `scriptor serve` depuis la fenêtre : rejeté, car le service tourne déjà en continu. La fenêtre l'attend et réessaie chaque seconde.
+- Démarrer `scriptor serve` depuis la fenêtre : rejeté, car le service tourne déjà en continu. La fenêtre l'attend et réessaie chaque seconde. Dans l'AppImage, c'est `AppRun` qui le démarre : voir l'[ADR 0014](0014-appimage-from-the-nix-packages.md).
 
 ## Consequences
 
