@@ -15,12 +15,14 @@ const [linux, android] = await findDownloads(['scriptor-x86_64.AppImage', 'scrip
         <h2>PC sous Linux</h2>
         {linux ? (
           <Fragment>
-            <p>Un seul fichier pour les PC x86-64, quelle que soit la distribution. Rends-le exécutable, puis lance-le.</p>
+            <p>Un seul fichier de 544 Mo, pour les PC x86-64. Essayé sur Ubuntu, Debian, Fedora et Arch. Dans le dossier du téléchargement :</p>
+            <pre><code>chmod +x scriptor-x86_64.AppImage{'\n'}./scriptor-x86_64.AppImage --install</code></pre>
+            <p>Scriptor apparaît alors parmi tes applications. S’il ne se lance pas, installe le paquet <code>fuse3</code>. Pour transcrire les paroles, <code>scriptor --download-model</code> ajoute un modèle de 488 Mo.</p>
             <a class="button" href={linux}>Télécharger pour Linux</a>
           </Fragment>
         ) : (
           <Fragment>
-            <p>Un fichier unique, sans rien d’autre à installer, est en préparation. D’ici là, l’installation passe par Nix, un gestionnaire de paquets qui s’ajoute à n’importe quelle distribution.</p>
+            <p>Un fichier unique à télécharger est en préparation. D’ici là, l’installation passe par Nix, un gestionnaire de paquets qui s’ajoute à n’importe quelle distribution.</p>
             <a class="button" href={`${REPO}#installation`}>Installer avec Nix</a>
           </Fragment>
         )}

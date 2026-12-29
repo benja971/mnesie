@@ -350,6 +350,7 @@ dd { font-size: 16px; line-height: 1.4; }
 .devices li:not(.mine) .button:hover { border-color: var(--text-3); }
 .devices .mine { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 70px -14px color-mix(in srgb, var(--accent) 60%, transparent); }
 .soon { margin-top: auto; display: flex; align-items: center; height: 50px; color: var(--text-3); font-size: 16px; }
+pre { max-width: 100%; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--night-sky); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font: 500 0.88em ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
 @media (max-width: 900px) {
   .devices { grid-template-columns: 1fr; margin-top: 44px; }
