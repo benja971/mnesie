@@ -1099,7 +1099,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.3.1\n")
+        .stdout("scriptor 0.4.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -6326,6 +6326,29 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+#[test]
+fn a_device_the_relay_forgot_does_not_stop_the_others() {
+    let env = instagram_env("sync-forgotten-device");
+    let relay = start_relay(&env);
+    let forgotten = TestPhone::pair_as(&env, "ancien");
+    let phone = TestPhone::pair(&env);
+    let removed = std::process::Command::new("curl")
+        .args(["-sS", "--fail", "-X", "DELETE", "-H"])
+        .arg(format!("Authorization: Bearer {}", "A".repeat(43)))
+        .arg(format!("{}/v1/devices/{}", relay.url, forgotten.name))
+        .status()
+        .expect("curl");
+    assert!(removed.success());
+
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+    assert!(!of_type(&received, "record").is_empty());
 }
 
 #[test]

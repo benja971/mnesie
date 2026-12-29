@@ -13,6 +13,11 @@ export const installAndroid = (context) =>
       delivered: (id) => without('kept', id),
       insets: () => '{"top":40,"bottom":24}',
       showKeyboard: () => {},
+      copy: (text) => {
+        localStorage.setItem('copied', text);
+        return true;
+      },
+      tap: () => localStorage.setItem('tapped', 'true'),
       leave: () => localStorage.setItem('left', 'true'),
     };
   });

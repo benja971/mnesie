@@ -149,6 +149,7 @@
           pkgs.ffmpeg
           pkgs.tesseract
           pkgs.imagemagick
+          pkgs.xclip
           pkgs.xdotool
           pkgs.openbox
           pkgs.xorg-server

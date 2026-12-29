@@ -203,3 +203,16 @@ export const excerpt = (text, query, length = 170) => {
   const end = start + length < flat.length ? cut.lastIndexOf(' ') : cut.length;
   return `${start > 0 ? '… ' : ''}${cut.slice(0, end)}${end < cut.length || start + length < flat.length ? ' …' : ''}`;
 };
+
+/** Découpe un texte en morceaux `[texte, trouvé]`, pour montrer les mots de la Requête. */
+export const marks = (text, query) => {
+  const words = rawTokens(query).length ? queryWords(query) : [];
+  const parts = [];
+  for (const piece of text.split(/([\p{Alphabetic}\p{N}]+)/u)) {
+    const [token] = rawTokens(piece).map(word);
+    const found = Boolean(token) && words.some((wanted) => wanted.exact === token.exact || wanted.french === token.french || wanted.english === token.english);
+    if (parts.at(-1)?.[1] === found) parts.at(-1)[0] += piece;
+    else if (piece) parts.push([piece, found]);
+  }
+  return parts;
+};

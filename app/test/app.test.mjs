@@ -196,8 +196,8 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   await early.getByText('Lecture de la bibliothèque…').waitFor();
   await early.keyboard.press('Control+k');
   await early.keyboard.type('kanban');
-  await early.locator('.results', { hasText: 'Lecture de la bibliothèque…' }).waitFor();
-  await early.locator('.result', { hasText: 'Kanban' }).waitFor();
+  await early.locator('.found', { hasText: 'Lecture de la bibliothèque…' }).waitFor();
+  await early.locator('.option', { hasText: 'Kanban' }).waitFor();
   await early.close();
 
   // Le champ est prêt dès le raccourci : aucune lettre tapée ensuite n'est perdue.
@@ -205,9 +205,9 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
     return document.activeElement.id;
   });
-  assert.equal(focused, 'query');
+  assert.equal(focused, 'seek');
   await page.keyboard.type('le grand chiffre avec la courbe violette');
-  assert.match(await page.locator('.result').first().innerText(), /une seule métrique/);
+  assert.match(await page.locator('.option').first().innerText(), /une seule métrique/);
   await page.keyboard.press('Enter');
   await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
   await page.getByRole('button', { name: 'Lire la vidéo' }).click();
@@ -250,6 +250,139 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   assert.deepEqual(page.problems, []);
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await page.getByText("Cette adresse n'est pas publique.").waitFor();
+  await context.close();
+});
+
+// Un PC avec son presse-papiers, et de quoi le lire.
+const openPc = async (address = PC) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: PC });
+  const page = await openPage(context, address);
+  const press = async (...keys) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const said = (text) => page.locator('.toast', { hasText: text }).waitFor();
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  const hasImage = () => page.evaluate(async () => (await navigator.clipboard.read())[0].types.includes('image/png'));
+  return { context, page, press, said, copied, hasImage };
+};
+
+test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', async () => {
+  const { context, page, press, said, copied, hasImage } = await openPc();
+  const title = (rank) => page.locator('.row strong').nth(rank).innerText();
+  await page.locator('.row').first().waitFor();
+  await press('ArrowDown', 'ArrowDown');
+  await page.locator('.card h2', { hasText: await title(2) }).waitFor();
+  assert.equal(await page.locator('.row[aria-current]').count(), 1);
+
+  await press('c');
+  await said('Fiche copiée pour Claude');
+  const text = await copied();
+  assert.ok(text.startsWith(`# ${await title(2)}`));
+  assert.match(text, /https:\/\/www\.instagram\.com\//);
+  await press('l');
+  await said('Lien copié');
+  assert.match(await copied(), /^https:\/\/www\.instagram\.com\/\S+$/);
+  await press('i');
+  await said('Image copiée');
+  assert.ok(await hasImage());
+
+  // Dans la note, une lettre reste une lettre.
+  await press('n');
+  await page.keyboard.type('cil');
+  assert.equal(await page.locator('#note').inputValue(), 'cil');
+  await press('Escape');
+
+  await press('x', 'ArrowDown', 'x');
+  await page.locator('.many', { hasText: '2 fiches' }).waitFor();
+  await press('c');
+  await said('2 fiches copiées pour Claude');
+  assert.equal((await copied()).match(/^# /gm).length, 2);
+  await press('l');
+  await said('2 liens copiés');
+  assert.equal((await copied()).split('\n').length, 2);
+  await press('Escape');
+  await page.locator('.many').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.picked').count(), 0);
+
+  // Le clic droit montre les mêmes actions, avec leurs touches.
+  await page.locator('.row').nth(3).click({ button: 'right' });
+  assert.deepEqual(await page.locator('.actions button').evaluateAll((items) => items.map(({ dataset }) => dataset.key)), ['C', 'I', 'L', 'O', 'N', 'X']);
+  await press('l');
+  await page.locator('.actions').waitFor({ state: 'detached' });
+  await said('Lien copié');
+
+  // Échap ramène d'une fiche vers les inspirations, sur la même vignette.
+  await page.getByRole('link', { name: 'Inspirations' }).click();
+  await page.locator('.tile').first().waitFor();
+  await press('ArrowRight', 'ArrowRight', 'Enter');
+  await page.waitForURL('**/#/reel/*');
+  await press('Escape');
+  await page.waitForURL('**/#/inspirations');
+  await page.waitForFunction(() => document.activeElement.matches('.tile'));
+
+  await page.getByRole('link', { name: 'Envois' }).first().click();
+  const failed = page.locator('[data-send]', { hasText: 'Post privé ou supprimé.' });
+  await failed.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Relancer' }).waitFor();
+  await press('Escape');
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
+test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', async () => {
+  const { context, page, press, said, copied, hasImage } = await openPc();
+  await page.locator('.row').first().waitFor();
+  await press('Control+k');
+  await page.locator('.over .option').first().waitFor();
+  await page.keyboard.type('courbe violette');
+  const first = page.locator('.option').first();
+  // Chaque résultat dit où il a été trouvé, avec les mots en évidence.
+  await first.locator('i', { hasText: "À l'écran" }).waitFor();
+  assert.deepEqual((await first.locator('mark').allInnerTexts()).map((word) => word.toLowerCase()), ['courbe', 'violette']);
+  await press('Control+c');
+  await said('Fiche copiée pour Claude');
+  assert.match(await copied(), /^# Dashboard SaaS : une seule métrique/);
+  await press('Control+i');
+  await said('Image copiée');
+  assert.ok(await hasImage());
+
+  await press('Control+k');
+  await page.locator('.actions').waitFor();
+  await press('Escape');
+  assert.equal(await page.locator('.over').count(), 1);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'seek');
+  await press('Escape');
+  await page.locator('.over').waitFor({ state: 'detached' });
+
+  // La recherche d'avant revient, prête à être remplacée ; copier vise quand même la fiche.
+  await press('Control+k');
+  assert.equal(await page.locator('#seek').inputValue(), 'courbe violette');
+  await press('Control+l');
+  await said('Lien copié');
+  await page.keyboard.type('kanban');
+  assert.equal(await page.locator('#seek').inputValue(), 'kanban');
+  await press('Enter');
+  await page.locator('.card h2', { hasText: 'Kanban' }).waitFor();
+  assert.deepEqual(page.problems, []);
+
+  // Seule, elle demande à la fenêtre du bureau d'ouvrir une fiche ou de s'effacer.
+  const alone = await context.newPage();
+  await alone.addInitScript(() => {
+    window.asked = [];
+    window.webkit = { messageHandlers: { scriptor: { postMessage: (address) => window.asked.push(address) } } };
+  });
+  await alone.goto(`${PC}/#/recherche-rapide`);
+  await alone.locator('.option').first().waitFor();
+  await alone.keyboard.type('kanban');
+  await alone.keyboard.press('Control+c');
+  await alone.waitForFunction(() => window.asked.length === 1);
+  await alone.keyboard.press('Enter');
+  await alone.waitForFunction(() => window.asked.length === 2);
+  const asked = await alone.evaluate(() => window.asked);
+  assert.equal(asked[0], '');
+  assert.match(asked[1], /^#\/reel\//);
   await context.close();
 });
 
@@ -362,6 +495,25 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
       await page.reload();
       await assert.rejects(relay.next(), /Aucun message/);
     }
+
+    // Sous le pouce : la barre de la fiche, puis l'appui long sur une ligne.
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: relay.origin });
+    const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    await page.locator('.deck').getByRole('button', { name: 'Copier pour Claude' }).click();
+    await page.locator('.toast', { hasText: 'Fiche copiée pour Claude' }).waitFor();
+    assert.match(await copied(), /^# .*une seule métrique/);
+    await page.goto(`${relay.origin}/#/bibliotheque`);
+    const line = page.locator('.row', { hasText: 'Kanban' });
+    await line.dispatchEvent('contextmenu');
+    assert.deepEqual(await page.locator('.choices button').allInnerTexts(), ['Copier pour Claude', 'Copier le lien', "Voir l'original"]);
+    await page.goBack();
+    await page.locator('.choices').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
+    await line.dispatchEvent('contextmenu');
+    await page.getByRole('menuitem', { name: 'Copier le lien' }).click();
+    await page.locator('.toast', { hasText: 'Lien copié' }).waitFor();
+    assert.match(await copied(), /^https:/);
+    await page.goto(`${relay.origin}/#/reel/${entries[0].id}`);
 
     // Une fiche retirée sur le PC disparaît, un téléphone révoqué le dit.
     await relay.send('phone-1', { type: 'library', record_ids: entries.slice(1).map(({ id }) => id), updated_at: date() });
