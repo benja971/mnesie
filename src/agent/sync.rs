@@ -345,6 +345,8 @@ struct Sync {
     reported: HashSet<u64>,
     /// État du disque au dernier envoi complet. `None` impose une relecture.
     published: Option<Stamp>,
+    /// Date des appairages au dernier envoi.
+    phones_modified: Option<SystemTime>,
 }
 
 /// Dates de modification de ce que les téléphones doivent recevoir.
@@ -365,6 +367,7 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
         reread_at: Instant::now(),
         reported: HashSet::new(),
         published: None,
+        phones_modified: None,
     };
     remove_stale_temporaries(&directory)?;
     shared_file::remove_stale()?;
@@ -417,6 +420,7 @@ impl Sync {
     }
 
     fn publish(&mut self) -> Result<()> {
+        self.phones_modified = relay::phones_modified()?;
         // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
         // tour suivant.
         let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
@@ -447,7 +451,10 @@ impl Sync {
         let mut handled = false;
         let mut wait = wait;
         loop {
-            let messages = self.client.pending(self.after, wait)?;
+            // Un appareil qu'on vient de relier n'attend pas la fin du délai.
+            let messages = self.client.pending(self.after, wait, || {
+                Ok(relay::phones_modified()? != self.phones_modified)
+            })?;
             if messages.is_empty() {
                 return Ok(handled);
             }

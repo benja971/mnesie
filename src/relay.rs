@@ -2,11 +2,13 @@
 //! routes HTTP. Le protocole est décrit dans `relay/README.md`.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -24,6 +26,8 @@ pub const LAPTOP: &str = "laptop";
 const MAGIC: &[u8] = b"SCR1";
 const NONCE_BYTES: usize = 12;
 const MAX_NAME_CHARS: usize = 64;
+/// Entre deux regards sur ce qui peut couper une attente.
+const INTERRUPTION_CHECK: Duration = Duration::from_secs(1);
 
 /// Clé partagée avec un seul téléphone. Jamais envoyée au Relais.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +170,16 @@ pub fn phones() -> Result<Vec<Phone>> {
     read_private(&phones_path()?)
 }
 
+/// Date du dernier appairage ou retrait. `None` si aucun appareil n'a été relié.
+pub fn phones_modified() -> Result<Option<SystemTime>> {
+    let path = phones_path()?;
+    match fs::metadata(&path).and_then(|metadata| metadata.modified()) {
+        Ok(modified) => Ok(Some(modified)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("checking {}", path.display())),
+    }
+}
+
 /// État de synchronisation d'un téléphone.
 pub fn phone_state_path(name: &str) -> Result<PathBuf> {
     Ok(directory()?.join(format!("phone-{name}.json")))
@@ -211,15 +225,26 @@ impl Client {
         Ok(Self { url, token })
     }
 
-    /// Appelle le Relais avec `curl`. Le jeton passe par stdin : il n'apparaît
-    /// pas dans les arguments du processus.
     fn call(
         &self,
         method: &str,
         path: &str,
         body: Option<(&str, &[u8])>,
-        wait: Duration,
     ) -> Result<(u16, Vec<u8>)> {
+        let (child, _body_file) = self.launch(method, path, body, Duration::ZERO)?;
+        let output = child.wait_with_output().context("waiting for curl")?;
+        Ok((relay_status(&output)?, output.stdout))
+    }
+
+    /// Lance `curl`. Le jeton passe par stdin : il n'apparaît pas dans les
+    /// arguments du processus. Le fichier rendu doit vivre autant que `curl`.
+    fn launch(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+        wait: Duration,
+    ) -> Result<(Child, Option<TemporaryFile>)> {
         let max_time = wait.saturating_add(Duration::from_mins(1)).as_secs();
         let mut command = Command::new("curl");
         command
@@ -250,23 +275,44 @@ impl Client {
             .context("opening curl configuration input")?
             .write_all(format!("header = \"Authorization: Bearer {}\"\n", self.token).as_bytes())
             .context("sending curl configuration")?;
-        let output = child.wait_with_output().context("waiting for curl")?;
-        drop(body_file);
-        let report = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
-            bail!("the relay could not be reached: {}", report.trim());
-        }
-        let status = report.trim().parse().context("reading the relay status")?;
-        Ok((status, output.stdout))
+        Ok((child, body_file))
     }
 
-    pub fn pending(&self, after: u64, wait: Duration) -> Result<Vec<Pending>> {
+    /// Les messages en attente. S'il n'y en a pas, attend jusqu'à `wait`, ou
+    /// jusqu'à ce que `is_interrupted` le demande.
+    pub fn pending(
+        &self,
+        after: u64,
+        wait: Duration,
+        is_interrupted: impl Fn() -> Result<bool>,
+    ) -> Result<Vec<Pending>> {
         #[derive(Deserialize)]
         struct Page {
             messages: Vec<Pending>,
         }
         let path = format!("/v1/messages?after={after}&wait={}", wait.as_secs());
-        match self.call("GET", &path, None, wait)? {
+        let (mut child, _) = self.launch("GET", &path, None, wait)?;
+        let mut stdout = child.stdout.take().context("opening curl output")?;
+        let (sender, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let mut body = Vec::new();
+            // Personne n'écoute plus après une interruption.
+            let _ = sender.send(stdout.read_to_end(&mut body).map(|_| body));
+        });
+        let body = loop {
+            match answer.recv_timeout(INTERRUPTION_CHECK) {
+                Ok(body) => break body.context("reading curl output")?,
+                Err(RecvTimeoutError::Timeout) if is_interrupted()? => {
+                    child.kill().context("stopping curl")?;
+                    child.wait().context("waiting for curl")?;
+                    return Ok(Vec::new());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => bail!("curl output was lost"),
+            }
+        };
+        let output = child.wait_with_output().context("waiting for curl")?;
+        match (relay_status(&output)?, body) {
             (200, body) => Ok(serde_json::from_slice::<Page>(&body)
                 .context("parsing relay messages")?
                 .messages),
@@ -276,7 +322,7 @@ impl Client {
 
     pub fn read(&self, seq: u64) -> Result<Vec<u8>> {
         let path = format!("/v1/messages/{seq}");
-        match self.call("GET", &path, None, Duration::ZERO)? {
+        match self.call("GET", &path, None)? {
             (200, envelope) => Ok(envelope),
             (status, _) => bail!("reading a relay message returned {status}"),
         }
@@ -284,7 +330,7 @@ impl Client {
 
     pub fn acknowledge(&self, seq: u64) -> Result<()> {
         let path = format!("/v1/messages/{seq}");
-        match self.call("DELETE", &path, None, Duration::ZERO)?.0 {
+        match self.call("DELETE", &path, None)?.0 {
             204 | 404 => Ok(()),
             status => bail!("acknowledging a relay message returned {status}"),
         }
@@ -300,7 +346,7 @@ impl Client {
         let envelope = phone.key.seal(address, message)?;
         let path = format!("/v1/devices/{}/messages/{message_id}", phone.name);
         let body = Some(("application/octet-stream", envelope.as_slice()));
-        match self.call("PUT", &path, body, Duration::ZERO)?.0 {
+        match self.call("PUT", &path, body)?.0 {
             200 | 201 => Ok(Delivery::Delivered),
             507 => Ok(Delivery::MailboxFull),
             // Un message trop gros le restera : il ne doit pas bloquer les suivants.
@@ -331,7 +377,7 @@ impl Client {
         let body = json!({"token_sha256": format!("{:x}", Sha256::digest(&token))}).to_string();
         let path = format!("/v1/devices/{name}");
         let body = Some(("application/json", body.as_bytes()));
-        match self.call("PUT", &path, body, Duration::ZERO)?.0 {
+        match self.call("PUT", &path, body)?.0 {
             201 => {}
             409 => bail!("the relay already knows a device named {name}: revoke it first"),
             status => bail!("pairing returned {status}"),
@@ -353,7 +399,7 @@ impl Client {
     /// Retire un téléphone du Relais, puis sa clé de ce PC.
     pub fn revoke(&self, name: &str) -> Result<()> {
         let path = format!("/v1/devices/{name}");
-        let known_by_relay = match self.call("DELETE", &path, None, Duration::ZERO)?.0 {
+        let known_by_relay = match self.call("DELETE", &path, None)?.0 {
             204 => true,
             404 => false,
             status => bail!("revoking returned {status}"),
@@ -367,6 +413,14 @@ impl Client {
         write_private(&phones_path()?, &phones)?;
         forget_phone_state(name)
     }
+}
+
+fn relay_status(output: &Output) -> Result<u16> {
+    let report = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        bail!("the relay could not be reached: {}", report.trim());
+    }
+    report.trim().parse().context("reading the relay status")
 }
 
 fn forget_phone_state(name: &str) -> Result<()> {
