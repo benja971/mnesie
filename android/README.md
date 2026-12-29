@@ -42,13 +42,19 @@ nix shell nixpkgs#apksigner -c android/sign.sh ~/.config/scriptor/android.p12 \
   ~/.config/scriptor/android.pass scriptor-unsigned.apk scriptor.apk
 ```
 
-La CI peut signer à la place du laptop, au moment d'une version. Elle lit la clé dans deux
-secrets de l'environnement GitHub `release`, à réserver aux tags `v*` :
+À chaque version, la CI signe elle-même l'APK. Elle lit la clé dans deux secrets de
+l'environnement GitHub `release`, que seuls les tags `v*` peuvent utiliser. À faire une fois,
+depuis le PC qui a la clé :
 
-| Secret | Contenu |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 ~/.config/scriptor/android.p12` |
-| `ANDROID_KEYSTORE_PASSWORD` | `cat ~/.config/scriptor/android.pass` |
+```bash
+gh api -X PUT repos/benja971/scriptor/environments/release \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/benja971/scriptor/environments/release/deployment-branch-policies \
+  -f name='v*' -f type=tag
+base64 -w0 ~/.config/scriptor/android.p12 | gh secret set ANDROID_KEYSTORE_BASE64 --env release -R benja971/scriptor
+gh secret set ANDROID_KEYSTORE_PASSWORD --env release -R benja971/scriptor < ~/.config/scriptor/android.pass
+```
 
 Sans ces secrets, la version sort sans APK.
 
