@@ -65,7 +65,7 @@ enum DeviceSubcommand {
 pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
     match &command.command {
         DeviceSubcommand::Pair { name } => {
-            let link = Client::from_config()?.pair(name)?;
+            let link = Client::connect()?.pair(name)?;
             let code = qrcode::QrCode::new(&link)
                 .map_err(|error| anyhow!("preparing the QR code: {error}"))?;
             println!(
@@ -82,7 +82,7 @@ pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
             print_json(&json!({"devices": names}))
         }
         DeviceSubcommand::Revoke { name } => {
-            Client::from_config()?.revoke(name)?;
+            Client::connect()?.revoke(name)?;
             print_json(&json!({"revoked": name}))
         }
     }
@@ -350,15 +350,18 @@ struct Sync {
 /// Dates de modification de ce que les téléphones doivent recevoir.
 type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 
+/// `None` si `scriptor sync` tourne déjà.
+pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
+    let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
+    Ok(lock.try_lock_exclusive().is_ok().then_some(lock))
+}
+
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
-    let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
-    if lock.try_lock_exclusive().is_err() {
-        bail!("another scriptor sync is already running");
-    }
+    let _lock = lock(&directory)?.context("another scriptor sync is already running")?;
     let shares_path = directory.join("shares.json");
     let mut sync = Sync {
-        client: Client::from_config()?,
+        client: Client::connect()?,
         shares: read_private(&shares_path)?,
         shares_path,
         after: 0,

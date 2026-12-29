@@ -63,13 +63,14 @@ const serve = (state) => async (request, response) => {
       response.on('close', () => (clearTimeout(timer), resolve()));
     });
   }
-  return reply(200, JSON.stringify({ messages: waiting().slice(0, 100).map(({ body: _, recipient: __, gone: ___, ...message }) => message) }));
+  return reply(200, JSON.stringify({ expired_at: state.expiredAt, messages: waiting().slice(0, 100).map(({ body: _, recipient: __, gone: ___, ...message }) => message) }));
 };
 
 const startFake = (laptopToken) => {
   const state = { seq: 0, devices: new Map([['laptop', sha256(laptopToken)]]), messages: [], wake: [] };
   let server;
   return {
+    expire: () => (state.expiredAt = Math.floor(Date.now() / 1000)),
     up: async () => {
       server = createServer(serve(state)).listen(PORT, '127.0.0.1');
       await once(server, 'listening');
