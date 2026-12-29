@@ -6528,6 +6528,13 @@ fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> 
     }
 }
 
+/// Le dernier état reçu. Une fiche peut le suivre, si sa note est lue après.
+fn last_status(messages: &[Value]) -> &Value {
+    of_type(messages, "share_status")
+        .last()
+        .expect("état de l'Envoi")
+}
+
 fn of_type<'a>(messages: &'a [Value], kind: &str) -> Vec<&'a Value> {
     messages
         .iter()
@@ -6565,9 +6572,16 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("dernier message");
-    assert_eq!(
-        status["state"], "done",
+    let status = last_status(&received);
+    assert_eq!(status["state"], "done");
+    let record_at = received
+        .iter()
+        .position(|message| message["type"] == "record");
+    let done_at = received
+        .iter()
+        .position(|message| message["state"] == "done");
+    assert!(
+        record_at.is_some() && record_at < done_at,
         "la fiche arrive avant l'état final"
     );
     let records = of_type(&received, "record");
@@ -6676,7 +6690,7 @@ fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("dernier message");
+    let status = last_status(&received);
     assert_eq!(status["url"], "https://93.184.216.34/article");
     let records = of_type(&received, "record");
     let record = &records.last().expect("fiche reçue")["record"];
@@ -6713,7 +6727,7 @@ fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "failed");
     assert_eq!(
-        received.last().expect("état")["error"],
+        last_status(&received)["error"],
         "Cette adresse n'est pas publique."
     );
 }
@@ -6778,7 +6792,7 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("état");
+    let status = last_status(&received);
     assert_eq!(status["title"], "Notes ../maison.md");
     let records = of_type(&received, "record");
     let record = &records.last().expect("fiche")["record"];
@@ -6821,13 +6835,13 @@ fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
     );
     let received = sync_until(&env, &phone, "faux-pdf", "failed");
     assert_eq!(
-        received.last().expect("état")["error"],
+        last_status(&received)["error"],
         "Ce fichier n'est pas un PDF lisible."
     );
     share_file(&env, &phone, "zip", ("a.zip", "application/zip"), &[b"PK"]);
     let received = sync_until(&env, &phone, "zip", "failed");
     assert!(
-        received.last().expect("état")["error"]
+        last_status(&received)["error"]
             .as_str()
             .expect("raison")
             .contains("pas ce type de fichier")
@@ -6847,7 +6861,7 @@ fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
     );
     let received = sync_until(&env, &phone, "partiel", "failed");
     assert!(
-        received.last().expect("état")["error"]
+        last_status(&received)["error"]
             .as_str()
             .expect("raison")
             .contains("abîmé")
@@ -6905,7 +6919,7 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
         &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
     );
     let received = sync_until(&env, &phone, "envoi-1", "failed");
-    assert!(received.last().expect("état")["error"].is_string());
+    assert!(last_status(&received)["error"].is_string());
 
     for file in ["phones.json", "shares.json"] {
         let path = env.xdg_data.join("scriptor/relay").join(file);
