@@ -1,8 +1,9 @@
 //! Extraction des Frames illustrant une Source vidéo, via `ffmpeg`/`ffprobe` :
-//! une passe à intervalle fixe, une passe par détection de changement de
-//! scène, fusionnées avec anti-doublon (une Frame de changement de scène trop
-//! proche d'une Frame à intervalle fixe est ignorée), puis filtrées pour
-//! retirer les Frames de couleur quasi unie (écrans de fondu). Ne produit
+//! une passe à intervalle régulier depuis la première image, une passe par
+//! détection de changement de scène, fusionnées avec anti-doublon (une Frame de
+//! changement de scène trop proche d'une Frame déjà gardée est ignorée), puis
+//! filtrées pour retirer les Frames de couleur quasi unie (écrans de fondu).
+//! Une vidéo garde toujours au moins une Frame. Ne produit
 //! aucune Frame si la Source ne contient pas de flux vidéo (Source audio).
 
 use std::env;
@@ -17,16 +18,21 @@ use anyhow::{Context, Result, bail};
 use crate::binary::ensure_present_in;
 use crate::resource::ResourceBudget;
 
+/// Frames visées à intervalle régulier : ce qu'un Provider distant lit au plus.
+const TARGET_INTERVAL_FRAMES: f64 = 16.0;
+const MIN_INTERVAL_SECS: f64 = 2.0;
+
 /// Paramètres pilotant l'extraction de Frames, résolus depuis la configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameExtractionParams {
-    /// Intervalle (en secondes) entre deux Frames extraites à fréquence fixe.
+    /// Intervalle maximal (en secondes) entre deux Frames extraites à fréquence
+    /// fixe : une vidéo courte est lue de plus près.
     pub interval_secs: u32,
     /// Seuil de détection ffmpeg (`0.0`-`1.0`) déclenchant l'extraction d'une
     /// Frame supplémentaire à un changement de scène.
     pub scene_threshold: f64,
     /// Fenêtre (en secondes) en-deçà de laquelle une Frame de changement de
-    /// scène trop proche d'une Frame à intervalle fixe est ignorée.
+    /// scène trop proche d'une Frame déjà gardée est ignorée.
     pub dedup_window_secs: u32,
 }
 
@@ -75,7 +81,12 @@ fn extract_frames_with_budget(
         return Ok(0);
     }
 
-    let interval_filter = format!("fps=1/{},showinfo", params.interval_secs);
+    // `select` et non `fps` : `fps` livre l'image du milieu de chaque intervalle
+    // avec l'heure du début, et aucune image pour une vidéo très courte.
+    let interval_filter = format!(
+        "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.3})',showinfo",
+        interval_secs(media_duration(input, path_env, budget)?, params)
+    );
     let interval_frames = run_extraction_pass(
         input,
         &tmp_dir.join("frames-interval"),
@@ -129,6 +140,35 @@ fn has_video_stream(
     }
 
     Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
+/// Durée de `input` en secondes, si `ffprobe` la connaît.
+fn media_duration(
+    input: &Path,
+    path_env: &OsStr,
+    budget: Option<&ResourceBudget<'_>>,
+) -> Result<Option<f64>> {
+    let mut command = Command::new("ffprobe");
+    command
+        .env("PATH", path_env)
+        .args(["-v", "error", "-show_entries", "format=duration"])
+        .args(["-of", "csv=p=0"])
+        .arg(input);
+    let output = run_output(&mut command, budget).context("failed to launch `ffprobe`")?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|duration| *duration > 0.0))
+}
+
+fn interval_secs(duration: Option<f64>, params: FrameExtractionParams) -> f64 {
+    let longest = f64::from(params.interval_secs);
+    duration.map_or(longest, |duration| {
+        (duration / TARGET_INTERVAL_FRAMES)
+            .max(MIN_INTERVAL_SECS)
+            .min(longest)
+    })
 }
 
 /// Lance une passe d'extraction ffmpeg avec le filtre `filter` (qui doit
@@ -215,11 +255,11 @@ fn parse_showinfo_timestamps(stderr: &str) -> Vec<f64> {
 
 /// Fusionne les deux passes : toutes les Frames à intervalle fixe sont
 /// gardées ; une Frame de changement de scène n'est gardée que si elle est à
-/// plus de `dedup_window_secs` secondes de toute Frame à intervalle fixe déjà
-/// gardée. Les survivantes sont ensuite filtrées pour retirer celles de
-/// couleur quasi unie (cf. [`is_near_uniform_color`]), puis écrites dans
-/// `frames_dir` (créé au passage, seulement s'il en reste au moins une),
-/// triées par timestamp croissant, nommées `frame-<N>-<timestamp>s.jpg`.
+/// plus de `dedup_window_secs` secondes de toute Frame déjà gardée. Les
+/// survivantes sont ensuite filtrées pour retirer celles de couleur quasi unie
+/// (cf. [`is_near_uniform_color`]) ; si toutes le sont, celle du milieu reste.
+/// Elles sont écrites dans `frames_dir` (créé au passage, seulement s'il en
+/// reste au moins une), triées par timestamp croissant, nommées `frame-<N>-<timestamp>s.jpg`.
 ///
 /// Ne filtre PAS les Frames adjacentes quasi identiques (deux Frames
 /// consécutives montrant un contenu très proche visuellement) : trois
@@ -248,7 +288,7 @@ fn merge_and_write(
 
     let mut kept: Vec<&ExtractedFrame> = interval.iter().collect();
     for candidate in scene {
-        let too_close = interval.iter().any(|kept_frame| {
+        let too_close = kept.iter().any(|kept_frame| {
             (kept_frame.timestamp_secs - candidate.timestamp_secs).abs() < dedup_window
         });
         if !too_close {
@@ -258,11 +298,14 @@ fn merge_and_write(
     kept.sort_by(|left, right| left.timestamp_secs.total_cmp(&right.timestamp_secs));
 
     let mut retained = Vec::with_capacity(kept.len());
-    for frame in kept {
+    for frame in &kept {
         check_budget(budget)?;
         if !is_near_uniform_color(&frame.path, path_env, budget)? {
-            retained.push(frame);
+            retained.push(*frame);
         }
+    }
+    if retained.is_empty() {
+        retained.extend(kept.get(kept.len() / 2));
     }
 
     if retained.is_empty() {
@@ -434,8 +477,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ExtractedFrame, FrameExtractionParams, extract_frames_with_path, is_near_uniform_color,
-        merge_and_write, parse_showinfo_timestamps, parse_signalstat,
+        ExtractedFrame, FrameExtractionParams, extract_frames_with_path, interval_secs,
+        is_near_uniform_color, merge_and_write, parse_showinfo_timestamps, parse_signalstat,
     };
     use crate::fake_binary::write_executable;
     use crate::resource::ResourceBudget;
@@ -472,8 +515,8 @@ mod tests {
         }
     }
 
-    // Fausse `ffmpeg` distinguant la passe intervalle fixe (filtre `fps=`) de
-    // la passe changement de scène (filtre `select=`) en inspectant ses
+    // Fausse `ffmpeg` distinguant la passe intervalle fixe (filtre `prev_selected_t`) de
+    // la passe changement de scène (filtre `gt(scene`) en inspectant ses
     // propres arguments, pour simuler un mix réaliste : la passe intervalle
     // produit des Frames à 0.0s et 10.0s, la passe scène une Frame à 4.0s
     // (à plus de 3s de toute Frame intervalle : doit survivre à la
@@ -488,7 +531,7 @@ is_scene=0
 is_uniform_check=0
 for arg in "$@"; do
   case "$arg" in
-    *select=*) is_scene=1 ;;
+    *"gt(scene"*) is_scene=1 ;;
     *signalstats*) is_uniform_check=1 ;;
   esac
 done
@@ -544,7 +587,7 @@ is_scene=0
 is_uniform_check=0
 for arg in "$@"; do
   case "$arg" in
-    *select=*) is_scene=1 ;;
+    *"gt(scene"*) is_scene=1 ;;
     *signalstats*) is_uniform_check=1 ;;
   esac
 done
@@ -820,5 +863,86 @@ exit 1
 
         let _ = fs::remove_dir_all(&bin_dir);
         let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    fn written_after_merge(
+        label: &str,
+        interval: &[(&str, f64)],
+        scene: &[(&str, f64)],
+    ) -> Vec<String> {
+        let bin_dir = unique_temp_dir(&format!("bin-{label}"));
+        write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
+        let work_dir = unique_temp_dir(&format!("work-{label}"));
+        let extracted = |frames: &[(&str, f64)]| {
+            frames
+                .iter()
+                .map(|(name, timestamp_secs)| {
+                    let path = work_dir.join(name);
+                    fs::write(&path, b"x").expect("writing fake Frame");
+                    ExtractedFrame {
+                        path,
+                        timestamp_secs: *timestamp_secs,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let frames_dir = work_dir.join("frames");
+        merge_and_write(
+            &extracted(interval),
+            &extracted(scene),
+            &frames_dir,
+            3,
+            bin_dir.as_os_str(),
+            None,
+        )
+        .expect("merging should succeed");
+        let mut names = fs::read_dir(&frames_dir)
+            .expect("reading frames dir")
+            .map(|entry| {
+                let name = entry.expect("dir entry").file_name();
+                name.to_string_lossy().into_owned()
+            })
+            .collect::<Vec<_>>();
+        names.sort();
+        let _ = fs::remove_dir_all(&bin_dir);
+        let _ = fs::remove_dir_all(&work_dir);
+        names
+    }
+
+    #[test]
+    fn a_burst_of_scene_changes_keeps_one_frame() {
+        let names = written_after_merge(
+            "burst",
+            &[("interval-1", 0.0), ("interval-2", 10.0)],
+            &[("scene-1", 4.0), ("scene-2", 4.1), ("scene-3", 4.2)],
+        );
+
+        assert_eq!(
+            names,
+            [
+                "frame-0001-0.000s.jpg",
+                "frame-0002-4.000s.jpg",
+                "frame-0003-10.000s.jpg"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_clip_of_uniform_frames_keeps_one_frame() {
+        // Le faux `ffmpeg` déclare unie toute image nommée `frame-000002`.
+        let names = written_after_merge("uniform", &[("frame-000002.jpg", 0.0)], &[]);
+
+        assert_eq!(names, ["frame-0001-0.000s.jpg"]);
+    }
+
+    #[test]
+    fn a_short_video_is_read_more_closely() {
+        let near =
+            |duration, expected: f64| (interval_secs(duration, params()) - expected).abs() < 1e-9;
+
+        assert!(near(Some(4.0), 2.0));
+        assert!(near(Some(48.0), 3.0));
+        assert!(near(Some(600.0), 10.0));
+        assert!(near(None, 10.0));
     }
 }
