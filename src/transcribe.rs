@@ -33,7 +33,9 @@ pub fn transcribe_limited(
         .arg("-otxt")
         .arg("-of")
         .arg(output_basename)
-        .args(["-np", "-nt"]);
+        // Pas de `-nt` : sans horodatage, whisper.cpp saute la fin de chaque
+        // fenêtre de 30 s après la première phrase. Le `.txt` reste sans heure.
+        .arg("-np");
     let output = budget
         .output(&mut command)
         .context("failed to launch `whisper-cli`")?;
@@ -72,7 +74,7 @@ fn transcribe_with_path(
         .arg("-otxt")
         .arg("-of")
         .arg(output_basename)
-        .args(["-np", "-nt"])
+        .arg("-np")
         .output()
         .context("failed to launch `whisper-cli`")?;
 
@@ -218,6 +220,48 @@ exit 1
         assert!(format!("{err:#}").contains("whisper-cli"));
 
         let _ = fs::remove_dir_all(&empty_bin_dir);
+        let _ = fs::remove_dir_all(&work_dir);
+    }
+
+    /// Imite whisper.cpp : `-nt` perd tout après la première phrase.
+    #[test]
+    fn transcription_keeps_every_sentence() {
+        let bin_dir = unique_temp_dir("bin-sentences");
+        write_executable(
+            &bin_dir,
+            "whisper-cli",
+            r#"#!/bin/sh
+set -eu
+of=""
+text="Première phrase.
+Deuxième phrase."
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -of) of="$2"; shift ;;
+    -nt|--no-timestamps) text="Première phrase." ;;
+  esac
+  shift
+done
+printf '%s\n' "$text" > "${of}.txt"
+"#,
+        );
+        let work_dir = unique_temp_dir("work-sentences");
+        let txt_path = transcribe_with_path(
+            &work_dir.join("model.bin"),
+            &work_dir.join("audio.wav"),
+            "auto",
+            1,
+            &work_dir.join("output"),
+            bin_dir.as_os_str(),
+        )
+        .expect("mocked transcription should succeed");
+
+        assert_eq!(
+            fs::read_to_string(txt_path).expect("reading produced .txt"),
+            "Première phrase.\nDeuxième phrase.\n"
+        );
+
+        let _ = fs::remove_dir_all(&bin_dir);
         let _ = fs::remove_dir_all(&work_dir);
     }
 }
