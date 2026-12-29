@@ -65,8 +65,7 @@ export const connect = ({ device, token, key }) => {
     seal: (messageId, message) => seal(key, device, LAPTOP, messageId, message),
     deliver: (messageId, envelope) =>
       call(`devices/${LAPTOP}/messages/${messageId}`, { method: 'PUT', body: envelope }),
-    list: async (after, wait, signal) =>
-      (await (await call(`messages?after=${after}&wait=${wait}`, { signal })).json()).messages,
+    list: async (after, wait, signal) => (await call(`messages?after=${after}&wait=${wait}`, { signal })).json(),
     read: async ({ seq, sender, message_id: messageId }) => {
       const response = await call(`messages/${seq}`);
       return open(key, sender, device, messageId, new Uint8Array(await response.arrayBuffer()));

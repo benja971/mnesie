@@ -54,7 +54,7 @@ Le lien `package` protège le paquet du ramasse-miettes de Nix.
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
 | Transcrire les vidéos | non | Le Modèle : `scriptor --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
-| Retrouver les fiches sur le téléphone, partager depuis Android | non | Son propre [relais](relay/README.md), et `scriptor sync` qui tourne sur le PC |
+| Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
@@ -108,6 +108,15 @@ enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 L'[app Android](android/README.md) reprend les mêmes écrans et reçoit les partages. Elle
 garde une copie des fiches, reçue par un relais chiffré : voir
 [ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md).
+
+```bash
+scriptor relay join                # ou : scriptor relay join <ton relais> --code <code>
+scriptor sync                      # à laisser tourner
+scriptor device pair telephone     # affiche le QR code à scanner
+```
+
+Le relais transmet des messages chiffrés qu'il ne peut pas lire. Tu peux
+[héberger le tien](relay/host/README.md). `scriptor relay leave` y efface tout.
 
 ## Claude Code
 
