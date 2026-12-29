@@ -290,7 +290,7 @@ async fn blocking<T: Send + 'static>(
 async fn read_library(headers: HeaderMap) -> ApiResult {
     let content = blocking(|| {
         serde_json::to_vec(&json!({
-            "themes": entries::THEMES,
+            "themes": crate::remote_derive::THEMES,
             "entries": entries::entries()?,
         }))
         .context("serializing the Library")

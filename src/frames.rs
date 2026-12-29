@@ -184,7 +184,7 @@ fn extract_frames_with_budget(
     ensure_present_in("ffmpeg", path_env)?;
     ensure_present_in("ffprobe", path_env)?;
 
-    if !has_video_stream(input, path_env, budget)? {
+    if !has_stream(input, "v", path_env, budget)? {
         return Ok(0);
     }
 
@@ -223,16 +223,25 @@ fn extract_frames_with_budget(
     )
 }
 
-/// Indique si `input` contient au moins un flux vidéo, via `ffprobe`.
-fn has_video_stream(
+/// Indique si `input` est une vidéo sans aucun flux audio.
+pub fn is_silent_video(input: &Path, budget: &ResourceBudget<'_>) -> Result<bool> {
+    let path_env = env::var_os("PATH").unwrap_or_default();
+    ensure_present_in("ffprobe", &path_env)?;
+    Ok(!has_stream(input, "a", &path_env, Some(budget))?
+        && has_stream(input, "v", &path_env, Some(budget))?)
+}
+
+/// Indique si `input` contient au moins un flux `kind` (`v` ou `a`), via `ffprobe`.
+fn has_stream(
     input: &Path,
+    kind: &str,
     path_env: &OsStr,
     budget: Option<&ResourceBudget<'_>>,
 ) -> Result<bool> {
     let mut command = Command::new("ffprobe");
     command
         .env("PATH", path_env)
-        .args(["-v", "error", "-select_streams", "v"])
+        .args(["-v", "error", "-select_streams", kind])
         .args(["-show_entries", "stream=index", "-of", "csv=p=0"])
         .arg(input);
     let output = run_output(&mut command, budget).context("failed to launch `ffprobe`")?;

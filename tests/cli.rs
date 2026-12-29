@@ -1099,7 +1099,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.3.0\n")
+        .stdout("scriptor 0.3.1\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -1850,6 +1850,60 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
     )
     .expect("résultat de recherche JSON valide");
     assert_eq!(search["captures"][0]["capture_id"], capture_id);
+}
+
+#[test]
+fn a_video_without_sound_is_complete_without_a_transcription() {
+    let env = TestEnv::new("silent-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    env.install_binary(
+        "ffprobe",
+        "#!/bin/sh\ncase \"$*\" in\n  *\"-select_streams a\"*) ;;\n  *) echo 0 ;;\nesac\n",
+    );
+    env.install_binary("whisper-cli", "#!/bin/sh\nexit 99\n");
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args([
+                "capture",
+                "https://www.instagram.com/reel/video-1/",
+                "--policy",
+                "safe-web@1",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON valide");
+    let job = wait_for_agent_job(
+        &env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    );
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let capture = inspect_agent_capture(
+        &env,
+        job["capture_id"].as_str().expect("identifiant de Capture"),
+    );
+    let state = |name: &str| {
+        capture["manifest"]["capabilities"]
+            .as_array()
+            .expect("capacités")
+            .iter()
+            .find(|capability| capability["name"] == name)
+            .map(|capability| capability["state"].clone())
+    };
+    assert_eq!(
+        state("media-0-transcription"),
+        Some("not_applicable".into())
+    );
+    assert_eq!(state("media-0-frames"), Some("succeeded".into()));
 }
 
 fn directory_hashes(directory: &Path) -> Vec<(PathBuf, String)> {

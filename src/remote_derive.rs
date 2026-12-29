@@ -24,12 +24,15 @@ const MAX_TEXT_CHARS: usize = 6_000;
 /// Un article est bien plus long qu'une légende.
 const MAX_PAGE_CHARS: usize = 20_000;
 const MAX_TOKENS: u32 = 2_500;
-const THEMES: [&str; 6] = [
+/// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
+pub const THEMES: [&str; 8] = [
     "Dashboard",
     "Liste",
     "Interface",
     "Design avec l'IA",
     "Conseil SaaS",
+    "Agents et outils IA",
+    "Outils et open source",
     "Autre",
 ];
 
@@ -41,7 +44,7 @@ Ignore les paroles de chanson et les appels à commenter, à s'abonner ou à enr
 N'invente rien. Ne nomme une technologie, un langage, une bibliothèque ou une marque que si la Source le dit, l'écrit ou en montre le nom : ne le déduis jamais du sujet ou du style. Écris « gratuit », « open source », un prix ou une licence seulement si la Source le dit en toutes lettres pour cet objet précis.
 Réponds en JSON :
 - titre : groupe nominal en français, 70 caractères au plus, qui nomme le sujet précis (exemple : « Bibliothèque Nivo pour les graphiques »). Ni accroche, ni emoji, ni nom du compte.
-- theme : le sujet principal. « Dashboard » : tableaux de bord et graphiques. « Liste » : listes et tableaux de données. « Interface » : autre design d'écran, composant, typographie ou couleur. « Design avec l'IA » : obtenir de beaux designs avec une IA. « Conseil SaaS » : créer, vendre ou faire connaître un produit. « Autre » : le reste, dont les agents et outils d'IA sans lien avec le design.
+- theme : le sujet principal. « Dashboard » : tableaux de bord et graphiques. « Liste » : listes et tableaux de données. « Interface » : autre design d'écran, composant, typographie ou couleur. « Design avec l'IA » : obtenir de beaux designs avec une IA. « Conseil SaaS » : créer, vendre ou faire connaître un produit. « Agents et outils IA » : agents, modèles, RAG, MCP, skills et outils d'IA, sans lien avec le design. « Outils et open source » : outil de développeur, code, scraping, sécurité ou logiciel à héberger, dont le sujet n'est pas l'IA. « Autre » : seulement si aucun thème ne convient.
 - resume : 2 à 3 phrases en français, ce que la Source apprend ou montre.
 - points_cles : 3 à 8 phrases en français, précises et autonomes. Si la Source énumère des étapes, des règles ou des outils, reprends-les tous, avec leurs chiffres et leurs raisons.
 - outils : noms exacts des outils, bibliothèques, sites ou dépôts cités ou visibles. Jamais un concept, une loi, un sigle réglementaire, un prix ou un texte de bouton. Liste vide si aucun.
