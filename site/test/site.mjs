@@ -9,12 +9,14 @@ import { MEMORIES, layWall } from '../src/data/memories.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fileURLToPath(new URL('../dist/', import.meta.url));
+// Les mêmes règles qu'en ligne.
+const policy = (await readFile(new URL('../host/Caddyfile', import.meta.url), 'utf8')).match(/Content-Security-Policy "(.+)"/)[1];
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://site').pathname;
   try {
     const data = await readFile(join(root, path === '/' ? 'index.html' : path));
-    response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/html' }).end(data);
+    response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/html', 'content-security-policy': policy }).end(data);
   } catch {
     response.writeHead(404).end();
   }
@@ -32,6 +34,7 @@ const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL 
 const open = async (options, path = '/') => {
   const page = await browser.newPage(options);
   page.on('pageerror', (error) => assert.fail(error.message));
+  page.on('console', (message) => assert.notEqual(message.type(), 'error', message.text()));
   page.on('response', (response) => assert.ok(response.ok(), `${response.status()} ${response.url()}`));
   await page.goto(url + path, { waitUntil: 'networkidle' });
   return page;
@@ -133,7 +136,7 @@ const checks = {
     assert.equal(status, links ? 200 : 404);
   },
   'toutes les pages tiennent sur un téléphone': async () => {
-    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html']) {
+    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html', '/404.html']) {
       const page = await open({ viewport: { width: 360, height: 740 } }, path);
       assert.ok(await fits(page), path);
     }

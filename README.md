@@ -167,3 +167,5 @@ cd site && npm ci
 npm run dev
 npm run build && npm test
 ```
+
+[`site/host/README.md`](site/host/README.md) décrit sa mise en ligne.
