@@ -81,7 +81,7 @@ const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'captio
 
 // Tout ce qui est comparé, dans l'ordre de `Entry::texts`.
 const texts = (entry) => [
-  { origin: 'title', text: entry.title },
+  { origin: 'title', text: entry.title ?? '' },
   ...candidates(entry),
   ...[entry.author, entry.handle].filter(Boolean).map((text) => ({ origin: 'author', text })),
   ...entry.search_terms.map((text) => ({ origin: 'terms', text })),

@@ -60,3 +60,8 @@ unchecked_time_subtraction = "deny"
 clone_on_ref_ptr = "deny"
 clone_on_copy = "deny"
 undocumented_unsafe_blocks = "deny"
+
+# Un Dérivé note l'empreinte de son Provider : sans optimisation, lire le binaire de
+# débogage prend une quinzaine de secondes et fait expirer les tests de lot.
+[profile.dev.package.sha2]
+opt-level = 3
