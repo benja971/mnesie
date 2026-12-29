@@ -28,10 +28,10 @@ const SHEET = 480;
 const photo = (id, h = REEL) => `<image href="photo:${id}" width="360" height="${h}" preserveAspectRatio="xMidYMid slice"/>`;
 
 export const ART = {
-  courbe: [REEL, `<defs>${shade('a', [[0, '#22253c'], [1, '#0c0d14']])}${shade('b', [[0, '#9aa3f570'], [1, '#9aa3f500']])}</defs>${ground('url(#a)')}
-    ${text('Revenu du mois', 32, 128, 17, '#8f95ad', 500)}${text('48 210 €', 30, 186, 58, '#fff', 650, 'start', 'letter-spacing="-2"')}${box(32, 206, 86, 28, '#9aa3f526', 14)}${text('+12,4 %', 75, 226, 15, '#b9c0ff', 600, 'middle')}
-    <path d="M0 420C50 410 78 330 126 346S196 296 232 306 286 236 360 214V470H0Z" fill="url(#b)"/><path d="M0 420C50 410 78 330 126 346S196 296 232 306 286 236 360 214" fill="none" stroke="#a9b1ff" stroke-width="6" stroke-linecap="round"/><circle cx="286" cy="253" r="10" fill="#fff"/><circle cx="286" cy="253" r="20" fill="#a9b1ff40"/>
-    ${[['312', 'clients'], ['4,8 %', 'départs'], ['27 j', 'essai']].map(([value, name], n) => `${box(32 + n * 101, 500, 92, 84, '#ffffff0d', 14)}${text(value, 46 + n * 101, 538, 22, '#fff')}${text(name, 46 + n * 101, 564, 14, '#8f95ad', 500)}`).join('')}`],
+  courbe: [REEL, `<defs>${shade('a', [[0, '#30281a'], [1, '#0c0d10']])}${shade('b', [[0, '#f0b84a70'], [1, '#f0b84a00']])}</defs>${ground('url(#a)')}
+    ${text('Revenu du mois', 32, 128, 17, '#a09a8d', 500)}${text('48 210 €', 30, 186, 58, '#fff', 650, 'start', 'letter-spacing="-2"')}${box(32, 206, 86, 28, '#f0b84a26', 14)}${text('+12,4 %', 75, 226, 15, '#f5cd80', 600, 'middle')}
+    <path d="M0 420C50 410 78 330 126 346S196 296 232 306 286 236 360 214V470H0Z" fill="url(#b)"/><path d="M0 420C50 410 78 330 126 346S196 296 232 306 286 236 360 214" fill="none" stroke="#f2bf5c" stroke-width="6" stroke-linecap="round"/><circle cx="286" cy="253" r="10" fill="#fff"/><circle cx="286" cy="253" r="20" fill="#f2bf5c40"/>
+    ${[['312', 'clients'], ['4,8 %', 'départs'], ['27 j', 'essai']].map(([value, name], n) => `${box(32 + n * 101, 500, 92, 84, '#ffffff0d', 14)}${text(value, 46 + n * 101, 538, 22, '#fff')}${text(name, 46 + n * 101, 564, 14, '#a09a8d', 500)}`).join('')}`],
   crepe: [REEL, `${photo('crepe')}${said('zéro grumeau', 96)}`],
   tram: [REEL, `${photo('tram')}`],
   etoiles: [REEL, `${photo('etoiles')}${said('30 secondes de pose', 104)}`],

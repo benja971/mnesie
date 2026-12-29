@@ -1,6 +1,6 @@
 # Scriptor
 
-[![« Celui avec la courbe violette ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
+[![« Celui avec la courbe jaune ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
 
 **Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens.**
 
@@ -185,7 +185,9 @@ scriptor capture search "une expression"
 `safe-web@1` capture les pages publiques et les publications Instagram ou
 LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
-transcription locale via Parakeet et des keyframes via ffmpeg.
+transcription locale via Parakeet et des keyframes via ffmpeg. Un profil Instagram
+public donne sa bio et ses 12 derniers posts, légende et couverture seulement
+([ADR 0018](docs/adr/0018-instagram-profile-as-one-source.md)).
 
 La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle

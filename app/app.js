@@ -1,6 +1,6 @@
 import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, isVideo, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeSearch, drag, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -24,6 +24,7 @@ const FILTERS = {
   Vidéos: isVideo,
   Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
   'Pages web': (entry) => kindOf(entry) === 'page',
+  Profils: (entry) => kindOf(entry) === 'profile',
   Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described,
@@ -562,12 +563,14 @@ const themeField = (entry) => {
 };
 
 const cover = (entry) => {
-  const media = source.media(entry);
+  const isProfile = kindOf(entry) === 'profile';
+  // L'image d'un compte ne s'agrandit pas : elle mène à son profil.
+  const media = isProfile ? [] : source.media(entry);
   const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
   const content = [
     thumbnail(entry, 28),
     video && h('span', { class: 'play' }, compact.matches ? icon('play', 22) : icon(media.length ? 'play' : 'external', 14)),
-    entry.media.length > 1 && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
+    entry.media.length > 1 && !isProfile && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
   ];
   if (media.length) {
     return h('button', { class: 'cover', type: 'button', 'aria-label': video ? 'Lire la vidéo' : "Agrandir l'image", onclick: () => view(entry, media) }, content);
@@ -578,8 +581,79 @@ const cover = (entry) => {
     : h('div', { class: 'cover' }, content);
 };
 
+/* Profil : ses derniers posts, à garder un par un */
+
+const POST_KINDS = { reel: 'Reel', carousel: 'Carrousel', image: 'Photo' };
+
+const keepButton = (post) => {
+  const send = source.state.sends.find(({ entry_id: id }) => id === post.id);
+  if (SEND_STATES[send?.state]) return h('span', { class: 'pill', role: 'status' }, progress(SEND_STATES[send.state][1]), 'En cours');
+  const again = send?.state === 'failed';
+  const button = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      'data-id': `keep-${post.id}`,
+      onclick: async () => {
+        button.disabled = true;
+        try {
+          await (again ? source.retry(send) : source.send(post.url));
+          toast('Post envoyé, sa fiche arrive');
+        } catch (error) {
+          button.disabled = false;
+          toast(`Pas envoyé : ${error.message}`, { failed: true });
+        }
+      },
+    },
+    icon(again ? 'retry' : 'plus', 13),
+    again ? 'Relancer' : 'Garder',
+  );
+  return button;
+};
+
+const postTile = (profile, post) => {
+  const kept = source.state.entries.find(({ id }) => id === post.id);
+  const name = postName(post) ?? `${POST_KINDS[post.kind] ?? 'Post'} sans légende`;
+  const picture = post.cover ? h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'thumb missing' }, icon('image', 20));
+  if (post.cover) source.cover(profile, post).then((url) => url && picture.setAttribute('src', url));
+  return h(
+    'li',
+    {},
+    h(
+      'a',
+      { href: webLink(post.url), target: '_blank', rel: 'noreferrer', title: name },
+      picture,
+      post.kind === 'reel' && h('span', { class: 'play' }, icon('play', 12)),
+      h('span', { class: 'said' }, name),
+      h('span', { class: 'meta' }, joined(POST_KINDS[post.kind], post.published_at && day.format(post.published_at * 1000))),
+    ),
+    kept ? h('a', { class: 'pill on', href: entryLink(kept) }, icon('check', 13), 'Gardé') : keepButton(post),
+  );
+};
+
+const samePerson = (left, right) => left.handle && left.handle.replace(/^@/, '').toLowerCase() === right.handle?.replace(/^@/, '').toLowerCase();
+
+const profilePosts = (profile) => {
+  if (kindOf(profile) !== 'profile') return null;
+  const shown = new Set(profile.posts.map(({ id }) => id));
+  const others = source.state.entries.filter((entry) => entry.platform === 'instagram' && kindOf(entry) === 'reel' && samePerson(entry, profile) && !shown.has(entry.id));
+  return [
+    profile.posts.length > 0 && block(`Derniers posts au ${day.format(profile.captured_at * 1000)}`, h('ul', { class: 'posts' }, profile.posts.map((post) => postTile(profile, post)))),
+    others.length > 0 &&
+      block('Ses autres posts dans ta bibliothèque', h('ul', { class: 'kept' }, others.map((entry) => h('li', {}, h('a', { href: entryLink(entry) }, thumbnail(entry), h('span', {}, entry.title)))))),
+  ];
+};
+
+// Sous un post, le nom du compte mène à son profil s'il est gardé.
+const byline = (entry) => {
+  const profile = kindOf(entry) === 'reel' && entry.platform === 'instagram' && source.state.entries.find((other) => kindOf(other) === 'profile' && samePerson(entry, other));
+  return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`);
+};
+
 const card = (entry) => {
   const link = webLink(entry.url);
+  const names = headings(entry);
   return h(
     'article',
     { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
@@ -591,19 +665,20 @@ const card = (entry) => {
         'div',
         {},
         h('h2', {}, entry.title),
-        h('p', { class: 'muted' }, joined(author(entry), length(entry.duration_secs))),
+        byline(entry),
         themeField(entry),
         link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
       ),
     ),
     h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link'])),
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
-    entry.points.length > 0 && block('À retenir', h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
-    entry.visual && block("À l'écran", h('p', {}, entry.visual)),
+    entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
+    entry.visual && block(names.visual, h('p', {}, entry.visual)),
+    profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
     longText(transcriptTitle(entry), entry.transcript),
-    longText('Légende', entry.caption),
+    longText(names.caption, entry.caption),
     longText('Texte', entry.text),
     longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
     noteField(entry),
@@ -857,7 +932,7 @@ const aloneFinder = () => {
 /* Inspirations */
 
 const inspirations = () => {
-  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail);
+  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail && kindOf(entry) !== 'profile');
   const categories = ['Tout', ...INSPIRING.filter((theme) => inspiring.some((entry) => entry.theme === theme))];
   if (!categories.includes(ui.category)) ui.category = 'Tout';
   const shown = inspiring.filter((entry) => ui.category === 'Tout' || entry.theme === ui.category);

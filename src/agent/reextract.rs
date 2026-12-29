@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use super::publication::StagedCapture;
 use super::{
     Acquisition, AcquisitionResult, Job, JobOperation, Manifest, PreparedCapture, captures_dir,
-    create_job, has_missing_capability, knowledge_social_identity, normalize_policy, now_secs,
-    policy_for, read_json, sha256_file, social_capture, validate_id,
+    create_job, has_missing_capability, instagram_profile, knowledge_social_identity,
+    normalize_policy, now_secs, policy_for, read_json, sha256_file, social_capture, validate_id,
 };
 
 const CAPTION: &str = "extraction-caption";
@@ -37,6 +37,9 @@ fn parent_manifest(capture_id: &str) -> Result<Manifest> {
     let manifest: Manifest = read_json(&captures_dir()?.join(capture_id).join("manifest.json"))?;
     if knowledge_social_identity(&manifest).is_none() {
         bail!("capture reextract only supports a social Capture");
+    }
+    if instagram_profile::is_profile(&manifest) {
+        bail!("an Instagram profile has no video to reextract");
     }
     Ok(manifest)
 }

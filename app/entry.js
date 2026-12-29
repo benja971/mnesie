@@ -4,6 +4,7 @@ export const KINDS = {
   page: { icon: 'page', open: 'Ouvrir la page' },
   pdf: { icon: 'document', name: 'PDF' },
   text: { icon: 'document', name: 'Texte' },
+  profile: { icon: 'person', name: 'Profil', open: 'Voir sur Instagram' },
 };
 export const ORIGINS = {
   summary: 'Résumé',
@@ -28,11 +29,14 @@ export const length = (seconds) => {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
 
-export const kindOf = (entry) => entry.kind ?? (entry.platform ? 'reel' : 'page');
+// Le PC annonce un profil comme un reel, que les anciennes apps savent montrer. Une nature
+// inconnue vient d'un PC plus récent.
+export const kindOf = (entry) => (entry.posts ? 'profile' : KINDS[entry.kind] ? entry.kind : entry.platform || entry.kind ? 'reel' : 'page');
 export const isVideo = (entry) => entry.media.some(({ mime }) => mime.startsWith('video/'));
 const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
 export const author = (entry) => {
   const kind = kindOf(entry);
+  if (kind === 'profile') return `Profil @${entry.handle}`;
   if (kind === 'page') return entry.author ?? siteOf(entry) ?? 'Page web';
   if (kind !== 'reel') return joined(KINDS[kind].name, entry.page_count && plural(entry.page_count, 'page'), entry.file_name !== entry.title && entry.file_name);
   return entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu');
@@ -53,21 +57,37 @@ const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long', year:
 
 const nature = (entry) => {
   const kind = kindOf(entry);
+  if (kind === 'profile') return `Profil Instagram @${entry.handle}`;
   if (kind === 'page') return joined('Page web', siteOf(entry), entry.author);
   if (kind !== 'reel') return author(entry);
   return `${isVideo(entry) ? 'Reel' : 'Post'} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 
+// « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
+const CALL = /^comment(?:e[rz]?|)\s.{0,20}["“”«]/i;
+
+/** Ce qui nomme un post d'un profil : sa première ligne utile. */
+export const postName = ({ caption }) => {
+  const lines = caption.split('\n').map((line) => line.trim()).filter(Boolean);
+  return lines.find((line) => !CALL.test(line) && !line.startsWith('#')) ?? lines[0] ?? null;
+};
+
+/** Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier. */
+export const headings = (entry) =>
+  kindOf(entry) === 'profile' ? { points: 'Sujets récurrents', visual: 'Style', caption: 'Bio' } : { points: 'À retenir', visual: "À l'écran", caption: 'Légende' };
+
 const describe = (entry) => {
+  const names = headings(entry);
   const link = webLink(entry.url);
   const parts = [
     ['Pourquoi je le garde', entry.note],
     ['Résumé', entry.summary],
-    ['À retenir', entry.points.map((point) => `- ${point}`).join('\n')],
-    ["À l'écran", entry.visual],
+    [names.points, entry.points.map((point) => `- ${point}`).join('\n')],
+    [names.visual, entry.visual],
     ['Outils cités', entry.tools],
     [transcriptTitle(entry), entry.transcript],
-    ['Légende', entry.caption],
+    [names.caption, entry.caption],
+    ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],
   ];
   return [

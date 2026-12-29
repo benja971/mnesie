@@ -79,6 +79,7 @@ export const openLaptop = () => {
     thumbnail: async (entry) => (entry.has_thumbnail ? `/api/thumbnails/${entry.capture_id}` : null),
     media: (entry) =>
       entry.media.map(({ artifact_id: id, mime }) => ({ mime, url: `/api/media/${entry.capture_id}/${id}` })),
+    cover: async (entry, post) => (post.cover ? `/api/media/${entry.capture_id}/${post.cover}` : null),
     annotate: async (entry, change) => {
       await write('PUT', `/api/entries/${entry.id}`, change);
       readAt = 0;

@@ -13,6 +13,11 @@ artefacts, capacités et provenance.
 **Source**:
 Le fichier local ou Locator web demandé à `scriptor capture`.
 
+**Profil Instagram**:
+Une Source qui désigne un compte Instagram et non une publication. Sa Capture
+contient sa bio et ses derniers posts, sans leurs vidéos. Un de ces posts n'a sa
+Fiche que s'il fait l'objet de son propre Envoi.
+
 **Artefact**:
 Le fichier immuable publié par une Capture ou un Dérivé, identifié par son
 hash et, lorsqu’il existe, son Locator. Une Preuve et une Extraction sont des
