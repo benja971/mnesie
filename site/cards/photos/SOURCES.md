@@ -51,7 +51,7 @@ Recadrage : largeur x hauteur + décalage x + décalage y, en pixels dans l'imag
 - Licence : CC0 1.0
 - Recadrage : 1900x1068+636+1234 dans 5472x3648
 
-## piscine.webp
+## mer.webp
 
 - Titre : Rick's Cafe, Negril, Jamaica (Unsplash).jpg
 - Auteur : Simson Petrol simson_petrol
@@ -67,7 +67,7 @@ Recadrage : largeur x hauteur + décalage x + décalage y, en pixels dans l'imag
 - Licence : CC0 1.0
 - Recadrage : 1440x2560+2390+0 dans 3840x2560
 
-## queue.webp
+## bois.webp
 
 - Titre : Woodworker in a workshop (Unsplash).jpg
 - Auteur : Ian Schneider goian
