@@ -1,5 +1,5 @@
 {
-  description = "scriptor capture development shell";
+  description = "Scriptor : retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
