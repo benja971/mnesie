@@ -497,6 +497,7 @@ const card = (entry) => {
     longText('Transcription', entry.transcript),
     longText('Légende', entry.caption),
     longText('Texte', entry.text),
+    longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
     noteField(entry),
   );
 };

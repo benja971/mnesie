@@ -55,6 +55,113 @@ pub fn extract_frames_limited(
     extract_frames_with_budget(input, tmp_dir, frames_dir, params, &path_env, Some(budget))
 }
 
+/// Images qu'un modèle regarde et où le texte est lu. Au-delà, une vidéo se répète.
+pub const MAX_READ_IMAGES: usize = 16;
+
+/// Rend les positions d'au plus `limit` images, d'après leur identifiant d'Artefact et
+/// leur instant : au moins une par média tant que la limite le
+/// permet, puis des instants réguliers de chaque vidéo, début et fin compris.
+pub fn sampled(images: &[(&str, Option<f64>)], limit: usize) -> Vec<usize> {
+    if images.len() <= limit {
+        return (0..images.len()).collect();
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (index, (image, _)) in images.iter().enumerate() {
+        match groups.last_mut() {
+            Some(group)
+                if group
+                    .first()
+                    .and_then(|first| images.get(*first))
+                    .is_some_and(|(first, _)| media_id(first) == media_id(image)) =>
+            {
+                group.push(index);
+            }
+            _ => groups.push(vec![index]),
+        }
+    }
+    let mut kept = if groups.len() > limit {
+        spread(
+            &(0_u32..)
+                .map(f64::from)
+                .take(groups.len())
+                .collect::<Vec<_>>(),
+            limit,
+        )
+        .into_iter()
+        .filter_map(|group| groups.get(group)?.first().copied())
+        .collect::<Vec<_>>()
+    } else {
+        let mut quotas = vec![0_usize; groups.len()];
+        for _ in 0..limit {
+            // `min_by_key` rend le premier à égalité : les médias se servent à tour de rôle.
+            if let Some((quota, _)) = quotas
+                .iter_mut()
+                .zip(&groups)
+                .filter(|(quota, group)| **quota < group.len())
+                .min_by_key(|(quota, _)| **quota)
+            {
+                *quota = quota.saturating_add(1);
+            }
+        }
+        groups
+            .iter()
+            .zip(quotas)
+            .flat_map(|(group, quota)| {
+                let times = group
+                    .iter()
+                    .zip(0_u32..)
+                    .map(|(index, rank)| {
+                        images
+                            .get(*index)
+                            .and_then(|(_, time)| *time)
+                            .unwrap_or_else(|| f64::from(rank))
+                    })
+                    .collect::<Vec<_>>();
+                spread(&times, quota)
+                    .into_iter()
+                    .filter_map(|position| group.get(position).copied())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    kept.sort_unstable();
+    kept
+}
+
+/// Positions des `count` instants les plus proches de cibles régulières entre
+/// le premier et le dernier. Un seul instant : celui du milieu.
+fn spread(times: &[f64], count: usize) -> Vec<usize> {
+    let (Some(first), Some(last)) = (times.first(), times.last()) else {
+        return Vec::new();
+    };
+    let steps = u32::try_from(count.saturating_sub(1)).unwrap_or(u32::MAX);
+    let mut chosen: Vec<usize> = Vec::new();
+    for rank in (0..=steps).take(count) {
+        let share = if steps == 0 {
+            0.5
+        } else {
+            f64::from(rank) / f64::from(steps)
+        };
+        let target = (last - first).mul_add(share, *first);
+        let nearest = times
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !chosen.contains(position))
+            .min_by(|(_, left), (_, right)| {
+                (*left - target).abs().total_cmp(&(*right - target).abs())
+            });
+        chosen.extend(nearest.map(|(position, _)| position));
+    }
+    chosen
+}
+
+/// Média d'origine : `media-2`, ou `extraction-media-2` pour ses Frames.
+pub fn media_id(artifact_id: &str) -> &str {
+    artifact_id
+        .split_once("-frame-")
+        .map_or(artifact_id, |(media, _)| media)
+}
+
 #[cfg(test)]
 fn extract_frames_with_path(
     input: &Path,
@@ -477,8 +584,9 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ExtractedFrame, FrameExtractionParams, extract_frames_with_path, interval_secs,
-        is_near_uniform_color, merge_and_write, parse_showinfo_timestamps, parse_signalstat,
+        ExtractedFrame, FrameExtractionParams, MAX_READ_IMAGES, extract_frames_with_path,
+        interval_secs, is_near_uniform_color, media_id, merge_and_write, parse_showinfo_timestamps,
+        parse_signalstat, sampled,
     };
     use crate::fake_binary::write_executable;
     use crate::resource::ResourceBudget;
@@ -944,5 +1052,85 @@ exit 1
         assert!(near(Some(48.0), 3.0));
         assert!(near(Some(600.0), 10.0));
         assert!(near(None, 10.0));
+    }
+
+    type Frame = (String, Option<f64>);
+
+    fn frame(media: u32, index: usize, secs: f64) -> Frame {
+        (
+            format!("extraction-media-{media}-frame-{index:04}"),
+            Some(secs),
+        )
+    }
+
+    fn read(images: &[Frame]) -> Vec<Frame> {
+        let shots = images
+            .iter()
+            .map(|(id, time)| (id.as_str(), *time))
+            .collect::<Vec<_>>();
+        sampled(&shots, MAX_READ_IMAGES)
+            .into_iter()
+            .filter_map(|position| images.get(position).cloned())
+            .collect()
+    }
+
+    fn times(images: &[Frame]) -> Vec<f64> {
+        images.iter().filter_map(|(_, time)| *time).collect()
+    }
+
+    #[test]
+    fn a_burst_does_not_hide_the_rest_of_the_video() {
+        let burst = (0_u32..40).map(|rank| f64::from(rank).mul_add(0.05, 10.0));
+        let regular = (0_u32..10).map(|rank| f64::from(rank) * 10.0);
+        let mut instants = burst.chain(regular).collect::<Vec<_>>();
+        instants.sort_by(f64::total_cmp);
+        let inputs = instants
+            .iter()
+            .enumerate()
+            .map(|(index, secs)| frame(0, index, *secs))
+            .collect::<Vec<_>>();
+        let kept = times(&read(&inputs));
+
+        assert_eq!(kept.len(), MAX_READ_IMAGES);
+        assert!(kept.is_sorted());
+        for tens in 0_u32..10 {
+            let secs = f64::from(tens) * 10.0;
+            assert!(
+                kept.iter().any(|kept| (kept - secs).abs() < 1.0),
+                "{secs} s is missing from {kept:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_clip_keeps_an_image_next_to_a_long_one() {
+        let mut inputs = (0_u32..60)
+            .zip(0..)
+            .map(|(secs, index)| frame(0, index, f64::from(secs)))
+            .collect::<Vec<_>>();
+        inputs.extend((1..9).map(|media| frame(media, 0, 0.0)));
+        let kept = read(&inputs);
+
+        assert_eq!(kept.len(), MAX_READ_IMAGES);
+        for media in 0..9 {
+            let id = format!("extraction-media-{media}");
+            assert!(kept.iter().any(|(image, _)| media_id(image) == id), "{id}");
+        }
+        assert_eq!(times(&kept).first(), Some(&0.0));
+        assert!(times(&kept).contains(&59.0));
+    }
+
+    #[test]
+    fn more_media_than_the_limit_are_spread_over_the_post() {
+        let inputs = (0..20)
+            .map(|media| frame(media, 0, 0.0))
+            .collect::<Vec<_>>();
+        let kept = read(&inputs);
+
+        assert_eq!(kept.len(), MAX_READ_IMAGES);
+        assert_eq!(
+            kept.last().map(|(image, _)| media_id(image)),
+            Some("extraction-media-19")
+        );
     }
 }

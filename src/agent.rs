@@ -570,7 +570,7 @@ struct Proof {
     order: Option<u32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Extraction {
     artifact_id: String,
     path: String,
@@ -2557,6 +2557,11 @@ impl Acquisition for LocalAcquisition<'_> {
                 &budget,
                 None,
             );
+            if let Err(error) =
+                enrich_image_ocr(self.job, capture.staging(), &mut manifest, &budget)
+            {
+                record_image_ocr_cancellation_failure(&mut manifest, &error);
+            }
         } else if is_document_source(self.source) {
             capture_local_document(
                 self.job,
@@ -2879,12 +2884,15 @@ fn ocr_image(
     Ok((extraction, provider))
 }
 
+/// Lit le texte des images fixes, puis celui des Frames choisies : lire toutes les
+/// Frames prend plusieurs minutes et répète le même texte.
 pub fn enrich_image_ocr(
     job: &Job,
     staging: &Path,
     manifest: &mut Manifest,
     budget: &ResourceBudget<'_>,
 ) -> Result<()> {
+    enrich_frame_ocr(staging, manifest, budget)?;
     let already_extracted = |artifact_id: &str| {
         manifest
             .extractions
@@ -2910,7 +2918,9 @@ pub fn enrich_image_ocr(
             .extractions
             .iter()
             .filter(|artifact| {
-                artifact.mime.starts_with("image/") && !already_extracted(&artifact.artifact_id)
+                artifact.mime.starts_with("image/")
+                    && frame_time(artifact).is_none()
+                    && !already_extracted(&artifact.artifact_id)
             })
             .map(|artifact| {
                 (
@@ -3166,9 +3176,6 @@ fn capture_local_media(
         &media_capability_name(media_order, "frames"),
         media_order,
     );
-    if let Err(error) = enrich_image_ocr(job, staging, manifest, budget) {
-        record_image_ocr_cancellation_failure(manifest, &error);
-    }
     cleanup_work_dir(&work_dir, manifest);
 }
 
@@ -3430,24 +3437,14 @@ fn capture_frames(
         Ok(frame_count) => {
             let destination = media_extraction_path(staging, "frames", media_order);
             if frame_count > 0 {
-                let frame_ocr_provider = frame_ocr_provider(manifest, budget, media_order);
-                let frame_ocr_succeeded = capture_frame_extractions(
+                capture_frame_extractions(
                     &frames_dir,
                     &destination,
                     manifest,
                     &frames_provider,
-                    frame_ocr_provider.as_ref(),
                     budget,
                     media_order,
                 )?;
-                if let Some(provider) = frame_ocr_provider.filter(|_| frame_ocr_succeeded) {
-                    manifest.capabilities.push(Capability {
-                        name: media_capability_name(media_order, "frame-ocr"),
-                        state: "succeeded".to_string(),
-                        provider,
-                        error: None,
-                    });
-                }
             }
             manifest.capabilities.push(Capability {
                 name: media_capability_name(media_order, "frames"),
@@ -3472,10 +3469,9 @@ fn capture_frame_extractions(
     destination: &Path,
     manifest: &mut Manifest,
     frames_provider: &Provider,
-    frame_ocr_provider: Option<&Provider>,
     budget: &ResourceBudget<'_>,
     media_order: Option<u32>,
-) -> Result<bool> {
+) -> Result<()> {
     budget.check()?;
     fs::create_dir_all(destination).with_context(|| {
         format!(
@@ -3489,7 +3485,6 @@ fn capture_frame_extractions(
         .collect::<std::io::Result<Vec<_>>>()
         .context("reading Frame paths")?;
     frames.sort();
-    let mut frame_ocr_succeeded = true;
     for (index, frame) in frames.iter().enumerate() {
         budget.check()?;
         let filename = frame.file_name().context("reading Frame filename")?;
@@ -3520,20 +3515,85 @@ fn capture_frame_extractions(
             extraction.proof_artifact_id = format!("media-{order}");
         }
         manifest.extractions.push(extraction);
-        if let Some(provider) = frame_ocr_provider {
-            frame_ocr_succeeded &= capture_frame_ocr(
-                &extraction_path,
-                destination,
-                index,
-                timestamp,
-                media_order,
-                provider,
-                manifest,
-                budget,
-            );
+    }
+    Ok(())
+}
+
+/// Instant d'une Frame. `None` pour les autres Extractions.
+fn frame_time(extraction: &Extraction) -> Option<f64> {
+    match &extraction.locator {
+        Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+        _ => None,
+    }
+}
+
+fn enrich_frame_ocr(
+    staging: &Path,
+    manifest: &mut Manifest,
+    budget: &ResourceBudget<'_>,
+) -> Result<()> {
+    let stills = std::iter::once(&manifest.proof)
+        .chain(&manifest.artifacts)
+        .filter(|artifact| artifact.mime.starts_with("image/"))
+        .map(|artifact| (artifact.artifact_id.as_str(), None));
+    let images = manifest
+        .extractions
+        .iter()
+        .filter(|extraction| extraction.mime.starts_with("image/"))
+        .collect::<Vec<_>>();
+    let shots = stills
+        .chain(
+            images
+                .iter()
+                .map(|image| (image.artifact_id.as_str(), frame_time(image))),
+        )
+        .collect::<Vec<_>>();
+    let chosen = frames::sampled(&shots, frames::MAX_READ_IMAGES)
+        .into_iter()
+        .filter_map(|position| shots.get(position))
+        .map(|(id, _)| *id)
+        .collect::<HashSet<_>>();
+    let mut by_media: BTreeMap<Option<u32>, Vec<Extraction>> = BTreeMap::new();
+    for frame in images {
+        if frame_time(frame).is_some() && chosen.contains(frame.artifact_id.as_str()) {
+            by_media
+                .entry(frame_media_order(&frame.artifact_id))
+                .or_default()
+                .push(frame.clone());
         }
     }
-    Ok(frame_ocr_succeeded)
+    for (media_order, frames) in by_media {
+        let Some(provider) = frame_ocr_provider(manifest, budget, media_order) else {
+            continue;
+        };
+        let mut succeeded = true;
+        for frame in &frames {
+            if budget.is_cancelled()? {
+                return Ok(());
+            }
+            succeeded &=
+                capture_frame_ocr(frame, staging, media_order, &provider, manifest, budget);
+        }
+        if succeeded {
+            manifest.capabilities.push(Capability {
+                name: media_capability_name(media_order, "frame-ocr"),
+                state: "succeeded".to_string(),
+                provider,
+                error: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `extraction-media-2-frame-0001` vient du média 2.
+fn frame_media_order(artifact_id: &str) -> Option<u32> {
+    artifact_id
+        .strip_prefix("extraction-media-")?
+        .split_once("-frame-")?
+        .0
+        .parse()
+        .ok()
 }
 
 fn frame_ocr_provider(
@@ -3563,12 +3623,9 @@ fn frame_ocr_provider(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capture_frame_ocr(
-    frame_path: &Path,
-    destination: &Path,
-    frame_index: usize,
-    timestamp: f64,
+    frame: &Extraction,
+    staging: &Path,
     media_order: Option<u32>,
     provider: &Provider,
     manifest: &mut Manifest,
@@ -3576,39 +3633,43 @@ fn capture_frame_ocr(
 ) -> bool {
     let result = (|| -> Result<()> {
         let mut command = Command::new("tesseract");
-        command.args([frame_path, Path::new("stdout"), Path::new("tsv")]);
+        command.args([
+            staging.join(&frame.path).as_path(),
+            Path::new("stdout"),
+            Path::new("tsv"),
+        ]);
         let output = budget.output(&mut command)?;
         provider_succeeded("tesseract", &output)?;
         let (text, regions) = parse_tesseract_tsv(&output.stdout)?;
-        let output_path = destination.join(format!("frame-{frame_index:04}.ocr.txt"));
+        let (_, index) = frame
+            .artifact_id
+            .rsplit_once('-')
+            .context("parsing Frame identifier")?;
+        let path = Path::new(&frame.path)
+            .with_file_name(format!("frame-{index}.ocr.txt"))
+            .to_string_lossy()
+            .into_owned();
+        let output_path = staging.join(&path);
         budget.check_disk_capacity(
             u64::try_from(text.len()).context("converting OCR output size")?,
         )?;
         fs::write(&output_path, text)
             .with_context(|| format!("writing Frame OCR Extraction {}", output_path.display()))?;
-        let artifact_id = media_order.map_or_else(
-            || format!("extraction-frame-{frame_index:04}-ocr"),
-            |order| format!("extraction-media-{order}-frame-{frame_index:04}-ocr"),
-        );
-        let path = media_order.map_or_else(
-            || format!("extractions/frames/frame-{frame_index:04}.ocr.txt"),
-            |order| format!("extractions/media-{order}/frames/frame-{frame_index:04}.ocr.txt"),
-        );
         let mut extraction = extraction(
-            &artifact_id,
+            &format!("{}-ocr", frame.artifact_id),
             &path,
             "text/plain; charset=utf-8",
             &output_path,
             Some(Locator::FrameRegions {
-                timestamps_secs: vec![timestamp],
+                timestamps_secs: frame_time(frame).into_iter().collect(),
                 regions,
             }),
             provider.clone(),
             budget,
         )?;
-        if let Some(order) = media_order {
-            extraction.proof_artifact_id = format!("media-{order}");
-        }
+        extraction
+            .proof_artifact_id
+            .clone_from(&frame.proof_artifact_id);
         manifest.extractions.push(extraction);
         Ok(())
     })();

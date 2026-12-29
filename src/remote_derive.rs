@@ -20,7 +20,6 @@ use crate::local_derive::{self, Cli, Input};
 /// Limite de l'API visée : quatre images par appel.
 const MAX_REQUEST_IMAGES: usize = 4;
 const TILES_PER_MOSAIC: usize = 4;
-const MAX_INPUT_IMAGES: usize = 16;
 const MAX_TEXT_CHARS: usize = 6_000;
 /// Un article est bien plus long qu'une légende.
 const MAX_PAGE_CHARS: usize = 20_000;
@@ -89,14 +88,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         .parent()
         .context("resolving Derive staging directory")?;
 
-    let images = sampled(
-        &request
-            .inputs
-            .iter()
-            .filter(|input| input.mime.starts_with("image/"))
-            .collect::<Vec<_>>(),
-        MAX_INPUT_IMAGES,
-    );
+    let images = local_derive::chosen_images(&request.inputs);
     let texts = request
         .inputs
         .iter()
@@ -106,7 +98,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                 && !local_derive::is_ocr(input)
         })
         .collect::<Vec<_>>();
-    let prompt = render_prompt(&texts)?;
+    let prompt = render_prompt(&texts, &card.screen)?;
     // ADR-0003 : le Dérivé conserve le prompt rendu, sans secret.
     fs::write(staging.join("prompt.txt"), &prompt).context("writing rendered prompt")?;
 
@@ -149,122 +141,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
     )
 }
 
-/// Garde au plus `limit` images : au moins une par média tant que la limite le
-/// permet, puis des instants réguliers de chaque vidéo, début et fin compris.
-fn sampled<'a>(images: &[&'a Input], limit: usize) -> Vec<&'a Input> {
-    if images.len() <= limit {
-        return images.to_vec();
-    }
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (index, image) in images.iter().enumerate() {
-        match groups.last_mut() {
-            Some(group)
-                if group
-                    .first()
-                    .and_then(|first| images.get(*first))
-                    .is_some_and(|first| media_id(first) == media_id(image)) =>
-            {
-                group.push(index);
-            }
-            _ => groups.push(vec![index]),
-        }
-    }
-    let mut kept = if groups.len() > limit {
-        spread(
-            &(0_u32..)
-                .map(f64::from)
-                .take(groups.len())
-                .collect::<Vec<_>>(),
-            limit,
-        )
-        .into_iter()
-        .filter_map(|group| groups.get(group)?.first().copied())
-        .collect::<Vec<_>>()
-    } else {
-        let mut quotas = vec![0_usize; groups.len()];
-        for _ in 0..limit {
-            // `min_by_key` rend le premier à égalité : les médias se servent à tour de rôle.
-            if let Some((quota, _)) = quotas
-                .iter_mut()
-                .zip(&groups)
-                .filter(|(quota, group)| **quota < group.len())
-                .min_by_key(|(quota, _)| **quota)
-            {
-                *quota = quota.saturating_add(1);
-            }
-        }
-        groups
-            .iter()
-            .zip(quotas)
-            .flat_map(|(group, quota)| {
-                let times = group
-                    .iter()
-                    .zip(0_u32..)
-                    .map(|(index, rank)| {
-                        images
-                            .get(*index)
-                            .and_then(|image| timestamp(image))
-                            .unwrap_or_else(|| f64::from(rank))
-                    })
-                    .collect::<Vec<_>>();
-                spread(&times, quota)
-                    .into_iter()
-                    .filter_map(|position| group.get(position).copied())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    };
-    kept.sort_unstable();
-    kept.into_iter()
-        .filter_map(|index| images.get(index).copied())
-        .collect()
-}
-
-/// Positions des `count` instants les plus proches de cibles régulières entre
-/// le premier et le dernier. Un seul instant : celui du milieu.
-fn spread(times: &[f64], count: usize) -> Vec<usize> {
-    let (Some(first), Some(last)) = (times.first(), times.last()) else {
-        return Vec::new();
-    };
-    let steps = u32::try_from(count.saturating_sub(1)).unwrap_or(u32::MAX);
-    let mut chosen: Vec<usize> = Vec::new();
-    for rank in (0..=steps).take(count) {
-        let share = if steps == 0 {
-            0.5
-        } else {
-            f64::from(rank) / f64::from(steps)
-        };
-        let target = (last - first).mul_add(share, *first);
-        let nearest = times
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| !chosen.contains(position))
-            .min_by(|(_, left), (_, right)| {
-                (*left - target).abs().total_cmp(&(*right - target).abs())
-            });
-        chosen.extend(nearest.map(|(position, _)| position));
-    }
-    chosen
-}
-
-/// Média d'origine : `media-2`, ou `extraction-media-2` pour ses Frames.
-fn media_id(image: &Input) -> &str {
-    let id = image
-        .reference
-        .get("artifact_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    id.split_once("-frame-").map_or(id, |(media, _)| media)
-}
-
-fn timestamp(image: &Input) -> Option<f64> {
-    image
-        .reference
-        .pointer("/locator/timestamps_secs/0")
-        .and_then(Value::as_f64)
-}
-
-fn render_prompt(texts: &[&Input]) -> Result<String> {
+fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
     let mut prompt = INSTRUCTIONS.to_string();
     for input in texts {
         let content = fs::read_to_string(&input.path)
@@ -284,6 +161,10 @@ fn render_prompt(texts: &[&Input]) -> Result<String> {
         prompt.push_str(title);
         prompt.push('\n');
         prompt.extend(content.chars().take(limit));
+    }
+    if !screen.is_empty() {
+        prompt.push_str("\n\n# Texte lu sur les images, avec des erreurs de lecture\n");
+        prompt.extend(screen.join("\n\n").chars().take(MAX_TEXT_CHARS));
     }
     Ok(prompt)
 }
@@ -542,86 +423,7 @@ fn described_statements(
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "un test doit échouer bruyamment")]
 mod tests {
-    use std::path::PathBuf;
-
-    use serde_json::json;
-
-    use super::{INSTRUCTIONS, Input, MAX_INPUT_IMAGES, media_id, sampled, timestamp};
-
-    fn frame(media: u32, index: usize, secs: f64) -> Input {
-        Input {
-            reference: json!({
-                "artifact_id": format!("extraction-media-{media}-frame-{index:04}"),
-                "locator": {"kind": "media_timestamp", "timestamps_secs": [secs]},
-            }),
-            path: PathBuf::new(),
-            mime: "image/jpeg".to_string(),
-        }
-    }
-
-    fn times(images: &[&Input]) -> Vec<f64> {
-        images.iter().filter_map(|image| timestamp(image)).collect()
-    }
-
-    #[test]
-    fn a_burst_does_not_hide_the_rest_of_the_video() {
-        let burst = (0_u32..40).map(|rank| f64::from(rank).mul_add(0.05, 10.0));
-        let regular = (0_u32..10).map(|rank| f64::from(rank) * 10.0);
-        let mut instants = burst.chain(regular).collect::<Vec<_>>();
-        instants.sort_by(f64::total_cmp);
-        let inputs = instants
-            .iter()
-            .enumerate()
-            .map(|(index, secs)| frame(0, index, *secs))
-            .collect::<Vec<_>>();
-        let kept = times(&sampled(
-            &inputs.iter().collect::<Vec<_>>(),
-            MAX_INPUT_IMAGES,
-        ));
-
-        assert_eq!(kept.len(), MAX_INPUT_IMAGES);
-        assert!(kept.is_sorted());
-        for tens in 0_u32..10 {
-            let secs = f64::from(tens) * 10.0;
-            assert!(
-                kept.iter().any(|kept| (kept - secs).abs() < 1.0),
-                "{secs} s is missing from {kept:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_clip_keeps_an_image_next_to_a_long_one() {
-        let mut inputs = (0_u32..60)
-            .zip(0..)
-            .map(|(secs, index)| frame(0, index, f64::from(secs)))
-            .collect::<Vec<_>>();
-        inputs.extend((1..9).map(|media| frame(media, 0, 0.0)));
-        let images = inputs.iter().collect::<Vec<_>>();
-        let kept = sampled(&images, MAX_INPUT_IMAGES);
-
-        assert_eq!(kept.len(), MAX_INPUT_IMAGES);
-        for media in 0..9 {
-            let id = format!("extraction-media-{media}");
-            assert!(kept.iter().any(|image| media_id(image) == id), "{id}");
-        }
-        assert_eq!(times(&kept).first(), Some(&0.0));
-        assert!(times(&kept).contains(&59.0));
-    }
-
-    #[test]
-    fn more_media_than_the_limit_are_spread_over_the_post() {
-        let inputs = (0..20)
-            .map(|media| frame(media, 0, 0.0))
-            .collect::<Vec<_>>();
-        let kept = sampled(&inputs.iter().collect::<Vec<_>>(), MAX_INPUT_IMAGES);
-
-        assert_eq!(kept.len(), MAX_INPUT_IMAGES);
-        assert_eq!(
-            kept.last().map(|image| media_id(image)),
-            Some("extraction-media-19")
-        );
-    }
+    use super::INSTRUCTIONS;
 
     #[test]
     fn instructions_describe_images_apart_from_the_caption() {
