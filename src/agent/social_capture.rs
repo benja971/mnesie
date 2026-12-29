@@ -485,7 +485,7 @@ fn acquire_linkedin(
     )))
 }
 
-fn enrich_video_extractions(
+pub(super) fn enrich_video_extractions(
     job: &Job,
     staging: &Path,
     manifest: &mut Manifest,

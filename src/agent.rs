@@ -41,6 +41,7 @@ mod error;
 mod library;
 mod mcp;
 mod publication;
+mod reextract;
 mod sends;
 mod serve;
 mod shared_file;
@@ -195,6 +196,10 @@ enum CaptureSubcommand {
         #[arg(long = "discovery")]
         discovery_ids: Vec<String>,
     },
+    /// Refait la transcription et les images depuis les médias conservés.
+    Reextract {
+        capture_id: String,
+    },
     #[command(alias = "get")]
     Inspect {
         capture_id: String,
@@ -348,6 +353,9 @@ enum JobOperation {
     Continue {
         parent_capture_id: String,
         discovery_ids: Vec<String>,
+    },
+    Reextract {
+        capture_id: String,
     },
     Derive {
         capture_id: String,
@@ -1214,6 +1222,9 @@ fn run_capture_command(command: CaptureCommand) -> Result<()> {
             capture_id,
             discovery_ids,
         }) => continue_capture(&capture_id, &discovery_ids, command.policy.as_deref()),
+        Some(CaptureSubcommand::Reextract { capture_id }) => {
+            reextract::enqueue(&capture_id, command.policy.as_deref())
+        }
         Some(CaptureSubcommand::Inspect { capture_id }) => inspect_capture(&capture_id),
         Some(CaptureSubcommand::List { cursor, limit }) => list_captures(cursor.as_deref(), limit),
         Some(CaptureSubcommand::Search {
@@ -2181,7 +2192,10 @@ impl JobOperation {
     fn discovery_ids(&self) -> &[String] {
         match self {
             Self::Continue { discovery_ids, .. } => discovery_ids,
-            Self::Capture { .. } | Self::Derive { .. } | Self::KnowledgeBatch { .. } => &[],
+            Self::Capture { .. }
+            | Self::Reextract { .. }
+            | Self::Derive { .. }
+            | Self::KnowledgeBatch { .. } => &[],
         }
     }
 }
@@ -2266,6 +2280,9 @@ fn append_discovery_event(
 }
 
 fn publish_capture(job: &Job) -> Result<Publication> {
+    if let JobOperation::Reextract { capture_id } = &job.operation {
+        return publication::publish(job, &reextract::Reextraction::new(job, capture_id)?);
+    }
     match admission::admit_job(job)? {
         admission::Source::Local(source) => publication::publish(
             job,
@@ -2319,6 +2336,7 @@ const fn selected_renderer(job: &Job) -> Option<WebRenderer> {
     match job.operation {
         JobOperation::Capture { renderer } => renderer,
         JobOperation::Continue { .. }
+        | JobOperation::Reextract { .. }
         | JobOperation::Derive { .. }
         | JobOperation::KnowledgeBatch { .. } => None,
     }
@@ -4790,9 +4808,12 @@ fn knowledge_source_identity(manifest: &Manifest) -> String {
 
 fn knowledge_supersession_key(manifest: &Manifest, source_identity: &str) -> Result<String> {
     let mut proof_hashes = if knowledge_social_identity(manifest).is_some() {
+        // La légende est une preuve de contenu ; la transcription et l'OCR
+        // dépendent du Provider et ne créent pas un nouvel État observé.
         manifest
             .extractions
             .iter()
+            .filter(|extraction| extraction.artifact_id == "extraction-caption")
             .map(|extraction| extraction.sha256.clone())
             .collect()
     } else {
@@ -5787,7 +5808,9 @@ fn append_job_event(job_id: &str, event: &str) -> Result<()> {
     )
 }
 
+/// La version la plus récente : une réextraction remplace les précédentes.
 fn find_capture_by_source_hash(source_hash: &str) -> Result<Option<String>> {
+    let mut latest: Option<(u64, String)> = None;
     for entry in fs::read_dir(captures_dir()?).context("listing Captures")? {
         let entry = entry.context("reading Capture directory entry")?;
         if !entry
@@ -5802,11 +5825,15 @@ fn find_capture_by_source_hash(source_hash: &str) -> Result<Option<String>> {
             continue;
         }
         let manifest: Manifest = read_json(&manifest_path)?;
-        if manifest.source.sha256 == source_hash {
-            return Ok(Some(manifest.capture_id));
+        if manifest.source.sha256 == source_hash
+            && latest
+                .as_ref()
+                .is_none_or(|(version, _)| manifest.capture_version > *version)
+        {
+            latest = Some((manifest.capture_version, manifest.capture_id));
         }
     }
-    Ok(None)
+    Ok(latest.map(|(_, capture_id)| capture_id))
 }
 
 fn next_capture_version(source_hash: &str) -> Result<u64> {

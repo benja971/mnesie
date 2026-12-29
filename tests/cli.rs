@@ -1852,6 +1852,139 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
     assert_eq!(search["captures"][0]["capture_id"], capture_id);
 }
 
+fn directory_hashes(directory: &Path) -> Vec<(PathBuf, String)> {
+    let mut hashes = Vec::new();
+    for entry in fs::read_dir(directory).expect("lecture de la Capture") {
+        let path = entry.expect("entrée de la Capture").path();
+        if path.is_dir() {
+            hashes.extend(directory_hashes(&path));
+        } else {
+            let content = fs::read(&path).expect("lecture d'un fichier de la Capture");
+            hashes.push((path, format!("{:x}", Sha256::digest(content))));
+        }
+    }
+    hashes.sort();
+    hashes
+}
+
+#[test]
+fn reextract_replaces_the_card_of_a_social_video_without_network() {
+    let env = TestEnv::new("reextract-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    let run = |arguments: &[&str]| -> Value {
+        serde_json::from_slice(
+            &env.command()
+                .args(arguments)
+                .assert()
+                .success()
+                .get_output()
+                .stdout,
+        )
+        .expect("réponse JSON valide")
+    };
+    let finish = |created: &Value| {
+        let job = wait_for_agent_job(
+            &env,
+            created["job"]["job_id"]
+                .as_str()
+                .expect("identifiant de Job"),
+        );
+        assert_eq!(job["state"], "succeeded", "{job}");
+        job["capture_id"]
+            .as_str()
+            .expect("identifiant de Capture")
+            .to_string()
+    };
+    let publish = |capture_id: &str, text: &str| {
+        let capture = inspect_agent_capture(&env, capture_id);
+        let reference = artifact_reference(capture_id, &capture, "proof-instagram-metadata");
+        publish_knowledge_card_from_reference(
+            &env,
+            capture_id,
+            &reference,
+            &[knowledge_statement("post", "observation", text, &reference)],
+        );
+    };
+    let url = "https://www.instagram.com/reel/video-1/";
+    let first_id = finish(&run(&["capture", url, "--policy", "safe-web@1"]));
+    publish(&first_id, "Fiche needle tronquée.");
+    let first_dir = env.xdg_data.join("scriptor/v2/captures").join(&first_id);
+    let before = directory_hashes(&first_dir);
+
+    // Aucun accès à Instagram : les médias conservés suffisent.
+    env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
+    env.install_binary("scriptor-binary-acquirer", "#!/bin/sh\nexit 99\n");
+    env.install_binary(
+        "whisper-cli",
+        &FAKE_WHISPER_CLI.replace("faux contenu transcrit", "paroles enfin complètes"),
+    );
+    let second_id = finish(&run(&[
+        "capture",
+        "reextract",
+        &first_id,
+        "--policy",
+        "safe-local@1",
+    ]));
+    assert_ne!(first_id, second_id);
+    assert_eq!(directory_hashes(&first_dir), before);
+
+    let first = inspect_agent_capture(&env, &first_id);
+    let second = inspect_agent_capture(&env, &second_id);
+    assert_eq!(second["manifest"]["capture_version"], 2);
+    for kept in ["source", "proof", "artifacts", "remote_provenance"] {
+        assert_eq!(second["manifest"][kept], first["manifest"][kept], "{kept}");
+    }
+    let names = |capture: &Value| {
+        let mut names = capture["manifest"]["capabilities"]
+            .as_array()
+            .expect("capacités")
+            .iter()
+            .map(|capability| capability["name"].to_string())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&second), names(&first));
+    let found = run(&["capture", "search", "paroles enfin complètes"]);
+    assert_eq!(found["captures"][0]["capture_id"], second_id);
+
+    // Les Fiches sont datées à la seconde.
+    std::thread::sleep(Duration::from_millis(1100));
+    publish(&second_id, "Fiche needle complète.");
+    let active = run(&["knowledge", "search", "tronquée"]);
+    assert_eq!(active["results"].as_array().map(Vec::len), Some(0));
+    let results = search_knowledge(&env, "needle complète");
+    assert_eq!(results[0]["reference"]["capture_id"], second_id);
+
+    // Un nouveau partage du même post réutilise la version la plus récente.
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    assert_eq!(
+        finish(&run(&["capture", url, "--policy", "safe-web@1"])),
+        second_id
+    );
+}
+
+#[test]
+fn reextract_refuses_a_capture_that_is_not_social() {
+    let env = TestEnv::new("reextract-text");
+    let capture_id = create_text_capture(&env);
+    env.command()
+        .args([
+            "capture",
+            "reextract",
+            &capture_id,
+            "--policy",
+            "safe-local@1",
+        ])
+        .assert()
+        .stdout(predicate::str::contains("only supports a social Capture"));
+}
+
 #[test]
 fn capture_linkedin_photo_preserves_caption_and_media_without_renderer() {
     let env = TestEnv::new("linkedin-photo");
