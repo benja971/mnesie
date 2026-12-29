@@ -10,10 +10,10 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
 use super::{
-    KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, ReadRequest,
-    RemoteProvenance, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
-    find_knowledge, is_text_mime, knowledge_card_records, knowledge_source_identity, read_json,
-    read_text_artifact, validate_id, validate_page_limit,
+    KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
+    RemoteProvenance, Why, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
+    entries, find_knowledge, is_described, is_text_mime, knowledge_card_records,
+    knowledge_source_identity, read_json, read_text_artifact, validate_id, validate_page_limit,
 };
 
 #[derive(Serialize, JsonSchema)]
@@ -45,6 +45,7 @@ pub(super) struct SearchResult {
     pub kind: String,
     /// The statement of the record that contains the most searched words.
     pub text: String,
+    pub why: Why,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -66,6 +67,9 @@ pub(super) struct Record {
     pub account_handle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<String>,
+    /// What the user wrote about the post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// What the record says about the post. Empty when the post was never described.
     pub statements: Vec<Statement>,
     /// Full texts of the post, to read with `read_text`.
@@ -106,25 +110,27 @@ pub(super) struct TextContent {
 /// Cherche dans les Fiches et retourne une page de Résultats, un par Source.
 pub(super) fn search(query: &str, offset: usize, limit: usize) -> Result<SearchResults> {
     validate_page_limit(limit)?;
-    let candidates = find_knowledge(query)?.candidates;
-    let total = candidates.len();
+    let matches = find_knowledge(query)?.matches;
+    let total = matches.len();
     let next_offset = Some(offset.saturating_add(limit)).filter(|next| *next < total);
     Ok(SearchResults {
         total,
-        results: candidates
+        results: matches
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|candidate| {
-                let labels = card(&candidate.result.reference)?.knowledge_core;
+            .map(|found| {
+                let RankedResult { result, why } = found.ranked;
+                let labels = card(&result.reference)?.knowledge_core;
                 Ok(SearchResult {
-                    capture_id: candidate.result.reference.capture_id,
+                    capture_id: result.reference.capture_id,
                     title: labels.title,
                     theme: labels.theme,
-                    source: candidate.result.source.locator,
-                    published_at: candidate.remote_published_at,
-                    kind: candidate.result.kind,
-                    text: candidate.result.text,
+                    source: result.source.locator,
+                    published_at: found.published_at,
+                    kind: result.kind,
+                    text: result.text,
+                    why,
                 })
             })
             .collect::<Result<_>>()?,
@@ -151,9 +157,7 @@ fn manifest(capture_id: &str) -> Result<Manifest> {
 /// Une recapture sans média ne doit pas cacher la description d'une ancienne.
 pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, String) {
     (
-        card.statements
-            .iter()
-            .any(|statement| statement.id == "description-resume"),
+        is_described(&card.statements),
         card.capture_published_at,
         card.derivative.created_at,
         card.derivative.reference.artifact_id.clone(),
@@ -180,6 +184,7 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
         .filter(|id| seen.insert(id.clone()))
         .collect();
     Ok(Record {
+        note: entries::note(&identity)?,
         title: latest.title.clone(),
         theme: latest.theme.clone(),
         ..describe(manifest(&latest_id)?, statements(latest), others)
@@ -228,6 +233,7 @@ fn describe(
         author: from_remote(|remote| &remote.author),
         account_handle: from_remote(|remote| &remote.account_handle),
         published_at: from_remote(|remote| &remote.published_at),
+        note: None,
         statements,
         texts,
         other_capture_ids,

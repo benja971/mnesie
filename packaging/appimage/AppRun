@@ -3,8 +3,7 @@
 #   sans argument     ouvre la fenêtre, avec le service local
 #   --install         ajoute Scriptor au lanceur d'applications et la commande `scriptor`
 #   --uninstall       retire ce que --install a posé, sans toucher à la bibliothèque
-#   --download-model  télécharge le Modèle de transcription
-#   autre             commande `scriptor`
+#   autre             commande `scriptor`, dont --download-model
 set -eu
 
 app=${APPDIR:-$(dirname "$(readlink -f "$0")")}
@@ -13,9 +12,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 command=$HOME/.local/bin/scriptor
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-model=$data/scriptor/models/ggml-small.bin
-model_url=https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
-model_sha256=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
+model=$data/scriptor/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
 
 fail() {
   echo "scriptor : $1" >&2
@@ -65,7 +62,7 @@ install_app() {
     *":$HOME/.local/bin:"*) ;;
     *) echo "Pour la commande scriptor, ajoute ~/.local/bin à ton PATH." ;;
   esac
-  [ -e "$model" ] || echo "Pour transcrire les vidéos (488 Mo à télécharger) : $command --download-model"
+  [ -e "$model" ] || echo "Pour transcrire les vidéos (669 Mo à télécharger) : $command --download-model"
 }
 
 uninstall_app() {
@@ -78,26 +75,9 @@ uninstall_app() {
   echo "Scriptor est désinstallé. Ta bibliothèque reste dans $data/scriptor."
 }
 
-download_model() {
-  if [ -e "$model" ]; then
-    echo "Le Modèle est déjà là : $model"
-    return
-  fi
-  mkdir -p "$(dirname "$model")"
-  "$app/bin/curl" --fail --location --continue-at - --output "$model.part" "$model_url" ||
-    fail "téléchargement interrompu. Relance la même commande pour le reprendre."
-  if ! echo "$model_sha256  $model.part" | sha256sum --check --status; then
-    unlink "$model.part"
-    fail "le fichier reçu est abîmé. Relance la même commande."
-  fi
-  mv "$model.part" "$model"
-  echo "Modèle prêt : $model"
-}
-
 case ${1:-} in
   "") open_window ;;
   --install) install_app ;;
   --uninstall) uninstall_app ;;
-  --download-model) download_model ;;
   *) exec "$app/bin/scriptor" "$@" ;;
 esac

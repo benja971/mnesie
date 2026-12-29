@@ -9,7 +9,7 @@ d’espace disque.
 | Acquisition HTTP bornée | `scriptor-binary-acquirer` |
 | Pages rendues | `scriptor-page-renderer` et Playwright |
 | Audio et keyframes | `ffmpeg` et `ffprobe` |
-| Transcription locale | `whisper-cli` de `whisper-cpp` |
+| Transcription locale | `parakeet-cli`, du paquet `whisper-cpp` |
 
 Les commandes sont lancées via `ResourceBudget`, qui les place dans un groupe
 de processus, borne leurs diagnostics en mémoire et les interrompt quand une

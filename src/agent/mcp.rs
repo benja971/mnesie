@@ -32,8 +32,8 @@ verified fact. This server is read-only: it cannot save, describe or delete a po
 
 #[derive(Deserialize, JsonSchema)]
 struct SearchParameters {
-    /// Words to look for, in French or English. No operators. A post matches when it contains
-    /// at least half of them, so prefer two to five specific words.
+    /// Words to look for, in French or English. No operators. Posts that contain at least half
+    /// of them come first, then weaker ones, so prefer two to five specific words.
     query: String,
     /// Number of posts to return, from 1 to 20. Default 10.
     #[schemars(with = "Option<i64>")]
@@ -65,7 +65,9 @@ struct KnowledgeServer;
 #[tool_router]
 impl KnowledgeServer {
     /// Search the posts the user saved (Instagram reels, `LinkedIn` posts, web pages, videos) by
-    /// topic, tool, visual style or spoken words. Returns one result per post, best match first.
+    /// topic, tool, visual style, spoken words, account name or the user's own note. Returns one
+    /// result per post, best match first. `why` says which words matched and where; a result
+    /// with `why.fallback` is weak: check it before you present it.
     #[tool(annotations(
         title = "Search saved posts",
         read_only_hint = true,

@@ -42,7 +42,7 @@ suffit pour ouvrir la fenêtre.
 | Commande | Effet |
 | --- | --- |
 | `scriptor` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
-| `scriptor --download-model` | Télécharge le Modèle de transcription, 488 Mo, depuis Hugging Face |
+| `scriptor --download-model` | Télécharge le Modèle de transcription, 669 Mo, depuis Hugging Face |
 | `<nouvelle AppImage> --install` | Met à jour |
 | `scriptor --uninstall` | Retire l'app, sans toucher à la bibliothèque |
 
@@ -56,7 +56,7 @@ accélération. Alpine et les PC ARM ne sont pas essayés.
 ### Nix
 
 Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
-`whisper-cpp`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
+`parakeet-cli`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
 
 ```bash
 nix build github:benja971/scriptor -o ~/.local/share/scriptor/package
@@ -76,12 +76,16 @@ pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-t
 | --- | --- | --- |
 | Capturer un reel public, une page web, un PDF, un texte | oui | |
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
-| Transcrire les vidéos | non | Le Modèle : `scriptor --download-model` |
+| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | non | Le Modèle : `scriptor --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
 | Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
+
+Les vidéos sont transcrites par [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+de NVIDIA, sous licence [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), dans la
+[conversion de ggml-org](https://huggingface.co/ggml-org/parakeet-GGUF).
 
 ## App sur le PC
 
@@ -181,7 +185,7 @@ scriptor capture search "une expression"
 `safe-web@1` capture les pages publiques et les publications Instagram ou
 LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
-transcription locale via Whisper et des keyframes via ffmpeg.
+transcription locale via Parakeet et des keyframes via ffmpeg.
 
 La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle
@@ -204,7 +208,7 @@ cargo machete
 cargo deny check
 ```
 
-Le devShell fournit `ffmpeg`, `whisper-cpp`, `yt-dlp`, les outils Rust et les
+Le devShell fournit `ffmpeg`, `parakeet-cli`, `yt-dlp`, les outils Rust et les
 providers web emballés par le projet.
 
 `scriptor-app-test` essaie l'app dans un navigateur, sur des reels inventés. Après un

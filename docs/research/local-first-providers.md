@@ -104,6 +104,8 @@ métadonnées - ou des échecs par Capacité.
 
 ### Transcription : whisper.cpp
 
+> Remplacé par Parakeet : voir l'[ADR 0017](../adr/0017-parakeet-replaces-whisper.md).
+
 [`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) est sous MIT, fait de
 l'inférence locale de Whisper en C/C++, supporte l'inférence CPU et propose
 aussi Vulkan, CUDA et ROCm. Les images officielles couvrent Linux amd64/arm64,

@@ -318,7 +318,7 @@ export const openPhone = () => {
       .filter(({ record }) => record)
       .map(({ record, local }) => ({ ...record, ...local?.change }))
       .sort((left, right) => right.added_at - left.added_at || left.id.localeCompare(right.id));
-    state.themes = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA", 'Conseil SaaS', 'Autre'];
+    state.themes = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA", 'Conseil SaaS', 'Agents et outils IA', 'Outils et open source', 'Autre'];
     state.sends = sends.sort((left, right) => right.sent_at - left.sent_at);
     state.heardAt = heard;
     state.unreadable = progress.unreadable;
