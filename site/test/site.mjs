@@ -25,9 +25,9 @@ const url = `http://localhost:${server.address().port}`;
 
 const QUERIES = {
   'courbe violette': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
-  'la recette de crêpes': 'crepe', 'nageur bonnet jaune': 'piscine', 'trouver un bug avec git': 'terminal', 'photo des étoiles': 'etoiles',
+  'la recette de crêpes': 'crepe', 'nageur eau turquoise': 'mer', 'trouver un bug avec git': 'terminal', 'photo des étoiles': 'etoiles',
   'prix d’un logo': 'tarifs', 'réunion imprimeur': 'carnet', 'réparer mon vélo': 'velo', 'mal dormir': 'lune', 'plante dans un verre': 'bouture',
-  'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'assemblage en bois': 'queue', 'trois jours à lisbonne': 'lisbonne',
+  'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'planche en bois': 'bois', 'trois jours à lisbonne': 'lisbonne',
 };
 
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
