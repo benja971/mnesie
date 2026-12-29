@@ -57,12 +57,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (request.method !== 'GET' || url.pathname.startsWith('/v1/')) return;
-  const file = request.mode === 'navigate' ? '/' : url.pathname;
-  if (!FILES.includes(file)) return;
+  // Tout le reste vient du relais, dont l'APK.
+  if (!FILES.includes(url.pathname)) return;
   event.respondWith(
     caches
       .open(VERSION)
-      .then((cache) => cache.match(file))
+      .then((cache) => cache.match(url.pathname))
       .then((known) => known ?? fetch(request)),
   );
 });

@@ -288,6 +288,12 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.evaluate(() => navigator.serviceWorker.ready);
     assert.deepEqual(page.problems, []);
 
+    // Un lien vers un fichier du relais, comme /scriptor.apk, donne ce fichier et non l'app.
+    const direct = await context.newPage();
+    const file = await direct.goto(new URL('/icons/icon-512.png', page.url()).href);
+    assert.equal(file.headers()['content-type'], 'image/png');
+    await direct.close();
+
     // La recherche sort de la loupe et y rentre ; l'onglet et la liste gardent leur place.
     const moving = () => page.waitForFunction(() => document.querySelectorAll('.shell').length === 2);
     const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving'));

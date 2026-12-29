@@ -1,0 +1,10 @@
+---
+import Page from '../layouts/Page.astro';
+import { WEB_APP } from '../data/links.js';
+---
+<Page title="Page introuvable · Scriptor" description="Cette page n’existe pas." current="404">
+  <div class="text">
+    <h1>Cette page n’existe pas.</h1>
+    <p class="lead">L’adresse a peut-être changé. <a href="/">Retourne à l’accueil</a>, ou <a href={WEB_APP}>ouvre l’app web</a> si c’est elle que tu cherchais.</p>
+  </div>
+</Page>

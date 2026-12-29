@@ -157,6 +157,30 @@ jobs:
           name: android-screenshots
           path: target/android/screenshots
 
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # Le Chrome du runner : Playwright ne fournit pas de navigateur pour cette version d'Ubuntu.
+      - run: npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - run: npm test
+        env:
+          NODE_PATH: ${{ runner.temp }}/tests/node_modules
+          PLAYWRIGHT_CHANNEL: chrome
+
   relay-image:
     strategy:
       matrix:
@@ -262,10 +286,11 @@ jobs:
           args: --latest --strip header
         env:
           OUTPUT: CHANGES.md
+      - run: cat packaging/release-notes.md CHANGES.md > NOTES.md
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: release/*
           fail_on_unmatched_files: true
-          body_path: CHANGES.md
+          body_path: NOTES.md
           prerelease: ${{ contains(github.ref_name, '-') }}

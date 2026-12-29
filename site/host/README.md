@@ -1,0 +1,27 @@
+# Héberger le site
+
+Le site est fait de fichiers statiques. Un petit conteneur Caddy les sert sur le port 8080,
+derrière Traefik, sans publier de port ni garder de journal des visites.
+
+Une fois, sur le serveur :
+
+1. Copie `compose.yaml` et `Caddyfile` dans un dossier, par exemple `~/volumes/scriptor-site`.
+2. À côté, écris dans `.env` le domaine et le réseau Docker de Traefik :
+   `SITE_DOMAIN=<domaine>` et `PROXY_NETWORK=<réseau>`. `CERT_RESOLVER` vaut `letsencrypt` par défaut.
+3. Envoie une première version (ci-dessous), puis lance `docker compose up -d`.
+   Traefik lit les étiquettes du conteneur et prend le domaine, sans redémarrer.
+
+Pour changer de domaine : modifie `SITE_DOMAIN`, puis relance `docker compose up -d`.
+
+À chaque version, depuis un PC avec Node et l'accès SSH :
+
+```bash
+site/deploy.sh <hôte ssh> volumes/scriptor-site
+```
+
+Le script construit et envoie le site dans un nouveau dossier, puis le met en ligne d'un seul
+geste. Il garde les 3 dernières versions dans `files/`. Pour revenir à celle d'avant, dans
+`files/` : `ln -sfn <version> next && mv -T next current`.
+
+Relance-le après une release de Scriptor : la page Télécharger découvre les fichiers à la
+construction.
