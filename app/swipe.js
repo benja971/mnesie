@@ -52,9 +52,14 @@ export const listenToSwipes = (canSwipe, start) => {
   // `touch-action` lui ferait ignorer le toucher qui suit.
   document.addEventListener('touchmove', (event) => touch?.swipe && event.cancelable && event.preventDefault(), { passive: false });
 
-  document.addEventListener('pointerup', ({ pointerId, timeStamp }) => {
+  document.addEventListener('pointerup', ({ pointerId, clientX: x, timeStamp: time }) => {
     if (touch?.id !== pointerId) return;
-    touch.swipe?.release(speed(timeStamp));
+    // Sur un téléphone lent, la fin du chemin n'arrive qu'ici, sans `pointermove`.
+    if (touch.swipe && x !== touch.points.at(-1).x) {
+      touch.points.push({ x, time });
+      touch.swipe.move(x - touch.x);
+    }
+    touch.swipe?.release(speed(time));
     touch = null;
   });
 
