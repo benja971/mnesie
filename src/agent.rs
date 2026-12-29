@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tantivy::collector::{Count, TopDocs};
-use tantivy::query::{BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery,
+};
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Term, TextFieldIndexing, TextOptions,
     Value as TantivyValue,
@@ -821,6 +823,8 @@ struct KnowledgeFields {
     text_english: Field,
     terms_french: Field,
     terms_english: Field,
+    title_french: Field,
+    title_english: Field,
     people: Field,
     screen_french: Field,
     screen_english: Field,
@@ -4723,8 +4727,9 @@ fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<Knowledge
     })
 }
 
-/// Meilleure correspondance d'un mot, parmi ses formes et les champs de l'Index.
-fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> DisjunctionMaxQuery {
+/// Meilleure correspondance d'un mot, parmi ses formes et les champs de l'Index. Un mot
+/// du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> BooleanQuery {
     let term = |field: Field, token: &str, boost: f32| -> Box<dyn tantivy::query::Query> {
         Box::new(BoostQuery::new(
             Box::new(TermQuery::new(
@@ -4734,7 +4739,7 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Disju
             boost,
         ))
     };
-    DisjunctionMaxQuery::new(vec![
+    let anywhere = DisjunctionMaxQuery::new(vec![
         term(fields.text, &word.exact, KNOWLEDGE_EXACT_BOOST),
         term(fields.text_french, &word.french, 1.0),
         term(fields.text_english, &word.english, 1.0),
@@ -4743,7 +4748,12 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Disju
         term(fields.people, &word.exact, KNOWLEDGE_PEOPLE_BOOST),
         term(fields.screen_french, &word.french, KNOWLEDGE_SCREEN_BOOST),
         term(fields.screen_english, &word.english, KNOWLEDGE_SCREEN_BOOST),
-    ])
+    ]);
+    let title = DisjunctionMaxQuery::new(vec![
+        term(fields.title_french, &word.french, 1.0),
+        term(fields.title_english, &word.english, 1.0),
+    ]);
+    BooleanQuery::union(vec![Box::new(anywhere), Box::new(title)])
 }
 
 /// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
@@ -5275,6 +5285,8 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
             "text_english",
             "terms_french",
             "terms_english",
+            "title_french",
+            "title_english",
             "people",
             "screen_french",
             "screen_english",
@@ -5400,6 +5412,7 @@ fn knowledge_document(
             entries::Origin::Screen | entries::Origin::UncertainTranscript
         )
     });
+    let title = joined(&|origin| origin == entries::Origin::Title);
     let people = joined(&|origin| origin == entries::Origin::Author);
     let search_terms = joined(&|origin| origin == entries::Origin::Terms);
     let stems = |value: &str, language: Language| {
@@ -5416,6 +5429,8 @@ fn knowledge_document(
         fields.text_english => stems(&content, Language::English),
         fields.terms_french => stems(&search_terms, Language::French),
         fields.terms_english => stems(&search_terms, Language::English),
+        fields.title_french => stems(&title, Language::French),
+        fields.title_english => stems(&title, Language::English),
         fields.people => knowledge_tokens(&people).join(" "),
         fields.screen_french => stems(&screen, Language::French),
         fields.screen_english => stems(&screen, Language::English),
@@ -5513,6 +5528,8 @@ fn knowledge_fields(schema: &Schema) -> Result<KnowledgeFields> {
         text_english: field("text_english")?,
         terms_french: field("terms_french")?,
         terms_english: field("terms_english")?,
+        title_french: field("title_french")?,
+        title_english: field("title_english")?,
         people: field("people")?,
         screen_french: field("screen_french")?,
         screen_english: field("screen_english")?,

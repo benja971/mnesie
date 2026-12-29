@@ -49,6 +49,12 @@ const FIELDS = {
   screenEnglish: { form: 'english', boost: SCREEN_BOOST },
 };
 
+// Un mot du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+const TITLE_FIELDS = {
+  titleFrench: { form: 'french', boost: 1 },
+  titleEnglish: { form: 'english', boost: 1 },
+};
+
 const word = (token) => ({ typed: token, exact: fold(token), french: french(token), english: english(token) });
 
 const queryWords = (query) => {
@@ -98,6 +104,7 @@ export const buildIndex = (entries) => {
       const tokens = (selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
       const content = tokens((origin) => !['screen', 'uncertain_transcript', 'author', 'terms'].includes(origin));
       const terms = tokens((origin) => origin === 'terms');
+      const title = tokens((origin) => origin === 'title');
       const screen = tokens((origin) => origin === 'screen' || origin === 'uncertain_transcript');
       return {
         entry,
@@ -107,6 +114,8 @@ export const buildIndex = (entries) => {
           textEnglish: field(content.map(english)),
           termsFrench: field(terms.map(french)),
           termsEnglish: field(terms.map(english)),
+          titleFrench: field(title.map(french)),
+          titleEnglish: field(title.map(english)),
           people: field(tokens((origin) => origin === 'author').map(fold)),
           screenFrench: field(screen.map(french)),
           screenEnglish: field(screen.map(english)),
@@ -114,7 +123,7 @@ export const buildIndex = (entries) => {
       };
     });
   const averages = {};
-  for (const name of Object.keys(FIELDS)) {
+  for (const name of Object.keys({ ...FIELDS, ...TITLE_FIELDS })) {
     const total = documents.reduce((sum, document) => sum + document.fields[name].length, 0);
     averages[name] = total / documents.length;
   }
@@ -142,9 +151,9 @@ const phraseFrequency = ({ positions }, tokens) => {
   return first.filter((start) => rest.every((found, rank) => found.includes(start + rank + 1))).length;
 };
 
-const bestPoints = (index, document, wanted) => {
+const bestPoints = (index, document, wanted, fields) => {
   let best = 0;
-  for (const [name, { form, boost }] of Object.entries(FIELDS)) {
+  for (const [name, { form, boost }] of Object.entries(fields)) {
     const { positions, stored } = document.fields[name];
     const frequency = positions.get(wanted[form])?.length;
     if (frequency) {
@@ -163,7 +172,9 @@ const phrasePoints = (index, { fields: { text } }, phrase) => {
 
 // Les points de chaque mot classent la fiche, puis expliquent sa place.
 const rank = (index, document, words, phrase) => {
-  const points = words.map((wanted) => bestPoints(index, document, wanted));
+  const points = words.map(
+    (wanted) => bestPoints(index, document, wanted, FIELDS) + bestPoints(index, document, wanted, TITLE_FIELDS),
+  );
   const matched = points.filter(Boolean).length;
   const whole = matched ? phrasePoints(index, document, phrase) : 0;
   return {
