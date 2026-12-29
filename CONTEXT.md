@@ -24,7 +24,7 @@ sociale conserve ses métadonnées et ses médias comme preuves.
 
 **Extraction**:
 Le contenu produit à partir d’une Preuve, comme une caption, une
-transcription Whisper ou une keyframe.
+transcription ou une keyframe.
 
 **Dérivé**:
 L’artefact immuable produit explicitement depuis une Capture par une Recette,

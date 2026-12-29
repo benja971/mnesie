@@ -308,6 +308,11 @@ pub fn is_page_text(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id == "extraction-markdown")
 }
 
+/// Paroles dont la transcription a douté.
+pub fn is_uncertain(input: &Input) -> bool {
+    artifact_id(input).is_some_and(|id| id.ends_with("-uncertain-transcription"))
+}
+
 pub fn is_ocr(input: &Input) -> bool {
     read_image(input).is_some()
 }

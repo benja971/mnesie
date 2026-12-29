@@ -57,6 +57,9 @@ use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
 /// État d'une Capability sans objet pour ce média.
 const NOT_APPLICABLE: &str = "not_applicable";
+/// Une transcription publiée, mais dont une partie est mal lue.
+const UNCERTAIN: &str = "uncertain";
+const REPLACED_TRANSCRIBER: &str = "whisper-cli";
 const POLICY_NAME: &str = "safe-local@1";
 const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
@@ -3217,7 +3220,11 @@ fn capture_local_media(
         order: media_order,
     };
     let audio_allowed = policy_allows(&job.policy, "ffmpeg");
-    let transcription_allowed = audio_allowed && policy_allows(&job.policy, "whisper-cli");
+    // Un Job créé avant Parakeet permettait déjà de transcrire sur ce PC.
+    let transcription_allowed = audio_allowed
+        && [transcribe::PROVIDER, REPLACED_TRANSCRIBER]
+            .iter()
+            .any(|provider| policy_allows(&job.policy, provider));
     if record_silent_video(job, proof_path, manifest, budget, media_order) {
         // Rien à transcrire.
     } else if audio_allowed {
@@ -3402,7 +3409,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
@@ -3426,10 +3433,10 @@ fn capture_transcription(
                     target,
                 )?;
             } else {
-                let error = denied_provider_error("whisper-cli");
+                let error = denied_provider_error(transcribe::PROVIDER);
                 manifest.capabilities.push(blocked_capability(
                     &media_capability_name(target.order, "transcription"),
-                    unresolved_provider("whisper-cli"),
+                    unresolved_provider(transcribe::PROVIDER),
                     &error,
                 ));
             }
@@ -3442,7 +3449,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
         }
@@ -3458,56 +3465,78 @@ fn capture_transcription_text(
     audio_provider: &Provider,
     target: &MediaExtractionTarget<'_>,
 ) -> Result<()> {
+    let capability = media_capability_name(target.order, "transcription");
     let transcription_provider = match transcription_parameters(config, audio_provider, budget)
-        .and_then(|parameters| provider("whisper-cli", parameters, &[], budget))
+        .and_then(|parameters| provider(transcribe::PROVIDER, parameters, &[], budget))
     {
         Ok(provider) => provider,
         Err(error) => {
             manifest.capabilities.push(failed_capability(
-                &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                &capability,
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
         }
     };
-    match transcribe::transcribe_limited(
+    let transcription = match transcribe::transcribe_limited(
         &config.model_path(),
         audio_path,
-        &config.language,
         u32::try_from(config.threads).context("converting transcription thread count")?,
-        &target.work_dir.join("transcription"),
+        target.work_dir,
         budget,
     ) {
-        Ok(transcription_path) => {
-            let destination = media_extraction_path(target.staging, "transcription", target.order);
-            copy_extraction(&transcription_path, &destination, budget)?;
-            let mut extraction = extraction(
-                &media_artifact_id(target.order, "transcription"),
-                &media_extraction_relative("transcription", target.order),
-                "text/plain",
-                &destination,
-                None,
-                transcription_provider.clone(),
-                budget,
-            )?;
-            if let Some(order) = target.order {
-                extraction.proof_artifact_id = format!("media-{order}");
-            }
-            manifest.extractions.push(extraction);
-            manifest.capabilities.push(Capability {
-                name: media_capability_name(target.order, "transcription"),
-                state: "succeeded".to_string(),
-                provider: transcription_provider,
-                error: None,
-            });
+        Ok(transcription) => transcription,
+        Err(error) => {
+            manifest.capabilities.push(failed_capability(
+                &capability,
+                transcription_provider,
+                &error,
+            ));
+            return Ok(());
         }
-        Err(error) => manifest.capabilities.push(failed_capability(
-            &media_capability_name(target.order, "transcription"),
-            transcription_provider,
-            &error,
-        )),
+    };
+    let text_path = target.work_dir.join("transcription.txt");
+    fs::write(&text_path, format!("{}\n", transcription.text)).context("writing transcription")?;
+    let destination = media_extraction_path(target.staging, "transcription", target.order);
+    copy_extraction(&text_path, &destination, budget)?;
+    // L'identifiant porte le doute jusqu'à la Fiche, qui ne voit pas les Capabilities.
+    let kind = if transcription.doubt.is_some() {
+        "uncertain-transcription"
+    } else {
+        "transcription"
+    };
+    let mut extraction = extraction(
+        &media_artifact_id(target.order, kind),
+        &media_extraction_relative("transcription", target.order),
+        "text/plain",
+        &destination,
+        None,
+        transcription_provider.clone(),
+        budget,
+    )?;
+    if let Some(order) = target.order {
+        extraction.proof_artifact_id = format!("media-{order}");
     }
+    manifest.extractions.push(extraction);
+    manifest.capabilities.push(match transcription.doubt {
+        None => Capability {
+            name: capability,
+            state: "succeeded".to_string(),
+            provider: transcription_provider,
+            error: None,
+        },
+        Some(doubt) => Capability {
+            name: capability,
+            state: UNCERTAIN.to_string(),
+            provider: transcription_provider,
+            error: Some(StructuredError {
+                code: "transcription_uncertain".to_string(),
+                message: doubt,
+                capability: None,
+            }),
+        },
+    });
     Ok(())
 }
 
@@ -3802,10 +3831,12 @@ fn capture_frame_ocr(
 /// Vrai si une étape a échoué ou n'a pas pu être tentée. Une vidéo muette n'a
 /// rien à transcrire : il ne lui manque rien.
 fn has_missing_capability(manifest: &Manifest) -> bool {
-    manifest
-        .capabilities
-        .iter()
-        .any(|capability| !matches!(capability.state.as_str(), "succeeded" | NOT_APPLICABLE))
+    manifest.capabilities.iter().any(|capability| {
+        !matches!(
+            capability.state.as_str(),
+            "succeeded" | NOT_APPLICABLE | UNCERTAIN
+        )
+    })
 }
 
 fn failed_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {
@@ -3891,9 +3922,9 @@ fn enforce_media_limits(
     if let Err(error) = result {
         manifest.extractions.retain(|extraction| {
             let affected = match capability.rsplit('-').next() {
-                Some("transcription") => {
-                    extraction.artifact_id == media_artifact_id(media_order, "transcription")
-                }
+                Some("transcription") => ["transcription", "uncertain-transcription"]
+                    .iter()
+                    .any(|kind| extraction.artifact_id == media_artifact_id(media_order, kind)),
                 Some("frames") => media_order.map_or_else(
                     || extraction.artifact_id.starts_with("extraction-frame-"),
                     |order| {
@@ -4005,8 +4036,13 @@ fn transcription_parameters(
     budget: &ResourceBudget<'_>,
 ) -> Result<Value> {
     let model_path = config.model_path();
+    if !model_path.exists() {
+        bail!(
+            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
+            model_path.display()
+        );
+    }
     Ok(json!({
-        "language": config.language,
         "threads": config.threads,
         "model": {
             "path": model_path,
@@ -5351,10 +5387,19 @@ fn knowledge_document(
     let content = joined(&|origin| {
         !matches!(
             origin,
-            entries::Origin::Screen | entries::Origin::Author | entries::Origin::Terms
+            entries::Origin::Screen
+                | entries::Origin::UncertainTranscript
+                | entries::Origin::Author
+                | entries::Origin::Terms
         )
     });
-    let screen = joined(&|origin| origin == entries::Origin::Screen);
+    // Lus avec des erreurs : ils comptent moins.
+    let screen = joined(&|origin| {
+        matches!(
+            origin,
+            entries::Origin::Screen | entries::Origin::UncertainTranscript
+        )
+    });
     let people = joined(&|origin| origin == entries::Origin::Author);
     let search_terms = joined(&|origin| origin == entries::Origin::Terms);
     let stems = |value: &str, language: Language| {
@@ -5969,7 +6014,7 @@ fn policy_for(value: &str) -> Result<Policy> {
     let mut allowed_providers = vec![
         "ffmpeg".to_string(),
         "ffprobe".to_string(),
-        "whisper-cli".to_string(),
+        transcribe::PROVIDER.to_string(),
         "pdftotext".to_string(),
         "pdfinfo".to_string(),
         "tesseract".to_string(),
@@ -6027,7 +6072,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const LOCAL_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -6036,7 +6081,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const WEB_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -6059,6 +6104,16 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "reuse" | "create" | "fail"
     ) {
         bail!("invalid Policy duplicate_mode");
+    }
+    if snapshot
+        .allowed_providers
+        .iter()
+        .any(|provider| provider == REPLACED_TRANSCRIBER)
+    {
+        bail!(
+            "Provider `{REPLACED_TRANSCRIBER}` is no longer used: allow `{}` instead",
+            transcribe::PROVIDER
+        );
     }
     let limits = &snapshot.limits;
     if limits.depth_limit == 0

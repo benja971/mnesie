@@ -78,6 +78,9 @@ elif [ "$has_map" = "1" ]; then
   dir="${last%/*}"
   printf 'x' > "$dir/frame-000001.jpg"
   echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
+elif [ "${last##*.}" = "wav" ]; then
+  # Un WAV 16 kHz mono de deux échantillons.
+  printf 'RIFF\050\000\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\076\000\000\000\175\000\000\002\000\020\000data\004\000\000\000\001\000\001\000' > "$last"
 else
   printf 'x' > "$last"
 fi
@@ -87,25 +90,17 @@ fi
 /// `has_video_stream`) : sortie non vide sur stdout.
 const FAKE_FFPROBE: &str = "#!/bin/sh\necho 0\n";
 
-const FAKE_WHISPER_CLI: &str = r#"#!/bin/sh
+const FAKE_PARAKEET_CLI: &str = r#"#!/bin/sh
 set -eu
-of=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -of)
-      of="$2"
-      shift 2
-      ;;
-    *)
-      shift
-      ;;
+for file in "$@"; do
+  case "$file" in
+    *.wav) printf 'faux contenu transcrit\n' > "${file}.txt" ;;
   esac
 done
-printf 'faux contenu transcrit\n' > "${of}.txt"
 "#;
 
-const FAKE_WHISPER_CLI_FAILURE: &str = r#"#!/bin/sh
-echo "boom: fake whisper-cli failure" >&2
+const FAKE_PARAKEET_CLI_FAILURE: &str = r#"#!/bin/sh
+echo "boom: fake parakeet-cli failure" >&2
 exit 1
 "#;
 
@@ -560,7 +555,7 @@ impl TestEnv {
 
         write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG);
         write_executable(&bin_dir, "ffprobe", FAKE_FFPROBE);
-        write_executable(&bin_dir, "whisper-cli", FAKE_WHISPER_CLI);
+        write_executable(&bin_dir, "parakeet-cli", FAKE_PARAKEET_CLI);
         write_executable(&bin_dir, "tesseract", FAKE_TESSERACT);
 
         Self {
@@ -576,14 +571,17 @@ impl TestEnv {
         let config_dir = self.xdg_config.join("scriptor");
         fs::create_dir_all(&config_dir).expect("création du répertoire de config de test");
         let config = format!(
-            "model = \"small\"\nmodels_dir = \"{}\"\nlanguage = \"en\"\nthreads = 1\n",
+            "models_dir = \"{}\"\nthreads = 1\n",
             self.work_dir.join("models").display(),
         );
         fs::write(config_dir.join("config.toml"), config).expect("écriture du config.toml de test");
         let models_dir = self.work_dir.join("models");
         fs::create_dir_all(&models_dir).expect("création du répertoire des Modèles de test");
-        fs::write(models_dir.join("ggml-small.bin"), b"fake whisper model")
-            .expect("écriture du Modèle de test");
+        fs::write(
+            models_dir.join("ggml-parakeet-tdt-0.6b-v3-q8_0.bin"),
+            b"fake model",
+        )
+        .expect("écriture du Modèle de test");
     }
 
     fn command(&self) -> Command {
@@ -1074,7 +1072,7 @@ fn assert_readable_transcription(env: &TestEnv, capture_id: &str, capture: &Valu
     )
     .expect("lecture JSON valide");
     assert_eq!(read["artifact"]["artifact_id"], "extraction-transcription");
-    assert_eq!(read["artifact"]["provider"]["name"], "whisper-cli");
+    assert_eq!(read["artifact"]["provider"]["name"], "parakeet-cli");
     assert_eq!(read["reference"]["locator"], Value::Null);
     assert_eq!(read["content"]["text"], "faux contenu transcrit\n");
 }
@@ -1865,7 +1863,7 @@ fn a_video_without_sound_is_complete_without_a_transcription() {
         "ffprobe",
         "#!/bin/sh\ncase \"$*\" in\n  *\"-select_streams a\"*) ;;\n  *) echo 0 ;;\nesac\n",
     );
-    env.install_binary("whisper-cli", "#!/bin/sh\nexit 99\n");
+    env.install_binary("parakeet-cli", "#!/bin/sh\nexit 99\n");
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -1974,8 +1972,8 @@ fn reextract_replaces_the_card_of_a_social_video_without_network() {
     env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
     env.install_binary("scriptor-binary-acquirer", "#!/bin/sh\nexit 99\n");
     env.install_binary(
-        "whisper-cli",
-        &FAKE_WHISPER_CLI.replace("faux contenu transcrit", "paroles enfin complètes"),
+        "parakeet-cli",
+        &FAKE_PARAKEET_CLI.replace("faux contenu transcrit", "paroles enfin complètes"),
     );
     let second_id = finish(&run(&[
         "capture",
@@ -2728,7 +2726,7 @@ fn capture_stops_a_running_provider_at_its_duration_budget_before_starting_frame
         &env,
         job_id,
         &source,
-        &["ffmpeg", "ffprobe", "whisper-cli"],
+        &["ffmpeg", "ffprobe", "parakeet-cli"],
         2,
     );
 
@@ -2838,7 +2836,7 @@ fn capture_keeps_authorized_media_capabilities_when_policy_denies_only_frames() 
     env.write_config(&env.work_dir.join("out"));
     let source = env.write_media_file("interview.mp4");
     let job_id = "job-1";
-    let job_path = write_capture_worker_job(&env, job_id, &source, &["ffmpeg", "whisper-cli"], 30);
+    let job_path = write_capture_worker_job(&env, job_id, &source, &["ffmpeg", "parakeet-cli"], 30);
 
     env.command()
         .args(["capture-worker", "--job-id", job_id])
@@ -2937,7 +2935,7 @@ fn capture_local_media_publishes_proof_and_located_extractions() {
                 extraction["artifact_id"] == "extraction-transcription"
                     && extraction["path"] == "extractions/transcription.txt"
                     && extraction["locator"].is_null()
-                    && extraction["provider"]["name"] == "whisper-cli"
+                    && extraction["provider"]["name"] == "parakeet-cli"
                     && extraction["provider"]["version"].as_str().is_some()
                     && extraction["provider"]["parameters"]["model"]["sha256"]
                         .as_str()
@@ -3033,11 +3031,122 @@ fn capture_keeps_frames_when_frame_ocr_fails() {
     );
 }
 
+/// Un texte illisible est gardé et cherchable, mais une autre Source qui dit le même mot
+/// clairement passe devant.
+#[test]
+fn an_unreadable_transcription_is_reported_and_ranked_below_clear_speech() {
+    let env = TestEnv::new("uncertain-transcription");
+    env.write_config(&env.work_dir.join("out"));
+    let gibberish =
+        "Mbaba kamfi zanzibar ayant shlak mkaifa tabani muk rajmi abu duba kitabahai sap min";
+    let clear = "Voici un reel qui parle de zanzibar et des outils que je garde pour mon site";
+    let capture = |name: &str, speech: &str| {
+        env.install_binary(
+            "parakeet-cli",
+            &FAKE_PARAKEET_CLI.replace("faux contenu transcrit", speech),
+        );
+        let source = env.write_media_file(name);
+        fs::write(&source, name).expect("écriture du média de test");
+        let output = env
+            .command()
+            .args(["knowledge", "batch", "--source"])
+            .arg(&source)
+            .args(["--capture-policy", "safe-local@1"])
+            .args(["--derive-policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-local-derive"])
+            .assert()
+            .success();
+        let created: Value =
+            serde_json::from_slice(&output.get_output().stdout).expect("Job JSON valide");
+        let finished = wait_for_agent_job(
+            &env,
+            created["job"]["job_id"]
+                .as_str()
+                .expect("identifiant de Job"),
+        );
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+    };
+    capture("flou.mp4", gibberish);
+    capture("clair.mp4", clear);
+
+    let search = env
+        .command()
+        .args(["knowledge", "search", "zanzibar"])
+        .assert()
+        .success();
+    let found: Value =
+        serde_json::from_slice(&search.get_output().stdout).expect("Recherche JSON valide");
+    let origins = found["results"]
+        .as_array()
+        .expect("Résultats")
+        .iter()
+        .map(|result| result["why"]["words"][0]["origins"][0].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(origins, ["transcript", "uncertain_transcript"], "{found}");
+
+    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let doubts = fs::read_dir(captures)
+        .expect("dossier des Captures")
+        .filter_map(|entry| fs::read(entry.ok()?.path().join("manifest.json")).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .flat_map(|manifest| {
+            manifest["capabilities"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|capability| capability["state"] == "uncertain")
+        .collect::<Vec<_>>();
+    assert_eq!(doubts.len(), 1);
+    assert_eq!(doubts[0]["error"]["message"], "langue non reconnue");
+}
+
+#[test]
+fn a_policy_that_names_whisper_says_what_to_allow_instead() {
+    let env = TestEnv::new("policy-whisper");
+    env.write_config(&env.work_dir.join("out"));
+    let source = env.write_media_file("video.mp4");
+    let policy = serde_json::json!({
+        "id": "safe-local",
+        "version": 1,
+        "snapshot": {
+            "duplicate_mode": "reuse",
+            "limits": {
+                "max_depth": 2,
+                "max_sources": 50,
+                "max_download_bytes": 1_000_000_u64,
+                "max_disk_bytes": 1_000_000_u64,
+                "max_duration_secs": 60,
+                "max_concurrency": 2
+            },
+            "allows_remote_calls": false,
+            "allowed_providers": ["ffmpeg", "ffprobe", "whisper-cli"],
+            "allowed_recipes": []
+        }
+    })
+    .to_string();
+
+    let output = env
+        .command()
+        .arg("capture")
+        .arg(&source)
+        .args(["--policy", &policy])
+        .output()
+        .expect("lancement de scriptor");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(said.contains("allow `parakeet-cli` instead"), "{said}");
+}
+
 #[test]
 fn capture_local_media_publishes_partial_results_when_transcription_capability_fails() {
     let env = TestEnv::new("capture-media-partial");
     env.write_config(&env.work_dir.join("out"));
-    write_executable(&env.bin_dir, "whisper-cli", FAKE_WHISPER_CLI_FAILURE);
+    write_executable(&env.bin_dir, "parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
     let source = env.write_media_file("interview.M4A");
 
     let created: Value = serde_json::from_slice(
@@ -3100,7 +3209,7 @@ fn capture_local_media_publishes_partial_results_when_transcription_capability_f
                     && capability["error"]["code"] == "capability_failed"
                     && capability["error"]["message"]
                         .as_str()
-                        .is_some_and(|message| message.contains("fake whisper-cli failure"))
+                        .is_some_and(|message| message.contains("fake parakeet-cli failure"))
             }))
     );
 }
@@ -4441,7 +4550,7 @@ fn knowledge_batch_keeps_its_capture_when_the_card_fails() {
 fn knowledge_batch_does_not_derive_a_partial_capture() {
     let env = TestEnv::new("knowledge-batch-partial-capture");
     env.write_config(&env.work_dir.join("out"));
-    env.install_binary("whisper-cli", FAKE_WHISPER_CLI_FAILURE);
+    env.install_binary("parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
     let source = env.write_media_file("partial.mp4");
     let created: Value = serde_json::from_slice(
         &env.command()

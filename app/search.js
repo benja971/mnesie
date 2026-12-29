@@ -77,7 +77,7 @@ const field = (tokens) => {
 };
 
 // Du plus parlant au moins parlant, comme `Origin` dans `src/agent/entries.rs`.
-const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'caption', 'transcript', 'screen', 'text', 'author', 'terms', 'other'];
+const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'caption', 'transcript', 'uncertain_transcript', 'screen', 'text', 'author', 'terms', 'other'];
 
 // Tout ce qui est comparé, dans l'ordre de `Entry::texts`.
 const texts = (entry) => [
@@ -96,9 +96,9 @@ export const buildIndex = (entries) => {
     .map((entry) => {
       const compared = texts(entry);
       const tokens = (selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
-      const content = tokens((origin) => !['screen', 'author', 'terms'].includes(origin));
+      const content = tokens((origin) => !['screen', 'uncertain_transcript', 'author', 'terms'].includes(origin));
       const terms = tokens((origin) => origin === 'terms');
-      const screen = tokens((origin) => origin === 'screen');
+      const screen = tokens((origin) => origin === 'screen' || origin === 'uncertain_transcript');
       return {
         entry,
         fields: {

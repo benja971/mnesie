@@ -1,6 +1,6 @@
 import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, isVideo, joined, kindOf, length, plural, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, isVideo, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeSearch, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -604,7 +604,7 @@ const card = (entry) => {
     entry.visual && block("À l'écran", h('p', {}, entry.visual)),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
-    longText('Transcription', entry.transcript),
+    longText(transcriptTitle(entry), entry.transcript),
     longText('Légende', entry.caption),
     longText('Texte', entry.text),
     longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),

@@ -157,6 +157,11 @@ fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
             ("Légende", MAX_TEXT_CHARS)
         } else if local_derive::is_page_text(input) {
             ("Texte de la page web", MAX_PAGE_CHARS)
+        } else if local_derive::is_uncertain(input) {
+            (
+                "Paroles mal lues par endroits : n'en tire aucun fait que le reste ne confirme pas",
+                MAX_TEXT_CHARS,
+            )
         } else {
             ("Transcription ou texte", MAX_TEXT_CHARS)
         };

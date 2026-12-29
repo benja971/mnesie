@@ -52,7 +52,7 @@ chacune, sans prétendre répondre à la question de l'utilisateur.
 11. En tant qu'utilisateur, je veux que la récence ne domine pas une information mieux liée aux mots recherchés, afin qu'une information ancienne mais pertinente reste accessible avant une information récente moins liée.
 12. En tant qu'utilisateur, je veux voir le type de chaque Énoncé, afin de distinguer une déclaration, une observation, une recommandation, une interprétation ou une incertitude.
 13. En tant qu'Agent, je veux recevoir les Incertitudes parmi les Résultats, afin de savoir qu'une information ne peut pas être établie depuis une Capture.
-14. En tant qu'utilisateur, je veux lire le texte entier de l'Énoncé sans score ni extrait artificiel, afin que le résultat reste directement réemployable.
+14. En tant qu'utilisateur, je veux lire le texte entier de l'Énoncé sans extrait artificiel, afin que le résultat reste directement réemployable.
 15. En tant qu'Agent, je veux recevoir la Référence de la Fiche correspondante, afin de demander plus de détails sans nouvelle Capture ni recherche implicite.
 16. En tant qu'utilisateur, je veux recevoir seulement un résumé minimal de la Source, afin que la provenance reste disponible sans encombrer les Résultats.
 17. En tant qu'Agent, je veux lire ensuite les Ancrages de preuve et la Couverture depuis la Fiche, afin de contrôler un Résultat lorsque cela importe.
@@ -94,7 +94,7 @@ chacune, sans prétendre répondre à la question de l'utilisateur.
 - Le seul seam de test est le Contrat agent CLI JSON. Les tests créent des Captures et Dérivés avec des fixtures locales dans un environnement XDG isolé, attendent les Jobs, appellent `knowledge search`, puis lisent la Fiche avec la Référence retournée. Ils n'observent jamais les modules, structures ou requêtes du moteur d'Index.
 - Les tests réutilisent le prior art des tests CLI de Capture, Dérivé, index, curseurs et lecture bornée. Les doubles du Provider local permettent de publier des Fiches déterministes contenant les cinq types d'Énoncé, des Ancrages et des États observés contrôlés.
 - Un test vérifie qu'une recherche ne retourne que des Énoncés de Fiches `knowledge-card` actives, jamais les captions, OCR, Frames, transcriptions ou autres Artefacts que `capture search` peut encore retrouver.
-- Un test vérifie qu'un Résultat contient le texte entier, son type, sa Référence de Fiche, son identifiant dans cette Fiche et un Locator de Source, sans score ni Ancrages complets, puis que la lecture de la Fiche fournit ces détails.
+- Un test vérifie qu'un Résultat contient le texte entier, son type, sa Référence de Fiche, son identifiant dans cette Fiche et un Locator de Source, sans Ancrages complets, puis que la lecture de la Fiche fournit ces détails.
 - Des tests vérifient que les cinq types, dont Incertitude, sont recherchables et que leur type visible empêche de les confondre avec une vérité externe validée par Scriptor.
 - Des tests vérifient les mots répartis sur plusieurs Énoncés, le seuil de la moitié des mots, les variantes de mots, les mots vides, la normalisation de casse et d'accents et la segmentation par ponctuation.
 - Des tests vérifient que les Termes de recherche d'une Fiche la rendent retrouvable sans être retournés comme Résultat.

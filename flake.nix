@@ -182,6 +182,7 @@
             pkgs.ffmpeg
             pkgs.poppler-utils
             pkgs.tesseract
+            # `parakeet-cli` : le projet whisper.cpp le livre, d'où le nom du paquet.
             pkgs.whisper-cpp
             pkgs.yt-dlp
             pageRenderer
