@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Scriptor
-GenericName=Bibliothèque de reels
-Comment=Retrouver un reel en décrivant ce dont on se souvient
+GenericName=Bibliothèque personnelle
+Comment=Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens
 Exec=scriptor-desktop
 Icon=dev.niddam.scriptor
 Terminal=false
 Categories=Utility;
-Keywords=reel;instagram;capture;recherche;
+Keywords=reel;instagram;page;pdf;document;capture;recherche;
 StartupNotify=true
 StartupWMClass=dev.niddam.scriptor
