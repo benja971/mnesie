@@ -1,7 +1,11 @@
 package dev.niddam.scriptor;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.os.Build;
 import android.util.Base64;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
@@ -79,6 +83,26 @@ final class Bridge {
           if (web == null) return;
           activity.getSystemService(InputMethodManager.class).showSoftInput(web, 0);
         });
+  }
+
+  /** Copie un texte. Rend `true` si Android l'affiche déjà lui-même, depuis la version 13. */
+  @JavascriptInterface
+  public boolean copy(String text) {
+    activity
+        .getSystemService(ClipboardManager.class)
+        .setPrimaryClip(ClipData.newPlainText("Scriptor", text));
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
+  }
+
+  /** La vibration d'un appui long. */
+  @JavascriptInterface
+  public void tap() {
+    activity.runOnUiThread(
+        () ->
+            activity
+                .getWindow()
+                .getDecorView()
+                .performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
   }
 
   /** Rend la main à l'app d'où venait le partage. */

@@ -17,6 +17,13 @@ pub(crate) fn app_address(port: u16) -> String {
     format!("http://localhost:{port}/")
 }
 
+/// Adresse d'un écran, donné par son ancre : `#/reel/…`. Toute autre valeur est refusée.
+pub(crate) fn screen_address(port: u16, screen: &str) -> Option<String> {
+    screen
+        .starts_with("#/")
+        .then(|| format!("{}{screen}", app_address(port)))
+}
+
 pub(crate) fn destination(address: &str, port: u16) -> Destination {
     let Ok(uri) = glib::Uri::parse(address, glib::UriFlags::NONE) else {
         return Destination::Nowhere;
@@ -44,6 +51,17 @@ mod tests {
     fn app_pages_stay_in_the_window() {
         assert_destination(&app_address(8420), Destination::Window);
         assert_destination("http://localhost:8420/#/reel/abc", Destination::Window);
+    }
+
+    #[test]
+    fn only_a_screen_of_the_app_has_an_address() {
+        assert_eq!(
+            screen_address(8420, "#/reel/abc").as_deref(),
+            Some("http://localhost:8420/#/reel/abc")
+        );
+        for other in ["", "/", "https://exemple.fr/", "@exemple.fr/#/"] {
+            assert_eq!(screen_address(8420, other), None, "{other}");
+        }
     }
 
     #[test]

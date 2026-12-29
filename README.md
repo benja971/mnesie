@@ -99,8 +99,34 @@ ln -s ~/.local/share/scriptor/desktop/share/applications/dev.niddam.scriptor.des
 ln -s ~/.local/share/scriptor/desktop/share/icons/hicolor/scalable/apps/dev.niddam.scriptor.svg ~/.local/share/icons/hicolor/scalable/apps/
 ```
 
-Un lien vers Instagram s'ouvre dans le navigateur par défaut. Raccourcis : `Ctrl K` pour
-chercher, `Ctrl +` et `Ctrl -` pour le zoom, `F11` pour le plein écran, `Ctrl Q` pour quitter.
+Un lien vers Instagram s'ouvre dans le navigateur par défaut.
+
+Les flèches choisissent une fiche, puis une touche agit dessus :
+
+| Touche | Action |
+| --- | --- |
+| <kbd>C</kbd> | Copier la fiche en texte, prête à coller dans Claude |
+| <kbd>I</kbd> | Copier l'image, ou celle que la vidéo ouverte affiche |
+| <kbd>L</kbd> | Copier le lien |
+| <kbd>O</kbd> | Voir l'original |
+| <kbd>N</kbd> | Écrire une note |
+| <kbd>X</kbd> | Choisir plusieurs fiches, pour les copier ensemble |
+| <kbd>R</kbd> | Relancer un envoi échoué |
+| <kbd>Espace</kbd> | Voir l'image ou la vidéo en grand |
+| <kbd>Échap</kbd> | Revenir en arrière |
+
+Le clic droit montre les mêmes actions. <kbd>Ctrl</kbd> <kbd>K</kbd> ouvre la recherche : les
+actions s'y font avec <kbd>Ctrl</kbd>, comme <kbd>Ctrl</kbd> <kbd>C</kbd>. Dans la fenêtre,
+<kbd>Ctrl</kbd> <kbd>+</kbd> et <kbd>Ctrl</kbd> <kbd>-</kbd> règlent le zoom, <kbd>F11</kbd> le
+plein écran, et <kbd>Ctrl</kbd> <kbd>Q</kbd> quitte.
+
+`scriptor-desktop --search` ouvre la recherche seule, par-dessus les autres fenêtres, et la
+referme si elle est ouverte. Relie cette commande à une touche dans les réglages de ton bureau.
+Par exemple, avec niri :
+
+```kdl
+Mod+Space repeat=false { spawn "scriptor-desktop" "--search"; }
+```
 
 Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont

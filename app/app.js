@@ -1,10 +1,13 @@
-import { h, icon, progress } from './dom.js';
+import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
+import { h, icon, keys, progress, tip } from './dom.js';
+import { KINDS, author, brief, isVideo, joined, kindOf, length, plural, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeSearch, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
+import { closeSearch, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
+import { marked, openSeek, reason, seekBox } from './seek.js';
 
 const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
 const VIEWS = {
@@ -14,31 +17,13 @@ const VIEWS = {
   "Design avec l'IA": "Design avec l'IA",
   'Conseil SaaS': 'Conseils SaaS',
 };
-const kindOf = (entry) => entry.kind ?? (entry.platform ? 'reel' : 'page');
-const KINDS = {
-  reel: { icon: 'image', open: 'Voir sur Instagram' },
-  page: { icon: 'page', open: 'Ouvrir la page' },
-  pdf: { icon: 'document', name: 'PDF' },
-  text: { icon: 'document', name: 'Texte' },
-};
 const FILTERS = {
-  Vidéos: (entry) => entry.media.some(({ mime }) => mime.startsWith('video/')),
+  Vidéos: isVideo,
   Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
   'Pages web': (entry) => kindOf(entry) === 'page',
   Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described,
-};
-const ORIGINS = {
-  summary: 'Résumé',
-  point: 'À retenir',
-  tools: 'Outils cités',
-  visual: "Vu à l'écran",
-  screen: "Texte à l'écran",
-  caption: 'Légende',
-  transcript: 'Dit dans la vidéo',
-  text: 'Dans le texte',
-  note: 'Ta note',
 };
 const SEND_STATES = {
   waiting_network: ['En attente du réseau', 0.05],
@@ -48,19 +33,26 @@ const SEND_STATES = {
   describing: ['Description des images', 0.75],
 };
 
+const OPENING_ENTRY = 260;
 const LOADING = 'Lecture de la bibliothèque…';
 
 const compact = matchMedia('(max-width: 820px)');
 const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
   : { this: 'ce téléphone', This: 'Ce téléphone', name: 's22', isBrowser: false };
-const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false, link: '', linkError: '' };
+const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false, link: '', linkError: '', picked: new Set() };
 const drafts = new Map();
 let source;
 let index;
 let indexed;
 let pending = false;
 let refreshResults = null;
+// La boîte de recherche du PC, quand elle est ouverte.
+let seeking = null;
+// La fiche dont l'image ou la vidéo est ouverte en grand.
+let viewing = null;
+// L'écran d'où une fiche a été ouverte : Échap y ramène.
+let cameFrom = null;
 // La recherche ouverte depuis un onglet se referme vers cet onglet.
 let openedFromTab = false;
 
@@ -69,7 +61,6 @@ const route = () => {
   return { name: name || 'bibliotheque', id: decodeURIComponent(rest.join('/')) };
 };
 
-const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
 const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' });
 const month = new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' });
@@ -96,31 +87,8 @@ const moment = (seconds) => {
   if (days <= 0) return time.format(date);
   return days === 1 ? `Hier, ${time.format(date)}` : day.format(date);
 };
-const length = (seconds) => {
-  if (!seconds) return '';
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
-};
-const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
-const author = (entry) => {
-  const kind = kindOf(entry);
-  if (kind === 'page') return entry.author ?? siteOf(entry) ?? 'Page web';
-  if (kind !== 'reel') return joined(KINDS[kind].name, entry.page_count && plural(entry.page_count, 'page'), entry.file_name !== entry.title && entry.file_name);
-  return entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu');
-};
 const openLabel = (entry) => (entry.platform && entry.platform !== 'instagram' ? "Voir l'original" : KINDS[kindOf(entry)].open);
-const joined = (...parts) => parts.filter(Boolean).join(' · ');
 const themeTag = (entry) => entry.theme !== 'Autre' && entry.theme;
-
-// Un lien capté n'est ouvert que s'il mène à un site web.
-const webLink = (value) => {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
-  } catch {
-    return null;
-  }
-};
 
 const thumbnail = (entry, iconSize = 16) => {
   if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon(KINDS[kindOf(entry)].icon, iconSize));
@@ -150,6 +118,139 @@ const laptopStatus = () => {
   const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
   return online ? heard : `Hors ligne. ${heard}`;
 };
+
+/* Actions rapides */
+
+// Une action qui ne vaut pas pour un sujet n'est pas montrée. Un sujet est une Entrée, un Envoi, ou les deux.
+const linkOf = ({ entry, send }) => webLink(entry?.url ?? send?.url);
+const ACTIONS = [
+  { id: 'retry', key: 'R', icon: 'retry', label: 'Relancer', fits: ({ send }) => send?.state === 'failed' && send.url },
+  { id: 'claude', key: 'C', icon: 'claude', label: 'Copier pour Claude', fits: ({ entry }) => entry },
+  // Le téléphone et le site n'ont que des miniatures.
+  { id: 'image', key: 'I', icon: 'image', label: "Copier l'image", fits: ({ entry }) => entry?.has_thumbnail && source.state.kind === 'laptop' },
+  { id: 'link', key: 'L', icon: 'link', label: 'Copier le lien', fits: linkOf },
+  { id: 'open', key: 'O', icon: 'external', label: "Voir l'original", fits: linkOf },
+  { id: 'note', key: 'N', icon: 'note', label: 'Noter', fits: ({ entry }) => entry },
+  { id: 'pick', key: 'X', icon: 'pick', label: 'Choisir plusieurs', fits: ({ entry }) => entry },
+];
+const BY_TOUCH = ['retry', 'claude', 'link', 'open'];
+const actionsFor = (subject) =>
+  ACTIONS.filter(({ fits }) => fits(subject)).map((action) => (action.id === 'pick' && ui.picked.has(subject.entry.id) ? { ...action, label: 'Ne plus choisir' } : action));
+
+const subjectOf = (node) => {
+  const { entry: entryId, send: sendId } = node?.closest('[data-entry], [data-send]')?.dataset ?? {};
+  const entry = entryId && source.state.entries.find(({ id }) => id === entryId);
+  const send = sendId && source.state.sends.find(({ id, job_id }) => (id ?? job_id) === sendId);
+  return entry || send ? { entry, send } : null;
+};
+// Ce que vise une touche : la ligne choisie, sinon la fiche affichée.
+const currentSubject = () => (viewing ? { entry: viewing } : (subjectOf(document.activeElement) ?? subjectOf(document.querySelector('.shell:not(.leaving) .card'))));
+
+const itemClass = (entry) => `item ${ui.picked.has(entry.id) ? 'picked' : ''}`;
+const roundButtons = (subject, ids) =>
+  ids
+    .map((id) => ACTIONS.find((action) => action.id === id))
+    .filter(({ fits }) => fits(subject))
+    .map(({ id, key, icon: picture, label }) => h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': id, 'aria-label': label }, icon(picture, 14), tip(label, key)));
+const quick = (subject, ids) =>
+  h(
+    'span',
+    { class: 'quick only-pc' },
+    roundButtons(subject, ids),
+    h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': 'more', 'aria-label': 'Toutes les actions', 'aria-haspopup': 'menu' }, icon('more', 14), tip('Toutes les actions')),
+  );
+const mainButton = () => h('button', { class: 'pill primary main', type: 'button', 'data-act': 'claude' }, icon('claude', 14), 'Copier pour Claude', keys('C'));
+
+const noteOf = (entry) => drafts.get(entry.id) ?? entry.note;
+const pickedEntries = () => [...ui.picked].map((id) => source.state.entries.find((entry) => entry.id === id)).filter(Boolean);
+
+const pickBar = () => {
+  const entries = pickedEntries();
+  if (!entries.length) return null;
+  return h(
+    'div',
+    { class: 'many', role: 'group', 'aria-label': 'Fiches choisies' },
+    h('span', { class: 'pile' }, entries.slice(-4).map((entry) => h('span', { 'data-id': `pile-${entry.id}` }, thumbnail(entry, 12)))),
+    h('strong', { role: 'status' }, plural(entries.length, 'fiche')),
+    mainButton(),
+    entries.some((entry) => webLink(entry.url)) && h('button', { class: 'round act', type: 'button', 'data-act': 'link', 'aria-label': 'Copier les liens' }, icon('link', 14), tip('Copier les liens', 'L')),
+    h('button', { class: 'round act', type: 'button', 'data-act': 'clear', 'aria-label': 'Ne plus rien choisir' }, icon('cross', 14), tip('Ne plus rien choisir', 'Échap')),
+  );
+};
+// Le choix change sans redessiner l'écran : la liste garde sa place et ses mouvements.
+const showPicks = () => {
+  for (const node of document.querySelectorAll('.item[data-entry]')) node.classList.toggle('picked', ui.picked.has(node.dataset.entry));
+  const before = document.querySelector('.many');
+  const known = new Set([...(before?.querySelectorAll('.pile > span') ?? [])].map((node) => node.dataset.id));
+  const bar = pickBar();
+  if (bar && before) {
+    bar.classList.add('still');
+    for (const node of bar.querySelectorAll('.pile > span')) node.classList.toggle('new', !known.has(node.dataset.id));
+  }
+  if (before && bar) before.replaceWith(bar);
+  else if (bar) document.querySelector('.shell:not(.leaving) main')?.append(bar);
+  else before?.remove();
+};
+const togglePick = (entry) => {
+  if (!ui.picked.delete(entry.id)) ui.picked.add(entry.id);
+  showPicks();
+};
+const clearPicks = () => {
+  ui.picked.clear();
+  showPicks();
+};
+
+const say = async (copying, text) => {
+  // Android 13 montre lui-même ce qui vient d'être copié.
+  if (!(await copying)) toast(text);
+};
+const visit = (address) => h('a', { href: address, target: '_blank', rel: 'noreferrer' }).click();
+const writeNote = (entry) => {
+  if (!document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(entry.id)}"]`)) {
+    location.hash = entryLink(entry);
+    showRoute();
+  }
+  document.getElementById('note')?.focus();
+};
+
+/** Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait. */
+const act = async (id, subject, { button, from, all = false } = {}) => {
+  const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
+  try {
+    if (id === 'claude') {
+      const text = brief(entries.map((entry) => ({ ...entry, note: noteOf(entry) })));
+      await say(copyText(text), entries.length > 1 ? `${entries.length} fiches copiées pour Claude` : 'Fiche copiée pour Claude');
+    } else if (id === 'link') {
+      const links = entries.length ? entries.map(({ url }) => webLink(url)).filter(Boolean) : [linkOf(subject)];
+      await say(copyText(links.join('\n')), links.length > 1 ? `${links.length} liens copiés` : 'Lien copié');
+    } else if (id === 'image') {
+      const [entry] = entries;
+      const shown = viewing && document.querySelector('.viewer :is(video, img)');
+      const original = source.media(entry).find(({ mime }) => mime.startsWith('image/'))?.url;
+      await copyImage(shown ? (shown.tagName === 'VIDEO' ? shown : shown.src) : (original ?? (await source.thumbnail(entry))));
+      toast('Image copiée', { image: await source.thumbnail(entry), from });
+    } else if (id === 'open') visit(linkOf(subject));
+    else if (id === 'note') writeNote(entries[0]);
+    else if (id === 'pick') togglePick(entries[0]);
+    else if (id === 'clear') clearPicks();
+    else if (id === 'retry') document.querySelector(`[data-send="${CSS.escape(subject.send.id ?? subject.send.job_id)}"] .retry`)?.click();
+    if (['claude', 'link', 'image'].includes(id)) tick(button);
+    return true;
+  } catch (error) {
+    toast(id === 'image' ? `Image pas copiée : ${error.message}` : 'Copie refusée. Clique dans la page, puis réessaie.', { failed: true });
+    return false;
+  }
+};
+
+const menuItems = (subject, node) =>
+  actionsFor(subject).map((action) => ({ label: action.label, picture: action.icon, key: action.key, run: () => act(action.id, subject, { from: node?.querySelector('img.thumb') }) }));
+const showSheet = (subject) =>
+  openSheet(
+    actionsFor(subject)
+      .filter(({ id }) => BY_TOUCH.includes(id))
+      .map((action) => ({ label: action.label, picture: action.icon, main: action.id === 'claude', run: () => act(action.id, subject) })),
+    [subject.entry ? thumbnail(subject.entry) : h('span', { class: 'thumb missing' }, icon('link')), h('strong', {}, subject.entry?.title ?? subject.send.title ?? subject.send.url)],
+  );
 
 /* Navigation */
 
@@ -199,7 +300,7 @@ const side = () => {
       h('span', { class: 'grow' }, 'Scriptor'),
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
-    sideLink('recherche', 'Rechercher', 'search', 'Ctrl K'),
+    h('button', { class: 'nav', type: 'button', onclick: openFinder }, icon('search'), h('span', { class: 'grow' }, 'Rechercher'), keys('Ctrl K')),
     sideLink('bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
     sideLink('inspirations', 'Inspirations', 'grid'),
     sideLink('envois', 'Envois', 'send', waiting || null),
@@ -325,18 +426,23 @@ const visibleEntries = () =>
 
 const row = (entry, current) =>
   h(
-    'a',
-    { class: 'row', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id, 'data-move': entry.id },
-    thumbnail(entry),
+    'div',
+    { class: itemClass(entry), 'data-entry': entry.id, 'data-move': entry.id },
     h(
-      'span',
-      { class: 'grow' },
-      h('strong', {}, entry.title),
-      h('span', { class: 'meta only-pc' }, author(entry)),
-      h('span', { class: 'meta only-phone' }, joined(themeTag(entry), kindOf(entry) === 'reel' ? length(entry.duration_secs) : author(entry), day.format(entry.added_at * 1000))),
+      'a',
+      { class: 'row', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id, draggable: 'false' },
+      thumbnail(entry),
+      h(
+        'span',
+        { class: 'grow' },
+        h('strong', {}, entry.title),
+        h('span', { class: 'meta only-pc' }, author(entry)),
+        h('span', { class: 'meta only-phone' }, joined(themeTag(entry), kindOf(entry) === 'reel' ? length(entry.duration_secs) : author(entry), day.format(entry.added_at * 1000))),
+      ),
+      themeTag(entry) && h('span', { class: 'tag' }, entry.theme),
+      h('time', {}, length(entry.duration_secs)),
     ),
-    themeTag(entry) && h('span', { class: 'tag' }, entry.theme),
-    h('time', {}, length(entry.duration_secs)),
+    quick({ entry }, ['claude', 'image', 'link']),
   );
 
 const filterMenu = () => {
@@ -380,7 +486,7 @@ const library = (selected) => {
     ui.theme ? VIEWS[ui.theme] : 'Bibliothèque',
     [
       source.state.entries.length > 0 && filterMenu(),
-      h('a', { class: 'pill only-pc', href: '#/recherche' }, icon('search'), 'Rechercher'),
+      h('button', { class: 'pill only-pc', type: 'button', onclick: openFinder }, icon('search'), 'Rechercher'),
       h('a', { class: 'round only-phone', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien' }, icon('plus')),
     ],
     current && !compact.matches ? h('div', { class: 'split' }, list, card(current)) : list,
@@ -475,7 +581,7 @@ const card = (entry) => {
   const link = webLink(entry.url);
   return h(
     'article',
-    { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}` },
+    { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
     h(
       'div',
       { class: 'lead' },
@@ -489,6 +595,7 @@ const card = (entry) => {
         link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
       ),
     ),
+    h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link'])),
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
     entry.points.length > 0 && block('À retenir', h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
     entry.visual && block("À l'écran", h('p', {}, entry.visual)),
@@ -513,7 +620,14 @@ const detail = (id) => {
     'div',
     { class: 'detail', 'data-scroll': `card-${id}` },
     h('a', { class: 'float left', href: '#/bibliotheque', 'aria-label': 'Retour', onclick: back }, icon('back', 18)),
-    link && h('a', { class: 'float right', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, icon('external', 18)),
+    entry &&
+      h(
+        'div',
+        { class: 'deck', 'data-entry': entry.id },
+        mainButton(),
+        link && h('button', { class: 'round', type: 'button', 'data-act': 'link', 'aria-label': 'Copier le lien' }, icon('link', 18)),
+        link && h('a', { class: 'round', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, icon('external', 18)),
+      ),
     entry ? card(entry) : !source.state.loaded ? empty(LOADING) : empty('Fiche introuvable', "Cette fiche n'est pas encore arrivée ici, ou elle a été retirée."),
   );
 };
@@ -539,6 +653,7 @@ const view = (entry, media) => {
     stage,
     step('Média précédent', 'back', 'previous', -1),
     step('Média suivant', 'forward', 'next', 1),
+    source.state.kind === 'laptop' && h('button', { class: 'round grab', type: 'button', 'data-act': 'image', 'aria-label': "Copier l'image" }, icon('image'), tip("Copier l'image", 'I')),
     h('button', { class: 'round', type: 'button', 'aria-label': 'Fermer', onclick: () => dialog.close() }, icon('cross')),
   );
   dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
@@ -547,7 +662,11 @@ const view = (entry, media) => {
     if (event.key === 'ArrowLeft') show(-1);
     if (event.key === 'ArrowRight') show(1);
   });
-  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('close', () => {
+    viewing = null;
+    dialog.remove();
+  });
+  viewing = entry;
   document.body.append(dialog);
   show(0);
   dialog.showModal();
@@ -593,20 +712,20 @@ const finder = () => {
   const results = h('div', { class: 'results' });
   const count = h('p', { class: 'sr', role: 'status' });
   const show = () => {
-    const found = search(currentIndex(), ui.query, compact.matches ? 20 : 10);
+    const found = search(currentIndex(), ui.query, 20);
     count.textContent = ui.query.trim() ? plural(found.length, 'résultat') : '';
     results.replaceChildren(
-      ...found.map(({ entry, match }) =>
+      ...found.map(({ entry, match, why }) =>
         h(
           'a',
-          { class: 'result', href: entryLink(entry) },
+          { class: 'result', href: entryLink(entry), 'data-entry': entry.id, draggable: 'false' },
           thumbnail(entry),
           h(
             'span',
             {},
             h('strong', {}, entry.title),
-            h('span', { class: 'extract' }, excerpt(match.text, ui.query)),
-            h('span', { class: 'why' }, ORIGINS[match.origin] ?? 'Fiche', h('span', { class: 'muted only-pc' }, ` · ${joined(author(entry), length(entry.duration_secs))}`)),
+            h('span', { class: 'extract' }, marked(excerpt(match.text, ui.query), ui.query)),
+            h('span', { class: 'why' }, reason({ match, why })),
           ),
         ),
       ),
@@ -629,7 +748,7 @@ const finder = () => {
       show();
     },
     onkeydown: (event) => {
-      if (event.key === 'Enter') compact.matches ? input.blur() : results.querySelector('a')?.click();
+      if (event.key === 'Enter') input.blur();
     },
   });
   show();
@@ -637,7 +756,6 @@ const finder = () => {
   return h(
     'div',
     { class: 'panel' },
-    h('header', { class: 'head only-pc' }, h('h1', {}, 'Rechercher')),
     h(
       'div',
       { class: 'scroll', 'data-scroll': 'search' },
@@ -647,13 +765,12 @@ const finder = () => {
         h(
           'div',
           { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Scriptor'), input, h('a', { class: 'close only-phone', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Scriptor'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
           count,
           results,
         ),
         suggestions().length > 0 &&
           strip('suggestions', {}, [
-            h('span', { class: 'only-pc' }, 'Essaie'),
             ...suggestions().map((term) =>
               h(
                 'button',
@@ -673,6 +790,66 @@ const finder = () => {
       ),
     ),
   );
+};
+
+/* Recherche du PC */
+
+const seekTools = () => ({
+  find: (query) => search(currentIndex(), query, 20),
+  latest: () => source.state.entries.slice(0, 8),
+  suggestions: () => suggestions().slice(0, 3),
+  loading: () => (source.state.loaded ? null : LOADING),
+  empty: () => "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici.",
+  thumbnail,
+  noteOf,
+  actions: (entry) => actionsFor({ entry }),
+  picks: () => pickedEntries().length,
+  isPicked: (entry) => ui.picked.has(entry.id),
+});
+
+const openFinder = () => {
+  if (compact.matches) {
+    location.hash = '#/recherche';
+    showRoute();
+    document.getElementById('query')?.select();
+    return;
+  }
+  if (seeking) return;
+  document.querySelector('.viewer[open]')?.close();
+  const closed = (query) => {
+    ui.query = query;
+    seeking = null;
+  };
+  const open = async (entry, preview) => {
+    const start = preview.querySelector('.picture img')?.getBoundingClientRect();
+    seeking?.close();
+    location.hash = entryLink(entry);
+    showRoute();
+    // L'image de l'aperçu rejoint la fiche, une fois son adresse connue.
+    await source.thumbnail(entry);
+    const cover = document.querySelector('.card .cover img.thumb');
+    if (start && cover) fly(start, cover, document.body, OPENING_ENTRY);
+  };
+  const run = (id, entry, options) => {
+    if (id === 'note') seeking?.close(true);
+    return act(id, { entry }, { ...options, all: true });
+  };
+  seeking = openSeek({ ...seekTools(), open, run }, ui.query, closed);
+};
+
+// La recherche seule, dans la petite fenêtre qu'un raccourci du bureau ouvre. Sans cette
+// fenêtre, dans un navigateur, elle reste une page.
+const smallWindow = () => globalThis.webkit?.messageHandlers?.scriptor;
+const aloneFinder = () => {
+  const goTo = (address) => (smallWindow() ? smallWindow().postMessage(address) : (location.hash = address));
+  const leave = () => {
+    ui.picked.clear();
+    // Sans adresse à montrer, la fenêtre s'efface.
+    smallWindow()?.postMessage('');
+  };
+  const run = (id, entry, options) => (id === 'note' ? goTo(`#/noter/${entry.id}`) : act(id, { entry }, { ...options, all: true }));
+  seeking = seekBox({ ...seekTools(), open: (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true });
+  return seeking.box;
 };
 
 /* Inspirations */
@@ -705,7 +882,12 @@ const inspirations = () => {
               'div',
               { class: 'tiles' },
               shown.map((entry) =>
-                h('a', { class: 'tile', href: entryLink(entry), 'data-move': entry.id }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
+                h(
+                  'div',
+                  { class: itemClass(entry), 'data-entry': entry.id, 'data-move': entry.id },
+                  h('a', { class: 'tile', href: entryLink(entry), 'data-id': entry.id, draggable: 'false' }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
+                  quick({ entry }, ['image', 'claude']),
+                ),
               ),
             ),
           )
@@ -810,10 +992,14 @@ const sendRow = (send) => {
   const picture = isDone ? (entry ? thumbnail(entry) : h('span', { class: 'thumb missing' }, icon('check'))) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : progress(share));
   const detail = isFailed ? failureText(send) : isDone ? (entry ? author(entry) : 'Fiche retirée ou pas encore reçue') : label;
   const content = [picture, h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, detail)), h('time', {}, moment(send.sent_at))];
+  const id = send.id ?? send.job_id;
+  const opens = isDone && entry;
   return h(
     'li',
-    { class: isFailed && 'failed' },
-    isDone && entry ? h('a', { class: 'row', href: entryLink(entry), 'data-id': send.id ?? send.job_id }, content) : h('div', { class: 'row' }, content, isFailed && send.url && retryButton(send)),
+    { class: `${isFailed ? 'failed' : ''} ${opens ? itemClass(entry) : 'item'}`, 'data-send': id, 'data-entry': opens && entry.id },
+    opens
+      ? [h('a', { class: 'row', href: entryLink(entry), 'data-id': id, draggable: 'false' }, content), quick({ entry }, ['claude', 'image', 'link'])]
+      : h('div', { class: 'row', tabindex: 0, 'data-id': id }, content, isFailed && send.url && [h('span', { class: 'inline' }, roundButtons({ send }, ['open', 'link'])), retryButton(send)]),
   );
 };
 
@@ -953,6 +1139,7 @@ const SCREENS = {
   bibliotheque: () => library(),
   reel: (id) => (compact.matches ? detail(id) : library(id)),
   recherche: finder,
+  'recherche-rapide': aloneFinder,
   inspirations,
   envois: sends,
   appairer: pairScreen,
@@ -960,7 +1147,7 @@ const SCREENS = {
   'partage-lecture': () => empty('Lecture du fichier…', 'Scriptor le copie sur ce téléphone.'),
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
-const PLAIN = new Set(['recherche', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
+const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
 const TABS = ['bibliotheque', 'inspirations', 'envois'];
 const scrolls = new Map();
 let shown = '';
@@ -982,13 +1169,29 @@ const motionTo = (screen, leaving) => {
   return (from, to, _, steps) => slide(from, to, Math.sign(TABS.indexOf(screen) - TABS.indexOf(before)), marker, steps);
 };
 
+// Deux adresses demandent un geste plus qu'un écran.
+const takeRequest = () => {
+  const { name, id } = route();
+  if (name === 'recherche' && !compact.matches) {
+    history.replaceState(null, '', '#/bibliotheque');
+    return openFinder;
+  }
+  if (name === 'noter') {
+    history.replaceState(null, '', `#/reel/${id}`);
+    return () => document.getElementById('note')?.focus();
+  }
+  return null;
+};
+
 const render = () => {
+  const request = takeRequest();
   const { screen, id, key } = place();
   const leaving = document.querySelector('.shell:not(.leaving)');
   const move = motionTo(screen, leaving);
   const scale = settle();
-  const waits = !source.state.loaded && screen !== 'partage-lecture' && screen !== 'recherche' && screen !== 'reel';
+  const waits = !source.state.loaded && screen !== 'partage-lecture' && !screen.startsWith('recherche') && screen !== 'reel';
   refreshResults = null;
+  leaveMenu();
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
   for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
@@ -997,13 +1200,15 @@ const render = () => {
   const focused = document.activeElement?.closest?.('[data-id]:not(.chip), .chip[data-id]:focus-visible')?.dataset.id;
   const shell = h(
     'div',
-    { class: 'shell' },
-    side(),
-    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
+    { class: `shell ${screen === 'recherche-rapide' ? 'alone' : ''}` },
+    screen !== 'recherche-rapide' && side(),
+    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id), !compact.matches && screen !== 'recherche-rapide' && pickBar()),
     compact.matches && !PLAIN.has(screen) && tabs(),
   );
   // L'écran quitté reste dans la page sans en sortir : il perdrait sa position.
-  for (const node of [...document.body.children]) if (!move || node !== leaving) node.remove();
+  // Une confirmation et une recherche qui s'efface finissent sur l'écran suivant.
+  for (const node of [...document.body.children]) if (!(move && node === leaving) && !node.matches('.toast, .flying, .over')) node.remove();
+  shell.querySelector('.many')?.classList.add('still');
   document.body.append(shell);
   for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
   for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
@@ -1018,21 +1223,29 @@ const render = () => {
     }
     if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
   }
+  if (key !== shown) {
+    const before = shown.split('/')[0];
+    if (screen !== 'reel') cameFrom = null;
+    else if (['inspirations', 'envois'].includes(before)) cameFrom = `#/${before}`;
+  }
+  if (screen === 'recherche-rapide' && key !== shown) seeking.begin();
   shown = key;
   pending = false;
   move?.(leaving, shell, scale, {
     covered: () => startTyping(shell.querySelector('#query')),
     ended: () => pending && !isBusy() && render(),
   });
+  request?.();
 };
 
 const showRoute = () => {
-  if (place().key !== shown) render();
+  if (place().key !== shown || route().name === 'noter' || (route().name === 'recherche' && !compact.matches)) render();
 };
 
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
 const isBusy = () =>
   isMoving() ||
+  isMenuOpen() ||
   document.activeElement?.matches('input:not(#link:placeholder-shown), textarea, select') ||
   document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
@@ -1040,40 +1253,144 @@ const update = () => {
   else {
     pending = true;
     refreshResults?.();
+    seeking?.refresh();
   }
 };
 
-const moveFocus = (step) => {
-  const links = [...document.querySelectorAll('.row, .result')];
-  const position = links.indexOf(document.activeElement);
-  const next = links[position < 0 && step < 0 ? links.length - 1 : position + step];
-  next?.focus();
-  return Boolean(next);
+/* Déplacement au clavier */
+
+/** Montre une autre fiche à droite de la liste, sans redessiner la liste. */
+const follow = (entry, { keep = false } = {}) => {
+  const rows = [...document.querySelectorAll('.split .row')];
+  const next = rows.find((node) => node.dataset.id === entry.id);
+  const before = rows.find((node) => node.hasAttribute('aria-current'));
+  if (!next || next === before) return;
+  history[keep ? 'replaceState' : 'pushState'](null, '', entryLink(entry));
+  shown = place().key;
+  before?.removeAttribute('aria-current');
+  next.setAttribute('aria-current', 'true');
+  if (before) glide(before.parentElement, next.parentElement);
+  document.querySelector('.split > .card').replaceWith(card(entry));
+};
+
+const move = (key) => {
+  const nodes = [...document.querySelectorAll('.shell:not(.leaving) :is(.row, .result, .tile)')];
+  if (!nodes.length) return false;
+  const held = document.activeElement?.closest('.item, .result');
+  const at = nodes.findIndex((node) => (held ? held === node || held.contains(node) : node.hasAttribute('aria-current')));
+  const isGrid = nodes[0].matches('.tile');
+  if (!isGrid && !key.endsWith('Up') && !key.endsWith('Down')) return false;
+  const top = (node) => node.parentElement.offsetTop;
+  const columns = isGrid ? nodes.filter((node) => top(node) === top(nodes[0])).length : 1;
+  const step = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1 }[key];
+  if (at === 0 && step < 0 && nodes[0].matches('.result')) {
+    document.getElementById('query').focus();
+    return true;
+  }
+  const next = nodes[at < 0 ? (step < 0 ? nodes.length - 1 : 0) : at + step];
+  if (!next) return at >= 0;
+  const entry = next.closest('.split') && subjectOf(next)?.entry;
+  if (entry) follow(entry, { keep: true });
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest' });
+  return true;
+};
+
+const goBack = () => {
+  const { id } = route();
+  const from = cameFrom;
+  location.hash = from;
+  showRoute();
+  document.querySelector(`.item[data-entry="${CSS.escape(id)}"] > :is(a, .row)`)?.focus();
+};
+
+const escape = () => {
+  const menu = document.querySelector('details[open]');
+  if (menu) menu.open = false;
+  else if (document.activeElement?.matches('#note, #link, select')) {
+    document.activeElement.blur();
+    document.querySelector('.row[aria-current]')?.focus({ preventScroll: true });
+  } else if (ui.picked.size) clearPicks();
+  else if (route().name === 'recherche') location.hash = '#/bibliotheque';
+  else if (cameFrom) goBack();
 };
 
 const listenToKeys = () => {
   document.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    if (event.defaultPrevented) return;
+    // Une touche pressée juste après un clic vaut pour l'écran demandé, pas pour celui qu'on quitte.
+    showRoute();
+    const control = (event.ctrlKey || event.metaKey) && !event.altKey;
+    const key = event.key.toLowerCase();
+    if (control && key === 'k') {
       event.preventDefault();
-      location.hash = '#/recherche';
-      showRoute();
-      document.getElementById('query').select();
+      if (!document.querySelector('.alone')) openFinder();
       return;
     }
-    if (document.querySelector('dialog[open]')) return;
-    const typing = document.activeElement?.matches('textarea, select, input:not(#query)');
-    if (!typing && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && moveFocus(event.key === 'ArrowDown' ? 1 : -1)) {
-      event.preventDefault();
-    }
+    if (document.querySelector('dialog[open]') && !viewing) return;
     if (event.key === 'Escape') {
-      const menu = document.querySelector('details[open]');
-      if (menu) menu.open = false;
-      else if (route().name === 'recherche') location.hash = '#/bibliotheque';
+      if (!viewing) escape();
+      return;
     }
+    const { activeElement } = document;
+    if (event.key.startsWith('Arrow') && !viewing && !control && !activeElement?.matches('textarea, select, input:not(#query)')) {
+      if (activeElement?.matches('#query') && event.key !== 'ArrowDown') return;
+      if (move(event.key)) event.preventDefault();
+      return;
+    }
+    if (activeElement?.matches('textarea, select, input') || event.altKey || event.shiftKey) return;
+    // Ctrl C garde son sens dès que du texte est sélectionné.
+    if (control && (key !== 'c' || String(getSelection()))) return;
+    const subject = currentSubject();
+    if (event.key === ' ') {
+      if (viewing || !subject?.entry || activeElement?.closest('button, summary')) return;
+      event.preventDefault();
+      const media = source.media(subject.entry);
+      if (media.length) view(subject.entry, media);
+      return;
+    }
+    const isAll = ui.picked.size > 0 && !viewing && (key === 'c' || key === 'l');
+    const action = isAll ? ACTIONS.find((candidate) => candidate.key.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key.toLowerCase() === key);
+    if (!action || event.repeat || (viewing && ['note', 'pick'].includes(action.id))) return;
+    event.preventDefault();
+    const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (activeElement?.closest('.item') ?? document.querySelector('.shell:not(.leaving) .card'));
+    act(action.id, subject, { all: isAll, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
     const menu = document.querySelector('details[open]');
     if (menu && !menu.contains(event.target)) menu.open = false;
+    const button = event.target.closest('[data-act]');
+    if (button && !button.closest('.seek')) {
+      const node = button.closest('.item, .card, .deck');
+      const subject = viewing ? { entry: viewing } : subjectOf(button);
+      if (button.dataset.act === 'more') openMenu(menuItems(subject, node), button);
+      else act(button.dataset.act, subject, { button, from: node?.querySelector('img.thumb'), all: Boolean(button.closest('.many')) });
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const item = event.target.closest('.item');
+    const entry = item && subjectOf(item)?.entry;
+    if (!entry || compact.matches) return;
+    if (ui.picked.size && event.target.closest('.thumb')) {
+      event.preventDefault();
+      togglePick(entry);
+    } else if (item.closest('.split')) {
+      event.preventDefault();
+      follow(entry);
+      item.querySelector('.row').focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener('contextmenu', (event) => {
+    const node = event.target.closest('.item, .result');
+    const subject = subjectOf(node);
+    if (!subject || !actionsFor(subject).length) return;
+    event.preventDefault();
+    if (compact.matches) {
+      showSheet(subject);
+      return;
+    }
+    // La touche Menu n'a pas de position : le menu s'ouvre sous la ligne.
+    openMenu(menuItems(subject, node), event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : node);
   });
   document.addEventListener('focusout', () => setTimeout(() => pending && !isBusy() && render()));
 };
@@ -1134,6 +1451,12 @@ const start = async () => {
   }
   listenToKeys();
   compact.addEventListener('change', render);
+  // La petite fenêtre de recherche garde sa page entre deux ouvertures.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !document.querySelector('.alone')) return;
+    document.querySelector('.toast')?.remove();
+    seeking.begin();
+  });
   window.addEventListener('hashchange', showRoute);
   render();
   await source.start(update);
