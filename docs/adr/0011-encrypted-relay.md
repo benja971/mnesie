@@ -18,4 +18,4 @@ Le relais est un crate autonome dans `relay/`, avec son propre `Cargo.lock`. Le 
 
 Le relais ne peut ni chercher ni trier : le téléphone garde sa propre copie des fiches. Une clé perdue impose un nouvel appairage. Le relais sert le code de l'app, donc le chiffrement ne protège pas d'un serveur dont quelqu'un a pris le contrôle.
 
-Le relais sert depuis plusieurs personnes : voir l'[ADR 0014](0014-shared-relay.md).
+Le relais sert depuis plusieurs personnes : voir l'[ADR 0015](0015-shared-relay.md).
