@@ -1099,7 +1099,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.3.0\n")
+        .stdout("scriptor 0.3.1\n")
         .stderr(predicate::str::is_empty());
 }
 
