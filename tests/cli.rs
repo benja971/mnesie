@@ -7493,12 +7493,12 @@ fn install_profile(env: &TestEnv, is_private: bool) {
     };
     let user = block(json!({
         "username": "kopp", "full_name": "Kopp", "biography": "Webdesigner à Hambourg",
-        "is_private": is_private, "profile_pic_url": "https://cdn.example/picture.jpg",
+        "is_private": is_private, "profile_pic_url": "https://www.instagram.com/cdn/picture.jpg",
     }));
     let node = |code: &str, kind: u8, caption: &str, cover: &str| {
         json!({"node": {
             "code": code, "pk": "4061696615431583871", "media_type": kind,
-            "caption": {"text": caption}, "display_uri": format!("https://cdn.example/{cover}"),
+            "caption": {"text": caption}, "display_uri": format!("https://www.instagram.com/cdn/{cover}"),
         }})
     };
     let posts = block(json!({"polaris_ordered_timeline_connection": {"edges": [
@@ -7554,9 +7554,9 @@ fn knowledge_batch_describes_a_profile_without_capturing_its_posts() {
         acquired.lines().collect::<Vec<_>>(),
         [
             PROFILE,
-            "https://cdn.example/picture.jpg",
-            "https://cdn.example/one.jpg",
-            "https://cdn.example/missing.jpg",
+            "https://www.instagram.com/cdn/picture.jpg",
+            "https://www.instagram.com/cdn/one.jpg",
+            "https://www.instagram.com/cdn/missing.jpg",
         ]
     );
     for query in ["animations de sites", "Hambourg", "grille en perspective"] {
