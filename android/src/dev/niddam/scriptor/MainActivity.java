@@ -12,7 +12,9 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
+import android.webkit.WebBackForwardList;
 import android.webkit.WebChromeClient;
+import android.webkit.WebHistoryItem;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -150,8 +152,11 @@ public final class MainActivity extends Activity {
     Toast.makeText(this, "Partage impossible à garder. La mémoire est peut-être pleine.", Toast.LENGTH_LONG).show();
   }
 
+  /** La page d'avant l'appairage n'existe plus à cette adresse : le geste retour s'arrête avant elle. */
   private void back() {
-    if (web.canGoBack()) web.goBack();
+    WebBackForwardList history = web.copyBackForwardList();
+    WebHistoryItem previous = history.getItemAtIndex(history.getCurrentIndex() - 1);
+    if (previous != null && previous.getUrl().startsWith(Relay.origin(this) + "/")) web.goBack();
     else moveTaskToBack(true);
   }
 
