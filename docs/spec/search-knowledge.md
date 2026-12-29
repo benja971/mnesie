@@ -29,13 +29,13 @@ son type, une Référence vers sa Fiche et un résumé minimal de sa Source. La
 lecture bornée existante de la Fiche donne ensuite accès à la Couverture et aux
 Ancrages de preuve complets.
 
-Une Requête de connaissance est un texte littéral. Une Source correspond si ses
-Énoncés contiennent au moins la moitié des mots utiles, après normalisation de la
-casse, des accents et des variantes de mots. Le classement utilise une Pertinence
+Une Requête de connaissance est un texte littéral. Une Source correspond si elle
+contient au moins un mot utile, après normalisation de la casse, des accents et des
+variantes de mots. Celles qui en contiennent au moins la moitié passent devant. Le classement utilise une Pertinence
 lexicale locale, avec un bonus pour un mot exact et pour une phrase exacte ; la
 date ne départage que les résultats de même pertinence. La capacité retourne
-toutes les Sources correspondantes par pages stables, sans exposer de score
-numérique ni prétendre répondre à la question de l'utilisateur.
+toutes les Sources correspondantes par pages stables, avec les raisons de
+chacune, sans prétendre répondre à la question de l'utilisateur.
 
 ## User Stories
 
@@ -75,12 +75,12 @@ numérique ni prétendre répondre à la question de l'utilisateur.
 - Le Contrat agent ajoute `knowledge search <query>` avec les options `--cursor` et `--limit`. Cette capacité est distincte de `capture search`, qui conserve son rôle de recherche technique dans les Artefacts publiés.
 - Une Requête de connaissance doit produire au moins un token après analyse. Une Requête vide ou ne produisant aucun token retourne une erreur structurée `invalid_request`. Une Requête valide sans Énoncé correspondant retourne une page de Résultats vide.
 - Le premier jalon accepte seulement une Requête littérale. Il ne reconnaît ni opérateurs booléens, ni guillemets de phrase, ni exclusions, ni recherche préfixe, ni syntaxe de champ. Un harness d'IA reformule une question en termes de recherche avant l'appel.
-- Les mots vides de la Requête sont ignorés, sauf si elle n'en contient pas d'autre. Une Source correspond si elle contient au moins la moitié des mots restants, arrondie au supérieur. La recherche compare le texte des Énoncés et, avec un poids réduit, les Termes de recherche de la Fiche, jamais les URLs, comptes, hashes, Couverture, Ancrages, paramètres de Provider ou texte des Preuves.
+- Les mots vides de la Requête sont ignorés, sauf si elle n'en contient pas d'autre. Les Sources qui contiennent au moins la moitié des mots restants, arrondie au supérieur, passent devant ; les autres suivent avec `why.fallback`. La recherche compare le titre, le texte des Énoncés et la note de la personne et, avec un poids réduit, les Termes de recherche de la Fiche, l'auteur, le compte et le texte lu à l'écran, jamais les URLs, hashes, Couverture, Ancrages, paramètres de Provider ou texte des Preuves.
 - L'analyseur `knowledge_v2` applique une segmentation Unicode sur ponctuation et espaces, la normalisation en minuscules et le repli des accents. Il indexe trois formes de chaque mot : exacte, racine française et racine anglaise. La racine se calcule avant le repli des accents, car les règles françaises les lisent. Les préfixes de mise en forme des Fiches, comme « La Source indique : », ne sont pas indexés. Correction orthographique, fuzzy matching et n-grams ne font pas partie de ce jalon.
-- La Pertinence lexicale est la somme, pour chaque mot, du meilleur score BM25 parmi ses formes, calculé par Source. La forme exacte pèse deux fois plus que la racine, et les Termes de recherche deux fois moins. Une phrase exacte de plusieurs mots ajoute un bonus. Aucun score numérique n'est retourné par le Contrat agent.
+- La Pertinence lexicale est la somme, pour chaque mot, du meilleur score BM25 parmi ses formes, calculé par Source. La forme exacte pèse deux fois plus que la racine, et les Termes de recherche deux fois moins. Une phrase exacte de plusieurs mots ajoute un bonus. Chaque Résultat donne ses raisons dans `why` : `words` (mot cherché, mot trouvé, `how` valant `exact`, `close` ou `related`, origines de la plus parlante à la moins parlante, points), `missing`, `phrase` et `fallback`. La somme des points est le score.
 - L'ordre total est : Pertinence lexicale décroissante, date de publication distante décroissante lorsqu'elle existe, date de publication de Capture décroissante sinon, puis Référence de Fiche par ordre stable. La date ne constitue pas une prime de pertinence.
 - Une page contient vingt Résultats par défaut et au plus cent. Le curseur est opaque, lié à la Requête normalisée et à un snapshot de la projection. Un curseur d'une autre Requête ou d'un autre snapshot est refusé par erreur structurée. La capacité ne tronque jamais silencieusement l'ensemble correspondant.
-- Un Résultat de connaissance représente une Source. Il contient le texte complet de l'Énoncé qui contient le plus de mots cherchés, son type, sa Référence de Fiche, son identifiant stable dans cette Fiche et un résumé minimal de Source, notamment son Locator. Le score, les autres Énoncés, les Ancrages, la Couverture et les Preuves n'apparaissent pas ; l'Agent les obtient avec la lecture bornée existante de la Fiche référencée.
+- Un Résultat de connaissance représente une Source. Il contient le texte complet de l'Énoncé qui contient le plus de mots cherchés, son type, sa Référence de Fiche, son identifiant stable dans cette Fiche et un résumé minimal de Source, notamment son Locator. Les autres Énoncés, les Ancrages, la Couverture et les Preuves n'apparaissent pas ; l'Agent les obtient avec la lecture bornée existante de la Fiche référencée.
 - Les cinq types d'Énoncé existants sont tous indexés et peuvent représenter une Source. Le type est toujours visible, y compris pour une Incertitude. Aucun type n'obtient de bonus, de malus ou de filtre.
 - La projection dédiée contient un enregistrement par Source, avec les Énoncés de ses Fiches `knowledge-card` actives et de version de format supportée. Elle exclut seulement un Énoncé attribué composé uniquement de hashtags ou de mentions, car ce marqueur social n'est pas une information recherchable. La Fiche et son Ancrage restent lisibles. Elle stocke les données strictement nécessaires à la pagination et au Résultat, sans dupliquer la Fiche complète ni les binaires.
 - Une Fiche active est déterminée par la Supersession de Fiche d'ADR-0007. La publication d'une nouvelle Fiche de même Recette et même État observé de Source rend la Fiche la plus récente active et laisse la précédente lisible hors recherche par défaut. Deux États observés distincts restent actifs.

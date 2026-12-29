@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
@@ -16,7 +17,8 @@ use super::{
     artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
     is_metadata_only_statement, is_not_found, knowledge_card_records, knowledge_source_identity,
     knowledge_statement_content, knowledge_tokens, library, list_manifests, now_secs, read_json,
-    repository_dir, sha256_bytes, unique_id, write_json,
+    rebuild_knowledge_index, record_knowledge_degradation, repository_dir, sha256_bytes, unique_id,
+    write_json,
 };
 
 pub(super) const THEMES: &[&str] = &[
@@ -53,10 +55,10 @@ pub(super) struct Entry {
     platform: Option<String>,
     author: Option<String>,
     handle: Option<String>,
-    published_at: Option<String>,
+    pub(super) published_at: Option<String>,
     /// Première Capture de la Source, en secondes Unix.
     added_at: u64,
-    captured_at: u64,
+    pub(super) captured_at: u64,
     pub(super) title: String,
     theme: String,
     /// `false` tant qu'aucun modèle n'a décrit la Source.
@@ -72,10 +74,29 @@ pub(super) struct Entry {
     duration_secs: Option<f64>,
     media: Vec<Media>,
     has_thumbnail: bool,
-    note: Option<String>,
+    pub(super) note: Option<String>,
     /// Les Énoncés comparés par la recherche, dans l'ordre de l'Index.
     statements: Vec<Statement>,
     search_terms: Vec<String>,
+}
+
+impl Entry {
+    /// Ce que la recherche compare. `texts` de `app/search.js` rend les mêmes textes
+    /// dans le même ordre.
+    pub(super) fn texts(&self) -> Vec<(Origin, String)> {
+        std::iter::once((Origin::Title, &self.title))
+            .chain(self.statements.iter().map(|one| (one.origin, &one.text)))
+            .chain(self.note.iter().map(|note| (Origin::Note, note)))
+            .chain(
+                [&self.author, &self.handle]
+                    .into_iter()
+                    .flatten()
+                    .map(|name| (Origin::Author, name)),
+            )
+            .chain(self.search_terms.iter().map(|term| (Origin::Terms, term)))
+            .map(|(origin, text)| (origin, text.clone()))
+            .collect()
+    }
 }
 
 /// Nature de la Source. L'app traite une valeur inconnue comme un reel : une
@@ -119,18 +140,29 @@ struct Statement {
     origin: Origin,
 }
 
-/// Où l'Énoncé a été lu, pour dire à la personne pourquoi un reel correspond.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Where a text comes from, most telling first. `ORIGINS` in `app/search.js` keeps the
+/// same order.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-enum Origin {
+pub(super) enum Origin {
+    Title,
+    /// Written by the user.
+    Note,
     Summary,
     Point,
     Tools,
     Visual,
     Caption,
     Transcript,
+    /// On-screen text.
     Screen,
+    /// Web page or document.
     Text,
+    Author,
+    /// Search terms that a model added.
+    Terms,
     Other,
 }
 
@@ -325,7 +357,7 @@ fn entry(
     })
 }
 
-fn entry_id(identity: &str) -> String {
+pub(super) fn entry_id(identity: &str) -> String {
     sha256_bytes(identity.as_bytes())
         .chars()
         .take(ENTRY_ID_CHARS)
@@ -760,6 +792,7 @@ pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) 
         let value = value.trim();
         (!value.is_empty()).then(|| value.to_string())
     };
+    let previous_note = annotation.note.clone();
     if let Some(note) = note {
         annotation.note = value(note);
     }
@@ -770,7 +803,18 @@ pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    write_json(&path, &annotation)
+    write_json(&path, &annotation)?;
+    // La note est dans l'Index ; le thème n'y est pas.
+    if annotation.note != previous_note
+        && let Err(error) = rebuild_knowledge_index()
+    {
+        record_knowledge_degradation(&error);
+    }
+    Ok(())
+}
+
+pub(super) fn note(identity: &str) -> Result<Option<String>> {
+    Ok(read_annotation(&entry_id(identity))?.note)
 }
 
 fn read_annotation(entry_id: &str) -> Result<Annotation> {

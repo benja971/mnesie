@@ -6,6 +6,8 @@ import { englishStemmer, frenchStemmer } from './vendor/snowball.js';
 const PHRASE_BOOST = 2;
 const EXACT_BOOST = 2;
 const TERMS_BOOST = 0.5;
+const PEOPLE_BOOST = 0.5;
+const SCREEN_BOOST = 0.5;
 const K1 = 1.2;
 const B = 0.75;
 const STOP_WORDS = new Set(
@@ -42,9 +44,12 @@ const FIELDS = {
   textEnglish: { form: 'english', boost: 1 },
   termsFrench: { form: 'french', boost: TERMS_BOOST },
   termsEnglish: { form: 'english', boost: TERMS_BOOST },
+  people: { form: 'exact', boost: PEOPLE_BOOST },
+  screenFrench: { form: 'french', boost: SCREEN_BOOST },
+  screenEnglish: { form: 'english', boost: SCREEN_BOOST },
 };
 
-const word = (token) => ({ exact: fold(token), french: french(token), english: english(token) });
+const word = (token) => ({ typed: token, exact: fold(token), french: french(token), english: english(token) });
 
 const queryWords = (query) => {
   const words = rawTokens(query).map(word);
@@ -71,6 +76,17 @@ const field = (tokens) => {
   return { positions, length: tokens.length, stored: storedLength(tokens.length) };
 };
 
+// Du plus parlant au moins parlant, comme `Origin` dans `src/agent/entries.rs`.
+const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'caption', 'transcript', 'screen', 'text', 'author', 'terms', 'other'];
+
+// Tout ce qui est comparé, dans l'ordre de `Entry::texts`.
+const texts = (entry) => [
+  { origin: 'title', text: entry.title },
+  ...candidates(entry),
+  ...[entry.author, entry.handle].filter(Boolean).map((text) => ({ origin: 'author', text })),
+  ...entry.search_terms.map((text) => ({ origin: 'terms', text })),
+];
+
 const candidates = (entry) =>
   entry.note ? [...entry.statements, { id: 'note', text: entry.note, origin: 'note' }] : entry.statements;
 
@@ -78,8 +94,11 @@ export const buildIndex = (entries) => {
   const documents = entries
     .filter((entry) => candidates(entry).length)
     .map((entry) => {
-      const content = rawTokens(candidates(entry).map(({ text }) => text).join('\n'));
-      const terms = rawTokens(entry.search_terms.join('\n'));
+      const compared = texts(entry);
+      const tokens = (selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
+      const content = tokens((origin) => !['screen', 'author', 'terms'].includes(origin));
+      const terms = tokens((origin) => origin === 'terms');
+      const screen = tokens((origin) => origin === 'screen');
       return {
         entry,
         fields: {
@@ -88,6 +107,9 @@ export const buildIndex = (entries) => {
           textEnglish: field(content.map(english)),
           termsFrench: field(terms.map(french)),
           termsEnglish: field(terms.map(english)),
+          people: field(tokens((origin) => origin === 'author').map(fold)),
+          screenFrench: field(screen.map(french)),
+          screenEnglish: field(screen.map(english)),
         },
       };
     });
@@ -120,34 +142,77 @@ const phraseFrequency = ({ positions }, tokens) => {
   return first.filter((start) => rest.every((found, rank) => found.includes(start + rank + 1))).length;
 };
 
-const score = (index, document, words, phrase) => {
-  let total = 0;
-  let matched = 0;
-  for (const wanted of words) {
-    let best = 0;
-    for (const [name, { form, boost }] of Object.entries(FIELDS)) {
-      const token = wanted[form];
-      const { positions, stored } = document.fields[name];
-      const frequency = positions.get(token)?.length;
-      if (frequency) {
-        best = Math.max(best, boost * bm25(index, name, stored, frequency, idf(index, name, token)));
-      }
-    }
-    if (best) {
-      matched += 1;
-      total += best;
-    }
-  }
-  if (matched < Math.ceil(words.length / 2)) return 0;
-  if (phrase.length > 1) {
-    const { text } = document.fields;
-    const frequency = phraseFrequency(text, phrase);
+const bestPoints = (index, document, wanted) => {
+  let best = 0;
+  for (const [name, { form, boost }] of Object.entries(FIELDS)) {
+    const { positions, stored } = document.fields[name];
+    const frequency = positions.get(wanted[form])?.length;
     if (frequency) {
-      const weight = phrase.reduce((sum, token) => sum + idf(index, 'text', token), 0);
-      total += PHRASE_BOOST * bm25(index, 'text', text.stored, frequency, weight);
+      best = Math.max(best, boost * bm25(index, name, stored, frequency, idf(index, name, wanted[form])));
     }
   }
-  return total;
+  return best;
+};
+
+const phrasePoints = (index, { fields: { text } }, phrase) => {
+  const frequency = phrase.length > 1 ? phraseFrequency(text, phrase) : 0;
+  if (!frequency) return 0;
+  const weight = phrase.reduce((sum, token) => sum + idf(index, 'text', token), 0);
+  return PHRASE_BOOST * bm25(index, 'text', text.stored, frequency, weight);
+};
+
+// Les points de chaque mot classent la fiche, puis expliquent sa place.
+const rank = (index, document, words, phrase) => {
+  const points = words.map((wanted) => bestPoints(index, document, wanted));
+  const matched = points.filter(Boolean).length;
+  const whole = matched ? phrasePoints(index, document, phrase) : 0;
+  return {
+    entry: document.entry,
+    points,
+    whole,
+    // La CLI compare des scores en simple précision : même arrondi, mêmes égalités.
+    score: Math.fround(points.reduce((sum, value) => sum + value, whole)),
+    fallback: matched < Math.ceil(words.length / 2),
+  };
+};
+
+const HOW = ['exact', 'close', 'related'];
+const matchKind = (origin, wanted, token) => {
+  const same = wanted.exact === token.exact;
+  const close = wanted.french === token.french || wanted.english === token.english;
+  if (origin === 'terms') return close ? 'related' : null;
+  if (same) return 'exact';
+  // Un nom ne se décline pas.
+  return close && origin !== 'author' ? 'close' : null;
+};
+
+const explain = ({ entry, points, whole, fallback }, words) => {
+  const place = ({ origin }) => ORIGINS.indexOf(origin);
+  const tokens = texts(entry)
+    .sort((left, right) => place(left) - place(right))
+    .flatMap(({ origin, text }) => rawTokens(text).map((token) => ({ origin, token: word(token) })));
+  const found = words.flatMap((wanted, position) => {
+    if (!points[position]) return [];
+    const hits = tokens
+      .map(({ origin, token }) => ({ origin, token, how: matchKind(origin, wanted, token) }))
+      .filter(({ how }) => how);
+    const [how] = HOW.filter((kind) => hits.some((hit) => hit.how === kind));
+    return [
+      {
+        query: wanted.typed,
+        found: hits.find((hit) => hit.how === how).token.typed,
+        how,
+        origins: [...new Set(hits.map(({ origin }) => origin))],
+        points: points[position],
+      },
+    ];
+  });
+  return {
+    words: found,
+    missing: words.filter((_, position) => !points[position]).map(({ typed }) => typed),
+    phrase: { found: whole > 0, points: whole },
+    fallback,
+  };
 };
 
 // L'Énoncé qui contient le plus de mots explique le résultat. Un mot proche
@@ -175,13 +240,19 @@ export const search = (index, query, limit = 20) => {
   const phrase = rawTokens(query).map(fold);
   if (!phrase.length || !index.documents.length) return [];
   const words = queryWords(query);
-  // La CLI compare des scores en simple précision : même arrondi, mêmes égalités.
+  // Une fiche qui contient la moitié des mots passe toujours devant. Les autres
+  // suivent : un souvenir imprécis ne donne pas une page vide.
   return index.documents
-    .map((document) => ({ entry: document.entry, score: Math.fround(score(index, document, words, phrase)) }))
-    .filter((result) => result.score > 0)
-    .sort((left, right) => right.score - left.score || newestFirst(left.entry, right.entry))
+    .map((document) => rank(index, document, words, phrase))
+    .filter(({ score }) => score > 0)
+    .sort((left, right) => left.fallback - right.fallback || right.score - left.score || newestFirst(left.entry, right.entry))
     .slice(0, limit)
-    .map((result) => ({ ...result, match: bestCandidate(result.entry, words) }));
+    .map((found) => ({
+      entry: found.entry,
+      score: found.score,
+      match: bestCandidate(found.entry, words),
+      why: explain(found, words),
+    }));
 };
 
 // Extrait centré sur le premier mot trouvé, pour les légendes longues.
