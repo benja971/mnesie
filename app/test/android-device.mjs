@@ -202,7 +202,8 @@ try {
   await until('le clavier de la recherche est rouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
   shell('input keyevent BACK');
   await until('le premier retour ferme le clavier', () => page.evaluate((before) => innerHeight === before, full));
-  shell('input keyevent BACK');
+  // Juste après l'ouverture du clavier, Android donne parfois ce premier retour à l'app.
+  if (await page.evaluate(() => location.hash.startsWith('#/recherche'))) shell('input keyevent BACK');
   await page.locator('.tabs').waitFor();
   await page.waitForFunction(() => document.body.children.length === 1);
   await screenshot('9-retour-de-recherche');
@@ -213,8 +214,8 @@ try {
     shell(`input swipe ${points[0]} ${y} ${points[1]} ${y} 200`);
   };
   const arrived = async (title) => {
-    await page.locator('.head h1', { hasText: title }).waitFor();
-    await page.waitForFunction(() => document.body.children.length === 1);
+    // Pendant le geste, les deux pages sont là : seule celle qui reste compte.
+    await page.waitForFunction((name) => document.body.children.length === 1 && document.querySelector('.head h1')?.innerText === name, title);
   };
   await swipe(0.8, 0.2);
   await arrived('Inspirations');
@@ -225,6 +226,17 @@ try {
   await screenshot('10-glissement');
   await tap(page.getByRole('link', { name: 'Bibliothèque' }).last());
   await arrived('Bibliothèque');
+
+  step('le geste retour quitte l’app sans rouvrir la page d’avant l’appairage');
+  for (let attempt = 0; attempt < 20 && isInFront(); attempt += 1) {
+    shell('input keyevent BACK');
+    await pause(700);
+  }
+  assert.ok(!isInFront(), "l'app est passée derrière");
+  assert.doesNotMatch(await page.evaluate(() => location.href), /scriptor\.invalid|chrome-error/);
+  shell(`am start -W -n ${ACTIVITY}`);
+  await until('Scriptor est revenu devant', isInFront);
+  await page.locator('.tabs').waitFor();
 
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();

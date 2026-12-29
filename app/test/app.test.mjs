@@ -426,6 +426,20 @@ test('le téléphone : glisser de côté change de page', async () => {
     await finger.swipe([left, 600], [right, 600], 1);
     await isOn('#/inspirations', 'Inspirations');
 
+    // Ou n'annonce la fin du chemin qu'au moment où le doigt se lève, plus de 80 ms après.
+    await page.evaluate(async ([from, to]) => {
+      const node = document.querySelector('.shell main');
+      const touch = (type, clientX) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch', clientX, clientY: 600 }));
+      touch('pointerdown', from);
+      touch('pointermove', from - 20);
+      touch('pointermove', from - 100);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      touch('pointerup', to);
+    }, [right, left]);
+    await isOn('#/envois', 'Envois');
+    await finger.swipe([left, 600], [right, 600]);
+    await isOn('#/inspirations', 'Inspirations');
+
     // Les bords sont au geste retour d'Android, les puces défilent, la liste aussi.
     await finger.swipe([5, 600], [right, 600]);
     await isOn('#/inspirations', 'Inspirations');
