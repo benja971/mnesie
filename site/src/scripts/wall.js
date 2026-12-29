@@ -42,7 +42,7 @@ const ask = () => {
   if (!query) {
     title.textContent = START.title;
     answer.textContent = START.answer;
-    asked.textContent = 'courbe violette';
+    asked.textContent = 'courbe jaune';
     show(FIRST);
     keep(FIRST, 'courbe jaune');
     return;
