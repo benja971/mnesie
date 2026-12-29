@@ -12,8 +12,8 @@ use serde::Serialize;
 use super::{
     KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
     RemoteProvenance, Why, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
-    entries, find_knowledge, is_text_mime, knowledge_card_records, knowledge_source_identity,
-    read_json, read_text_artifact, validate_id, validate_page_limit,
+    entries, find_knowledge, is_described, is_text_mime, knowledge_card_records,
+    knowledge_source_identity, read_json, read_text_artifact, validate_id, validate_page_limit,
 };
 
 #[derive(Serialize, JsonSchema)]
@@ -157,9 +157,7 @@ fn manifest(capture_id: &str) -> Result<Manifest> {
 /// Une recapture sans média ne doit pas cacher la description d'une ancienne.
 pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, String) {
     (
-        card.statements
-            .iter()
-            .any(|statement| statement.id == "description-resume"),
+        is_described(&card.statements),
         card.capture_published_at,
         card.derivative.created_at,
         card.derivative.reference.artifact_id.clone(),

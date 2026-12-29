@@ -4020,6 +4020,7 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
+while [ -e "$here/curl-gate" ]; do :; done
 copy "$here/curl-response" "$output"
 read -r status < "$here/curl-status" || true
 exit "$status"
@@ -6960,4 +6961,355 @@ fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
         of_type(&received, "record")[0]["record"]["note"],
         "encore là"
     );
+}
+
+/// Un seul `curl` pour deux services : le modèle distant est faux, le Relais est vrai.
+const SHARED_CURL: &str = r#"#!/bin/sh
+here="${0%/*}"
+case "$*" in
+  *llm.example*) exec "$here/curl-remote" "$@" ;;
+  *) exec "$here/curl-real" "$@" ;;
+esac
+"#;
+
+/// Un PC relié à un téléphone, dont le modèle distant répond comme demandé.
+fn described_sync_env(label: &str, status: &str) -> (TestEnv, RunningRelay, TestPhone) {
+    let env = instagram_env(label);
+    configure_remote_derive(&env, status, &remote_response("stop"));
+    fs::rename(env.bin_dir.join("curl"), env.bin_dir.join("curl-remote")).expect("faux modèle");
+    let relay = start_relay(&env);
+    fs::rename(env.bin_dir.join("curl"), env.bin_dir.join("curl-real")).expect("vrai curl");
+    env.install_binary("curl", SHARED_CURL);
+    let phone = TestPhone::pair(&env);
+    (env, relay, phone)
+}
+
+fn share_reel(env: &TestEnv, phone: &TestPhone, id: &str) {
+    phone.send(
+        env,
+        id,
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/"}),
+    );
+}
+
+fn set_remote_status(env: &TestEnv, status: &str) {
+    fs::write(env.bin_dir.join("curl-status"), status).expect("statut du modèle");
+}
+
+fn model_was_called(env: &TestEnv) -> bool {
+    env.bin_dir.join("curl-arguments").exists()
+}
+
+fn all_jobs(env: &TestEnv) -> Vec<(PathBuf, Value)> {
+    fs::read_dir(env.xdg_data.join("scriptor/v2/jobs"))
+        .expect("Jobs")
+        .map(|entry| entry.expect("Job").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| {
+            let job = serde_json::from_slice(&fs::read(&path).expect("Job")).expect("Job JSON");
+            (path, job)
+        })
+        .collect()
+}
+
+fn count_jobs(env: &TestEnv, kind: &str, provider: Option<&str>) -> usize {
+    all_jobs(env)
+        .iter()
+        .filter(|(_, job)| {
+            job["operation"]["kind"] == kind && job["operation"]["provider"].as_str() == provider
+        })
+        .count()
+}
+
+/// Vieillit les Jobs, comme si le délai avant la reprise était passé.
+fn let_retry_delay_pass(env: &TestEnv) {
+    for (path, mut job) in all_jobs(env) {
+        let updated_at = job["updated_at"].as_u64().expect("date");
+        job["updated_at"] = json!(updated_at.saturating_sub(100_000));
+        fs::write(path, job.to_string()).expect("Job vieilli");
+    }
+}
+
+/// Lance un lot vers le modèle distant et attend sa fin.
+fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "batch", "--source", source])
+            .args(["--capture-policy", capture_policy])
+            .args(["--derive-policy", "remote-derive@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-remote-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de lot JSON valide");
+    wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job parent"))
+}
+
+const REEL: &str = "https://www.instagram.com/p/post-1/";
+
+#[test]
+fn knowledge_batch_keeps_a_searchable_local_card_when_the_model_fails() {
+    let env = instagram_env("batch-model-down");
+    configure_remote_derive(&env, "7", &remote_response("stop"));
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+
+    assert_eq!(finished["state"], "partial", "{finished}");
+    let item = &finished["batch_items"][0];
+    assert_eq!(item["description"], "failed", "{item}");
+    assert_eq!(item["error"]["code"], "derive_provider_failed", "{item}");
+    assert!(item["derive_id"].is_string(), "{item}");
+    let found = search_knowledge(&env, "caption instagram");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["reference"], item["reference"]);
+}
+
+#[test]
+fn knowledge_batch_replaces_the_local_card_with_the_description() {
+    let env = instagram_env("batch-model-up");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let items = finished["batch_items"].as_array().expect("bilan");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["description"], "published");
+    let found = search_knowledge(&env, "bibliothèque de graphiques");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["statement_id"], "description-resume");
+    assert_eq!(found[0]["reference"], items[0]["reference"]);
+    // Les textes de la fiche locale restent cherchables dans la même fiche.
+    let found = search_knowledge(&env, "caption instagram");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["reference"], items[0]["reference"]);
+}
+
+#[test]
+fn a_local_card_never_replaces_a_description() {
+    let env = instagram_env("local-after-description");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let described = run_described_batch(&env, REEL, "safe-web@1");
+    let described = &described["batch_items"][0];
+    let assert_still_described = || {
+        let found = search_knowledge(&env, "bibliothèque de graphiques");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["reference"], described["reference"]);
+    };
+
+    // Le même post repasse dans le pipeline pendant une panne du modèle.
+    set_remote_status(&env, "7");
+    let again = run_described_batch(&env, REEL, "safe-web@1");
+    let again = &again["batch_items"][0];
+    assert_eq!(again["description"], "failed", "{again}");
+    assert_eq!(again["reference"], described["reference"], "{again}");
+    assert_still_described();
+
+    // Une fiche locale plus récente est bien publiée, mais ne prend pas la place.
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["derive", described["capture_id"].as_str().expect("Capture")])
+            .args(["--whole-capture", "--policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-local-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON");
+    let local = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job"));
+    assert_eq!(local["state"], "succeeded", "{local}");
+    assert_still_described();
+}
+
+#[test]
+fn the_phone_gets_the_local_card_while_the_model_still_works() {
+    let (env, _relay, phone) = described_sync_env("sync-describing", "0");
+    let gate = env.bin_dir.join("curl-gate");
+    fs::write(&gate, "").expect("modèle lent");
+    share_reel(&env, &phone, "envoi-1");
+
+    let started = Instant::now();
+    let mut received = Vec::new();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["statements"] == json!([]))
+        || !model_was_called(&env)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let records = of_type(&received, "record");
+    let local = &records.last().expect("fiche locale")["record"];
+    assert_eq!(local["described"], false);
+    assert!(
+        local["statements"]
+            .to_string()
+            .contains("Caption Instagram")
+    );
+    assert!(
+        of_type(&received, "share_status")
+            .iter()
+            .all(|status| status["state"] != "done" && status["state"] != "failed"),
+        "l'Envoi n'est pas terminé tant que le modèle travaille : {received:#?}"
+    );
+
+    fs::remove_file(gate).expect("le modèle répond");
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche décrite")["record"];
+    assert_eq!(record["id"], local["id"]);
+    assert_eq!(record["described"], true);
+}
+
+#[test]
+fn only_the_description_is_retried_once_the_model_is_back() {
+    let (env, _relay, phone) = described_sync_env("sync-description-retry", "7");
+    share_reel(&env, &phone, "envoi-1");
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "le tableau", "theme": "Liste"}),
+    );
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    let id = {
+        let records = of_type(&received, "record");
+        let record = &records.last().expect("fiche locale")["record"];
+        assert_eq!(record["described"], false);
+        assert_eq!(record["note"], "le tableau");
+        record["id"].clone()
+    };
+
+    // Avant le délai, rien n'est redemandé.
+    let remote = Some("scriptor-remote-derive");
+    sync_once(&env);
+    assert_eq!(count_jobs(&env, "derive", remote), 1);
+
+    set_remote_status(&env, "0");
+    let_retry_delay_pass(&env);
+    let started = Instant::now();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["described"] == false)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche décrite")["record"];
+    assert_eq!(record["id"], id, "la même fiche est mise à jour");
+    assert_eq!(record["title"], "Bibliothèque de graphiques Nivo");
+    assert_eq!(record["note"], "le tableau");
+    assert_eq!(record["theme"], "Liste", "le thème choisi reste");
+
+    // La description trouvée, plus rien n'est relancé ni capturé.
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert_eq!(count_jobs(&env, "derive", remote), 2);
+    assert_eq!(count_jobs(&env, "capture", None), 1);
+    assert_eq!(count_jobs(&env, "knowledge_batch", remote), 1);
+    let captures = fs::read_dir(env.xdg_data.join("scriptor/v2/captures")).expect("Captures");
+    let captures = captures
+        .filter(|entry| {
+            let name = entry.as_ref().expect("Capture").file_name();
+            name.to_string_lossy().starts_with("capture-")
+        })
+        .count();
+    assert_eq!(captures, 1);
+
+    // L'app v0.3.0 ne connaît que ces états, et ne montre une erreur que sur un échec.
+    for status in of_type(&received, "share_status") {
+        let state = status["state"].as_str().expect("état");
+        assert!(matches!(state, "queued" | "running" | "done"), "{status}");
+        assert_eq!(status["error"], Value::Null, "{status}");
+    }
+}
+
+#[test]
+fn a_description_cut_by_a_shutdown_is_resumed_without_a_new_capture() {
+    let (env, _relay, phone) = described_sync_env("sync-description-cut", "0");
+    let gate = env.bin_dir.join("curl-gate");
+    fs::write(&gate, "").expect("modèle lent");
+    share_reel(&env, &phone, "envoi-1");
+    let started = Instant::now();
+    while !model_was_called(&env) {
+        assert!(started.elapsed() < Duration::from_mins(1));
+        sync_once(&env);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // Le PC s'éteint : le lot et la description s'arrêtent ensemble.
+    for (_, job) in all_jobs(&env) {
+        if let Some(pid) = job["worker_pid"].as_u64() {
+            let killed = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status()
+                .expect("kill");
+            assert!(killed.success());
+        }
+    }
+    fs::remove_file(gate).expect("le modèle répond");
+
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    let_retry_delay_pass(&env);
+    let started = Instant::now();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["described"] == false)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(count_jobs(&env, "capture", None), 1);
+}
+
+#[test]
+fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
+    let (env, _relay, phone) = described_sync_env("sync-file-model", "0");
+    env.install_binary("pdfinfo", FAKE_PDFINFO);
+    env.install_binary("pdftotext", FAKE_PDFTOTEXT);
+    let text = b"La cle du garage est sous le pot bleu.";
+    for (id, name, mime, content) in [
+        ("texte", "a.txt", "text/plain", text.as_slice()),
+        (
+            "notes",
+            "b.md",
+            "text/markdown",
+            b"# Notes privees".as_slice(),
+        ),
+        (
+            "pdf",
+            "c.pdf",
+            "application/pdf",
+            b"%PDF-1.4 prive".as_slice(),
+        ),
+    ] {
+        share_file(&env, &phone, id, (name, mime), &[content]);
+        sync_until(&env, &phone, id, "done");
+    }
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert!(!model_was_called(&env));
+
+    // Même décrit à la demande, un fichier ne repart pas seul après un échec.
+    set_remote_status(&env, "7");
+    let source = env.work_dir.join("source.txt");
+    fs::write(&source, "Une preuve locale.").expect("Source");
+    let source = source.to_str().expect("UTF-8");
+    let finished = run_described_batch(&env, source, "safe-local@1");
+    assert_eq!(finished["batch_items"][0]["description"], "failed");
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    let remote = Some("scriptor-remote-derive");
+    assert_eq!(count_jobs(&env, "derive", remote), 1);
 }
