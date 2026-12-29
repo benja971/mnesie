@@ -185,11 +185,14 @@ scriptor derive <capture_id> \
 
 La caption, la transcription et au plus 16 images quittent la machine. Au-delà de
 quatre images, elles sont groupées en mosaïques 2x2. Un appel refusé ou une sortie
-tronquée échoue le Job sans rien publier.
+tronquée échoue le Job sans rien publier. Dans un lot, la Fiche locale est déjà
+publiée et la description est reprise plus tard
+([ADR-0016](adr/0016-local-card-before-the-description.md)).
 
 Le `knowledge_core` accepte un champ facultatif `search_terms`, une liste de
 Termes de recherche non vides. Ils servent à la Recherche de connaissance et ne
 sont pas des Énoncés. Il accepte aussi `title` et `theme`, deux textes non vides et
 facultatifs, faits pour l'affichage : la Recherche de connaissance les ignore.
 Le Provider distant choisit `theme` parmi « Dashboard », « Liste », « Interface »,
-« Design avec l'IA », « Conseil SaaS » et « Autre ».
+« Design avec l'IA », « Conseil SaaS », « Agents et outils IA »,
+« Outils et open source » et « Autre ».

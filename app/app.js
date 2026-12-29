@@ -1,6 +1,6 @@
 import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, author, brief, isVideo, joined, kindOf, length, plural, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, isVideo, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeSearch, drag, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -17,6 +17,8 @@ const VIEWS = {
   Interface: 'Interfaces',
   "Design avec l'IA": "Design avec l'IA",
   'Conseil SaaS': 'Conseils SaaS',
+  'Agents et outils IA': 'Agents et outils IA',
+  'Outils et open source': 'Outils et open source',
 };
 const FILTERS = {
   Vidéos: isVideo,
@@ -553,7 +555,8 @@ const themeField = (entry) => {
   const select = h(
     'select',
     { class: 'theme', 'aria-label': 'Thème', onchange: () => source.annotate(entry, { theme: select.value }) },
-    source.state.themes.map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
+    // Un PC plus récent peut donner un thème que cette app ne connaît pas encore.
+    [...new Set([...source.state.themes, entry.theme])].map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
   );
   return select;
 };
@@ -599,9 +602,10 @@ const card = (entry) => {
     entry.visual && block("À l'écran", h('p', {}, entry.visual)),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
-    longText('Transcription', entry.transcript),
+    longText(transcriptTitle(entry), entry.transcript),
     longText('Légende', entry.caption),
     longText('Texte', entry.text),
+    longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
     noteField(entry),
   );
 };

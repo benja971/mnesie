@@ -78,6 +78,9 @@ elif [ "$has_map" = "1" ]; then
   dir="${last%/*}"
   printf 'x' > "$dir/frame-000001.jpg"
   echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
+elif [ "${last##*.}" = "wav" ]; then
+  # Un WAV 16 kHz mono de deux échantillons.
+  printf 'RIFF\050\000\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\076\000\000\000\175\000\000\002\000\020\000data\004\000\000\000\001\000\001\000' > "$last"
 else
   printf 'x' > "$last"
 fi
@@ -87,25 +90,17 @@ fi
 /// `has_video_stream`) : sortie non vide sur stdout.
 const FAKE_FFPROBE: &str = "#!/bin/sh\necho 0\n";
 
-const FAKE_WHISPER_CLI: &str = r#"#!/bin/sh
+const FAKE_PARAKEET_CLI: &str = r#"#!/bin/sh
 set -eu
-of=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -of)
-      of="$2"
-      shift 2
-      ;;
-    *)
-      shift
-      ;;
+for file in "$@"; do
+  case "$file" in
+    *.wav) printf 'faux contenu transcrit\n' > "${file}.txt" ;;
   esac
 done
-printf 'faux contenu transcrit\n' > "${of}.txt"
 "#;
 
-const FAKE_WHISPER_CLI_FAILURE: &str = r#"#!/bin/sh
-echo "boom: fake whisper-cli failure" >&2
+const FAKE_PARAKEET_CLI_FAILURE: &str = r#"#!/bin/sh
+echo "boom: fake parakeet-cli failure" >&2
 exit 1
 "#;
 
@@ -560,7 +555,7 @@ impl TestEnv {
 
         write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG);
         write_executable(&bin_dir, "ffprobe", FAKE_FFPROBE);
-        write_executable(&bin_dir, "whisper-cli", FAKE_WHISPER_CLI);
+        write_executable(&bin_dir, "parakeet-cli", FAKE_PARAKEET_CLI);
         write_executable(&bin_dir, "tesseract", FAKE_TESSERACT);
 
         Self {
@@ -576,14 +571,17 @@ impl TestEnv {
         let config_dir = self.xdg_config.join("scriptor");
         fs::create_dir_all(&config_dir).expect("création du répertoire de config de test");
         let config = format!(
-            "model = \"small\"\nmodels_dir = \"{}\"\nlanguage = \"en\"\nthreads = 1\n",
+            "models_dir = \"{}\"\nthreads = 1\n",
             self.work_dir.join("models").display(),
         );
         fs::write(config_dir.join("config.toml"), config).expect("écriture du config.toml de test");
         let models_dir = self.work_dir.join("models");
         fs::create_dir_all(&models_dir).expect("création du répertoire des Modèles de test");
-        fs::write(models_dir.join("ggml-small.bin"), b"fake whisper model")
-            .expect("écriture du Modèle de test");
+        fs::write(
+            models_dir.join("ggml-parakeet-tdt-0.6b-v3-q8_0.bin"),
+            b"fake model",
+        )
+        .expect("écriture du Modèle de test");
     }
 
     fn command(&self) -> Command {
@@ -1074,7 +1072,7 @@ fn assert_readable_transcription(env: &TestEnv, capture_id: &str, capture: &Valu
     )
     .expect("lecture JSON valide");
     assert_eq!(read["artifact"]["artifact_id"], "extraction-transcription");
-    assert_eq!(read["artifact"]["provider"]["name"], "whisper-cli");
+    assert_eq!(read["artifact"]["provider"]["name"], "parakeet-cli");
     assert_eq!(read["reference"]["locator"], Value::Null);
     assert_eq!(read["content"]["text"], "faux contenu transcrit\n");
 }
@@ -1099,7 +1097,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.3.1\n")
+        .stdout("scriptor 0.5.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -1853,6 +1851,193 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
 }
 
 #[test]
+fn a_video_without_sound_is_complete_without_a_transcription() {
+    let env = TestEnv::new("silent-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    env.install_binary(
+        "ffprobe",
+        "#!/bin/sh\ncase \"$*\" in\n  *\"-select_streams a\"*) ;;\n  *) echo 0 ;;\nesac\n",
+    );
+    env.install_binary("parakeet-cli", "#!/bin/sh\nexit 99\n");
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args([
+                "capture",
+                "https://www.instagram.com/reel/video-1/",
+                "--policy",
+                "safe-web@1",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON valide");
+    let job = wait_for_agent_job(
+        &env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    );
+    assert_eq!(job["state"], "succeeded", "{job}");
+    let capture = inspect_agent_capture(
+        &env,
+        job["capture_id"].as_str().expect("identifiant de Capture"),
+    );
+    let state = |name: &str| {
+        capture["manifest"]["capabilities"]
+            .as_array()
+            .expect("capacités")
+            .iter()
+            .find(|capability| capability["name"] == name)
+            .map(|capability| capability["state"].clone())
+    };
+    assert_eq!(
+        state("media-0-transcription"),
+        Some("not_applicable".into())
+    );
+    assert_eq!(state("media-0-frames"), Some("succeeded".into()));
+}
+
+fn directory_hashes(directory: &Path) -> Vec<(PathBuf, String)> {
+    let mut hashes = Vec::new();
+    for entry in fs::read_dir(directory).expect("lecture de la Capture") {
+        let path = entry.expect("entrée de la Capture").path();
+        if path.is_dir() {
+            hashes.extend(directory_hashes(&path));
+        } else {
+            let content = fs::read(&path).expect("lecture d'un fichier de la Capture");
+            hashes.push((path, format!("{:x}", Sha256::digest(content))));
+        }
+    }
+    hashes.sort();
+    hashes
+}
+
+#[test]
+fn reextract_replaces_the_card_of_a_social_video_without_network() {
+    let env = TestEnv::new("reextract-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    let run = |arguments: &[&str]| -> Value {
+        serde_json::from_slice(
+            &env.command()
+                .args(arguments)
+                .assert()
+                .success()
+                .get_output()
+                .stdout,
+        )
+        .expect("réponse JSON valide")
+    };
+    let finish = |created: &Value| {
+        let job = wait_for_agent_job(
+            &env,
+            created["job"]["job_id"]
+                .as_str()
+                .expect("identifiant de Job"),
+        );
+        assert_eq!(job["state"], "succeeded", "{job}");
+        job["capture_id"]
+            .as_str()
+            .expect("identifiant de Capture")
+            .to_string()
+    };
+    let publish = |capture_id: &str, text: &str| {
+        let capture = inspect_agent_capture(&env, capture_id);
+        let reference = artifact_reference(capture_id, &capture, "proof-instagram-metadata");
+        publish_knowledge_card_from_reference(
+            &env,
+            capture_id,
+            &reference,
+            &[knowledge_statement("post", "observation", text, &reference)],
+        );
+    };
+    let url = "https://www.instagram.com/reel/video-1/";
+    let first_id = finish(&run(&["capture", url, "--policy", "safe-web@1"]));
+    publish(&first_id, "Fiche needle tronquée.");
+    let first_dir = env.xdg_data.join("scriptor/v2/captures").join(&first_id);
+    let before = directory_hashes(&first_dir);
+
+    // Aucun accès à Instagram : les médias conservés suffisent.
+    env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
+    env.install_binary("scriptor-binary-acquirer", "#!/bin/sh\nexit 99\n");
+    env.install_binary(
+        "parakeet-cli",
+        &FAKE_PARAKEET_CLI.replace("faux contenu transcrit", "paroles enfin complètes"),
+    );
+    let second_id = finish(&run(&[
+        "capture",
+        "reextract",
+        &first_id,
+        "--policy",
+        "safe-local@1",
+    ]));
+    assert_ne!(first_id, second_id);
+    assert_eq!(directory_hashes(&first_dir), before);
+
+    let first = inspect_agent_capture(&env, &first_id);
+    let second = inspect_agent_capture(&env, &second_id);
+    assert_eq!(second["manifest"]["capture_version"], 2);
+    for kept in ["source", "proof", "artifacts", "remote_provenance"] {
+        assert_eq!(second["manifest"][kept], first["manifest"][kept], "{kept}");
+    }
+    let names = |capture: &Value| {
+        let mut names = capture["manifest"]["capabilities"]
+            .as_array()
+            .expect("capacités")
+            .iter()
+            .map(|capability| capability["name"].to_string())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&second), names(&first));
+    let found = run(&["capture", "search", "paroles enfin complètes"]);
+    assert_eq!(found["captures"][0]["capture_id"], second_id);
+
+    // Les Fiches sont datées à la seconde.
+    std::thread::sleep(Duration::from_millis(1100));
+    publish(&second_id, "Fiche needle complète.");
+    let active = run(&["knowledge", "search", "tronquée"]);
+    assert_eq!(active["results"].as_array().map(Vec::len), Some(0));
+    let results = search_knowledge(&env, "needle complète");
+    assert_eq!(results[0]["reference"]["capture_id"], second_id);
+
+    // Un nouveau partage du même post réutilise la version la plus récente.
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    assert_eq!(
+        finish(&run(&["capture", url, "--policy", "safe-web@1"])),
+        second_id
+    );
+}
+
+#[test]
+fn reextract_refuses_a_capture_that_is_not_social() {
+    let env = TestEnv::new("reextract-text");
+    let capture_id = create_text_capture(&env);
+    env.command()
+        .args([
+            "capture",
+            "reextract",
+            &capture_id,
+            "--policy",
+            "safe-local@1",
+        ])
+        .assert()
+        .stdout(predicate::str::contains("only supports a social Capture"));
+}
+
+#[test]
 fn capture_linkedin_photo_preserves_caption_and_media_without_renderer() {
     let env = TestEnv::new("linkedin-photo");
     env.install_binary("scriptor-binary-acquirer", FAKE_LINKEDIN_BINARY_ACQUIRER);
@@ -2541,7 +2726,7 @@ fn capture_stops_a_running_provider_at_its_duration_budget_before_starting_frame
         &env,
         job_id,
         &source,
-        &["ffmpeg", "ffprobe", "whisper-cli"],
+        &["ffmpeg", "ffprobe", "parakeet-cli"],
         2,
     );
 
@@ -2651,7 +2836,7 @@ fn capture_keeps_authorized_media_capabilities_when_policy_denies_only_frames() 
     env.write_config(&env.work_dir.join("out"));
     let source = env.write_media_file("interview.mp4");
     let job_id = "job-1";
-    let job_path = write_capture_worker_job(&env, job_id, &source, &["ffmpeg", "whisper-cli"], 30);
+    let job_path = write_capture_worker_job(&env, job_id, &source, &["ffmpeg", "parakeet-cli"], 30);
 
     env.command()
         .args(["capture-worker", "--job-id", job_id])
@@ -2750,7 +2935,7 @@ fn capture_local_media_publishes_proof_and_located_extractions() {
                 extraction["artifact_id"] == "extraction-transcription"
                     && extraction["path"] == "extractions/transcription.txt"
                     && extraction["locator"].is_null()
-                    && extraction["provider"]["name"] == "whisper-cli"
+                    && extraction["provider"]["name"] == "parakeet-cli"
                     && extraction["provider"]["version"].as_str().is_some()
                     && extraction["provider"]["parameters"]["model"]["sha256"]
                         .as_str()
@@ -2846,11 +3031,122 @@ fn capture_keeps_frames_when_frame_ocr_fails() {
     );
 }
 
+/// Un texte illisible est gardé et cherchable, mais une autre Source qui dit le même mot
+/// clairement passe devant.
+#[test]
+fn an_unreadable_transcription_is_reported_and_ranked_below_clear_speech() {
+    let env = TestEnv::new("uncertain-transcription");
+    env.write_config(&env.work_dir.join("out"));
+    let gibberish =
+        "Mbaba kamfi zanzibar ayant shlak mkaifa tabani muk rajmi abu duba kitabahai sap min";
+    let clear = "Voici un reel qui parle de zanzibar et des outils que je garde pour mon site";
+    let capture = |name: &str, speech: &str| {
+        env.install_binary(
+            "parakeet-cli",
+            &FAKE_PARAKEET_CLI.replace("faux contenu transcrit", speech),
+        );
+        let source = env.write_media_file(name);
+        fs::write(&source, name).expect("écriture du média de test");
+        let output = env
+            .command()
+            .args(["knowledge", "batch", "--source"])
+            .arg(&source)
+            .args(["--capture-policy", "safe-local@1"])
+            .args(["--derive-policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-local-derive"])
+            .assert()
+            .success();
+        let created: Value =
+            serde_json::from_slice(&output.get_output().stdout).expect("Job JSON valide");
+        let finished = wait_for_agent_job(
+            &env,
+            created["job"]["job_id"]
+                .as_str()
+                .expect("identifiant de Job"),
+        );
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+    };
+    capture("flou.mp4", gibberish);
+    capture("clair.mp4", clear);
+
+    let search = env
+        .command()
+        .args(["knowledge", "search", "zanzibar"])
+        .assert()
+        .success();
+    let found: Value =
+        serde_json::from_slice(&search.get_output().stdout).expect("Recherche JSON valide");
+    let origins = found["results"]
+        .as_array()
+        .expect("Résultats")
+        .iter()
+        .map(|result| result["why"]["words"][0]["origins"][0].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(origins, ["transcript", "uncertain_transcript"], "{found}");
+
+    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let doubts = fs::read_dir(captures)
+        .expect("dossier des Captures")
+        .filter_map(|entry| fs::read(entry.ok()?.path().join("manifest.json")).ok())
+        .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .flat_map(|manifest| {
+            manifest["capabilities"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|capability| capability["state"] == "uncertain")
+        .collect::<Vec<_>>();
+    assert_eq!(doubts.len(), 1);
+    assert_eq!(doubts[0]["error"]["message"], "langue non reconnue");
+}
+
+#[test]
+fn a_policy_that_names_whisper_says_what_to_allow_instead() {
+    let env = TestEnv::new("policy-whisper");
+    env.write_config(&env.work_dir.join("out"));
+    let source = env.write_media_file("video.mp4");
+    let policy = serde_json::json!({
+        "id": "safe-local",
+        "version": 1,
+        "snapshot": {
+            "duplicate_mode": "reuse",
+            "limits": {
+                "max_depth": 2,
+                "max_sources": 50,
+                "max_download_bytes": 1_000_000_u64,
+                "max_disk_bytes": 1_000_000_u64,
+                "max_duration_secs": 60,
+                "max_concurrency": 2
+            },
+            "allows_remote_calls": false,
+            "allowed_providers": ["ffmpeg", "ffprobe", "whisper-cli"],
+            "allowed_recipes": []
+        }
+    })
+    .to_string();
+
+    let output = env
+        .command()
+        .arg("capture")
+        .arg(&source)
+        .args(["--policy", &policy])
+        .output()
+        .expect("lancement de scriptor");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(said.contains("allow `parakeet-cli` instead"), "{said}");
+}
+
 #[test]
 fn capture_local_media_publishes_partial_results_when_transcription_capability_fails() {
     let env = TestEnv::new("capture-media-partial");
     env.write_config(&env.work_dir.join("out"));
-    write_executable(&env.bin_dir, "whisper-cli", FAKE_WHISPER_CLI_FAILURE);
+    write_executable(&env.bin_dir, "parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
     let source = env.write_media_file("interview.M4A");
 
     let created: Value = serde_json::from_slice(
@@ -2913,7 +3209,7 @@ fn capture_local_media_publishes_partial_results_when_transcription_capability_f
                     && capability["error"]["code"] == "capability_failed"
                     && capability["error"]["message"]
                         .as_str()
-                        .is_some_and(|message| message.contains("fake whisper-cli failure"))
+                        .is_some_and(|message| message.contains("fake parakeet-cli failure"))
             }))
     );
 }
@@ -3745,7 +4041,17 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     assert_eq!(published, expected);
     assert!(published["knowledge_core"]["statements"][0]["anchors"].is_array());
 
-    assert!(search_knowledge(&env, "ecole absente introuvable").is_empty());
+    assert!(search_knowledge(&env, "absente introuvable").is_empty());
+    // Un seul mot sur trois : un résultat faible vaut mieux qu'une page vide.
+    let weak = &search_knowledge(&env, "ecole absente introuvable")[0]["why"];
+    assert_eq!(weak["fallback"], true);
+    assert_eq!(weak["words"][0]["query"], "ecole");
+    assert_eq!(weak["words"][0]["found"], "école");
+    assert_eq!(weak["words"][0]["how"], "exact");
+    assert_eq!(
+        weak["missing"],
+        serde_json::json!(["absente", "introuvable"])
+    );
     env.command()
         .args(["knowledge", "search", "!!!"])
         .assert()
@@ -3823,6 +4129,7 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
+while [ -e "$here/curl-gate" ]; do :; done
 copy "$here/curl-response" "$output"
 read -r status < "$here/curl-status" || true
 exit "$status"
@@ -4243,7 +4550,7 @@ fn knowledge_batch_keeps_its_capture_when_the_card_fails() {
 fn knowledge_batch_does_not_derive_a_partial_capture() {
     let env = TestEnv::new("knowledge-batch-partial-capture");
     env.write_config(&env.work_dir.join("out"));
-    env.install_binary("whisper-cli", FAKE_WHISPER_CLI_FAILURE);
+    env.install_binary("parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
     let source = env.write_media_file("partial.mp4");
     let created: Value = serde_json::from_slice(
         &env.command()
@@ -6221,6 +6528,13 @@ fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> 
     }
 }
 
+/// Le dernier état reçu. Une fiche peut le suivre, si sa note est lue après.
+fn last_status(messages: &[Value]) -> &Value {
+    of_type(messages, "share_status")
+        .last()
+        .expect("état de l'Envoi")
+}
+
 fn of_type<'a>(messages: &'a [Value], kind: &str) -> Vec<&'a Value> {
     messages
         .iter()
@@ -6258,9 +6572,16 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("dernier message");
-    assert_eq!(
-        status["state"], "done",
+    let status = last_status(&received);
+    assert_eq!(status["state"], "done");
+    let record_at = received
+        .iter()
+        .position(|message| message["type"] == "record");
+    let done_at = received
+        .iter()
+        .position(|message| message["state"] == "done");
+    assert!(
+        record_at.is_some() && record_at < done_at,
         "la fiche arrive avant l'état final"
     );
     let records = of_type(&received, "record");
@@ -6369,7 +6690,7 @@ fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("dernier message");
+    let status = last_status(&received);
     assert_eq!(status["url"], "https://93.184.216.34/article");
     let records = of_type(&received, "record");
     let record = &records.last().expect("fiche reçue")["record"];
@@ -6406,7 +6727,7 @@ fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "failed");
     assert_eq!(
-        received.last().expect("état")["error"],
+        last_status(&received)["error"],
         "Cette adresse n'est pas publique."
     );
 }
@@ -6471,7 +6792,7 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
     );
     let received = sync_until(&env, &phone, "envoi-1", "done");
 
-    let status = received.last().expect("état");
+    let status = last_status(&received);
     assert_eq!(status["title"], "Notes ../maison.md");
     let records = of_type(&received, "record");
     let record = &records.last().expect("fiche")["record"];
@@ -6514,13 +6835,13 @@ fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
     );
     let received = sync_until(&env, &phone, "faux-pdf", "failed");
     assert_eq!(
-        received.last().expect("état")["error"],
+        last_status(&received)["error"],
         "Ce fichier n'est pas un PDF lisible."
     );
     share_file(&env, &phone, "zip", ("a.zip", "application/zip"), &[b"PK"]);
     let received = sync_until(&env, &phone, "zip", "failed");
     assert!(
-        received.last().expect("état")["error"]
+        last_status(&received)["error"]
             .as_str()
             .expect("raison")
             .contains("pas ce type de fichier")
@@ -6540,7 +6861,7 @@ fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
     );
     let received = sync_until(&env, &phone, "partiel", "failed");
     assert!(
-        received.last().expect("état")["error"]
+        last_status(&received)["error"]
             .as_str()
             .expect("raison")
             .contains("abîmé")
@@ -6598,7 +6919,7 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
         &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
     );
     let received = sync_until(&env, &phone, "envoi-1", "failed");
-    assert!(received.last().expect("état")["error"].is_string());
+    assert!(last_status(&received)["error"].is_string());
 
     for file in ["phones.json", "shares.json"] {
         let path = env.xdg_data.join("scriptor/relay").join(file);
@@ -6786,4 +7107,355 @@ fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
         of_type(&received, "record")[0]["record"]["note"],
         "encore là"
     );
+}
+
+/// Un seul `curl` pour deux services : le modèle distant est faux, le Relais est vrai.
+const SHARED_CURL: &str = r#"#!/bin/sh
+here="${0%/*}"
+case "$*" in
+  *llm.example*) exec "$here/curl-remote" "$@" ;;
+  *) exec "$here/curl-real" "$@" ;;
+esac
+"#;
+
+/// Un PC relié à un téléphone, dont le modèle distant répond comme demandé.
+fn described_sync_env(label: &str, status: &str) -> (TestEnv, RunningRelay, TestPhone) {
+    let env = instagram_env(label);
+    configure_remote_derive(&env, status, &remote_response("stop"));
+    fs::rename(env.bin_dir.join("curl"), env.bin_dir.join("curl-remote")).expect("faux modèle");
+    let relay = start_relay(&env);
+    fs::rename(env.bin_dir.join("curl"), env.bin_dir.join("curl-real")).expect("vrai curl");
+    env.install_binary("curl", SHARED_CURL);
+    let phone = TestPhone::pair(&env);
+    (env, relay, phone)
+}
+
+fn share_reel(env: &TestEnv, phone: &TestPhone, id: &str) {
+    phone.send(
+        env,
+        id,
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/"}),
+    );
+}
+
+fn set_remote_status(env: &TestEnv, status: &str) {
+    fs::write(env.bin_dir.join("curl-status"), status).expect("statut du modèle");
+}
+
+fn model_was_called(env: &TestEnv) -> bool {
+    env.bin_dir.join("curl-arguments").exists()
+}
+
+fn all_jobs(env: &TestEnv) -> Vec<(PathBuf, Value)> {
+    fs::read_dir(env.xdg_data.join("scriptor/v2/jobs"))
+        .expect("Jobs")
+        .map(|entry| entry.expect("Job").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| {
+            let job = serde_json::from_slice(&fs::read(&path).expect("Job")).expect("Job JSON");
+            (path, job)
+        })
+        .collect()
+}
+
+fn count_jobs(env: &TestEnv, kind: &str, provider: Option<&str>) -> usize {
+    all_jobs(env)
+        .iter()
+        .filter(|(_, job)| {
+            job["operation"]["kind"] == kind && job["operation"]["provider"].as_str() == provider
+        })
+        .count()
+}
+
+/// Vieillit les Jobs, comme si le délai avant la reprise était passé.
+fn let_retry_delay_pass(env: &TestEnv) {
+    for (path, mut job) in all_jobs(env) {
+        let updated_at = job["updated_at"].as_u64().expect("date");
+        job["updated_at"] = json!(updated_at.saturating_sub(100_000));
+        fs::write(path, job.to_string()).expect("Job vieilli");
+    }
+}
+
+/// Lance un lot vers le modèle distant et attend sa fin.
+fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "batch", "--source", source])
+            .args(["--capture-policy", capture_policy])
+            .args(["--derive-policy", "remote-derive@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-remote-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de lot JSON valide");
+    wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job parent"))
+}
+
+const REEL: &str = "https://www.instagram.com/p/post-1/";
+
+#[test]
+fn knowledge_batch_keeps_a_searchable_local_card_when_the_model_fails() {
+    let env = instagram_env("batch-model-down");
+    configure_remote_derive(&env, "7", &remote_response("stop"));
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+
+    assert_eq!(finished["state"], "partial", "{finished}");
+    let item = &finished["batch_items"][0];
+    assert_eq!(item["description"], "failed", "{item}");
+    assert_eq!(item["error"]["code"], "derive_provider_failed", "{item}");
+    assert!(item["derive_id"].is_string(), "{item}");
+    let found = search_knowledge(&env, "caption instagram");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["reference"], item["reference"]);
+}
+
+#[test]
+fn knowledge_batch_replaces_the_local_card_with_the_description() {
+    let env = instagram_env("batch-model-up");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let items = finished["batch_items"].as_array().expect("bilan");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["description"], "published");
+    let found = search_knowledge(&env, "bibliothèque de graphiques");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["statement_id"], "description-resume");
+    assert_eq!(found[0]["reference"], items[0]["reference"]);
+    // Les textes de la fiche locale restent cherchables dans la même fiche.
+    let found = search_knowledge(&env, "caption instagram");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["reference"], items[0]["reference"]);
+}
+
+#[test]
+fn a_local_card_never_replaces_a_description() {
+    let env = instagram_env("local-after-description");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let described = run_described_batch(&env, REEL, "safe-web@1");
+    let described = &described["batch_items"][0];
+    let assert_still_described = || {
+        let found = search_knowledge(&env, "bibliothèque de graphiques");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["reference"], described["reference"]);
+    };
+
+    // Le même post repasse dans le pipeline pendant une panne du modèle.
+    set_remote_status(&env, "7");
+    let again = run_described_batch(&env, REEL, "safe-web@1");
+    let again = &again["batch_items"][0];
+    assert_eq!(again["description"], "failed", "{again}");
+    assert_eq!(again["reference"], described["reference"], "{again}");
+    assert_still_described();
+
+    // Une fiche locale plus récente est bien publiée, mais ne prend pas la place.
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["derive", described["capture_id"].as_str().expect("Capture")])
+            .args(["--whole-capture", "--policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "scriptor-local-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON");
+    let local = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job"));
+    assert_eq!(local["state"], "succeeded", "{local}");
+    assert_still_described();
+}
+
+#[test]
+fn the_phone_gets_the_local_card_while_the_model_still_works() {
+    let (env, _relay, phone) = described_sync_env("sync-describing", "0");
+    let gate = env.bin_dir.join("curl-gate");
+    fs::write(&gate, "").expect("modèle lent");
+    share_reel(&env, &phone, "envoi-1");
+
+    let started = Instant::now();
+    let mut received = Vec::new();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["statements"] == json!([]))
+        || !model_was_called(&env)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let records = of_type(&received, "record");
+    let local = &records.last().expect("fiche locale")["record"];
+    assert_eq!(local["described"], false);
+    assert!(
+        local["statements"]
+            .to_string()
+            .contains("Caption Instagram")
+    );
+    assert!(
+        of_type(&received, "share_status")
+            .iter()
+            .all(|status| status["state"] != "done" && status["state"] != "failed"),
+        "l'Envoi n'est pas terminé tant que le modèle travaille : {received:#?}"
+    );
+
+    fs::remove_file(gate).expect("le modèle répond");
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche décrite")["record"];
+    assert_eq!(record["id"], local["id"]);
+    assert_eq!(record["described"], true);
+}
+
+#[test]
+fn only_the_description_is_retried_once_the_model_is_back() {
+    let (env, _relay, phone) = described_sync_env("sync-description-retry", "7");
+    share_reel(&env, &phone, "envoi-1");
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "le tableau", "theme": "Liste"}),
+    );
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    let id = {
+        let records = of_type(&received, "record");
+        let record = &records.last().expect("fiche locale")["record"];
+        assert_eq!(record["described"], false);
+        assert_eq!(record["note"], "le tableau");
+        record["id"].clone()
+    };
+
+    // Avant le délai, rien n'est redemandé.
+    let remote = Some("scriptor-remote-derive");
+    sync_once(&env);
+    assert_eq!(count_jobs(&env, "derive", remote), 1);
+
+    set_remote_status(&env, "0");
+    let_retry_delay_pass(&env);
+    let started = Instant::now();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["described"] == false)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche décrite")["record"];
+    assert_eq!(record["id"], id, "la même fiche est mise à jour");
+    assert_eq!(record["title"], "Bibliothèque de graphiques Nivo");
+    assert_eq!(record["note"], "le tableau");
+    assert_eq!(record["theme"], "Liste", "le thème choisi reste");
+
+    // La description trouvée, plus rien n'est relancé ni capturé.
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert_eq!(count_jobs(&env, "derive", remote), 2);
+    assert_eq!(count_jobs(&env, "capture", None), 1);
+    assert_eq!(count_jobs(&env, "knowledge_batch", remote), 1);
+    let captures = fs::read_dir(env.xdg_data.join("scriptor/v2/captures")).expect("Captures");
+    let captures = captures
+        .filter(|entry| {
+            let name = entry.as_ref().expect("Capture").file_name();
+            name.to_string_lossy().starts_with("capture-")
+        })
+        .count();
+    assert_eq!(captures, 1);
+
+    // L'app v0.3.0 ne connaît que ces états, et ne montre une erreur que sur un échec.
+    for status in of_type(&received, "share_status") {
+        let state = status["state"].as_str().expect("état");
+        assert!(matches!(state, "queued" | "running" | "done"), "{status}");
+        assert_eq!(status["error"], Value::Null, "{status}");
+    }
+}
+
+#[test]
+fn a_description_cut_by_a_shutdown_is_resumed_without_a_new_capture() {
+    let (env, _relay, phone) = described_sync_env("sync-description-cut", "0");
+    let gate = env.bin_dir.join("curl-gate");
+    fs::write(&gate, "").expect("modèle lent");
+    share_reel(&env, &phone, "envoi-1");
+    let started = Instant::now();
+    while !model_was_called(&env) {
+        assert!(started.elapsed() < Duration::from_mins(1));
+        sync_once(&env);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // Le PC s'éteint : le lot et la description s'arrêtent ensemble.
+    for (_, job) in all_jobs(&env) {
+        if let Some(pid) = job["worker_pid"].as_u64() {
+            let killed = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status()
+                .expect("kill");
+            assert!(killed.success());
+        }
+    }
+    fs::remove_file(gate).expect("le modèle répond");
+
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    let_retry_delay_pass(&env);
+    let started = Instant::now();
+    while of_type(&received, "record")
+        .iter()
+        .all(|message| message["record"]["described"] == false)
+    {
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        sync_once(&env);
+        received.extend(phone.receive());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(count_jobs(&env, "capture", None), 1);
+}
+
+#[test]
+fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
+    let (env, _relay, phone) = described_sync_env("sync-file-model", "0");
+    env.install_binary("pdfinfo", FAKE_PDFINFO);
+    env.install_binary("pdftotext", FAKE_PDFTOTEXT);
+    let text = b"La cle du garage est sous le pot bleu.";
+    for (id, name, mime, content) in [
+        ("texte", "a.txt", "text/plain", text.as_slice()),
+        (
+            "notes",
+            "b.md",
+            "text/markdown",
+            b"# Notes privees".as_slice(),
+        ),
+        (
+            "pdf",
+            "c.pdf",
+            "application/pdf",
+            b"%PDF-1.4 prive".as_slice(),
+        ),
+    ] {
+        share_file(&env, &phone, id, (name, mime), &[content]);
+        sync_until(&env, &phone, id, "done");
+    }
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert!(!model_was_called(&env));
+
+    // Même décrit à la demande, un fichier ne repart pas seul après un échec.
+    set_remote_status(&env, "7");
+    let source = env.work_dir.join("source.txt");
+    fs::write(&source, "Une preuve locale.").expect("Source");
+    let source = source.to_str().expect("UTF-8");
+    let finished = run_described_batch(&env, source, "safe-local@1");
+    assert_eq!(finished["batch_items"][0]["description"], "failed");
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    let remote = Some("scriptor-remote-derive");
+    assert_eq!(count_jobs(&env, "derive", remote), 1);
 }

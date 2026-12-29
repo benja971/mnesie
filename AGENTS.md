@@ -3,7 +3,7 @@
 ### Environnement
 
 `nix develop` (ou `direnv allow`) fournit la toolchain Rust (nixpkgs stable) et les dépendances
-runtime (`ffmpeg`, `whisper-cpp`, `yt-dlp`). Toujours lancer `cargo` à travers ce shell.
+runtime (`ffmpeg`, `parakeet-cli`, `yt-dlp`). Toujours lancer `cargo` à travers ce shell.
 
 ### Branches
 

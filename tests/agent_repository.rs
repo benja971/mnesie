@@ -131,7 +131,7 @@ fn explicit_local_policy(duplicate_mode: &str) -> String {
             "allowed_providers": [
                 "ffmpeg",
                 "ffprobe",
-                "whisper-cli",
+                "parakeet-cli",
                 "pdftotext",
                 "pdfinfo",
                 "tesseract",

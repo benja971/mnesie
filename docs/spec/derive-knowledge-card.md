@@ -31,7 +31,9 @@ leurs Ancrages de preuve.
 La Recette traite les modalités plutôt que les adaptateurs de Source. Elle
 exploite les Extractions textuelles et les Artefacts image disponibles. Une
 vidéo contribue par ses Extractions de transcription et ses Frames ; son
-binaire brut n'est pas transmis au moteur. Les images statiques, dont les
+binaire brut n'est pas transmis au moteur. Les Frames partent de la première
+image et se suivent à intervalle régulier, au plus toutes les 10 secondes par
+défaut ; toute vidéo en garde au moins une. Les images statiques, dont les
 slides sociales, peuvent recevoir l'OCR local nécessaire pour rendre leur
 texte exploitable comme Extraction. Tout Artefact exclu, illisible ou non
 traité est rendu visible dans la Couverture du Dérivé ou dans une Incertitude.

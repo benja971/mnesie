@@ -60,6 +60,7 @@ let
   tools = [
     (mkHelpers [ pageRenderer binaryAcquirer ])
     pkgs.ffmpeg-headless
+    # `parakeet-cli` : le projet whisper.cpp le livre, d'où le nom du paquet.
     pkgs.whisper-cpp
     # Deno ne sert qu'à YouTube.
     (pkgs.yt-dlp.override { javascriptSupport = false; })
@@ -91,6 +92,9 @@ let
       echo "Firefox est la version modifiée par Playwright, sous licence MPL 2.0 :"
       echo "https://github.com/microsoft/playwright"
       echo "FFmpeg est compilé sous licence GPL 3 ou ultérieure."
+      echo "Le Modèle de transcription, téléchargé à part, est Parakeet TDT 0.6B v3 de NVIDIA, sous"
+      echo "licence CC-BY-4.0, converti par ggml-org :"
+      echo "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
       echo
       sed 's|^/nix/store/.\{33\}||' ${closure}/store-paths | sort -u
     } > "$out/LISEZMOI.txt"
@@ -108,7 +112,7 @@ pkgs.runCommand "scriptor-${scriptor.version}-x86_64.AppImage"
 
     install -m755 ${./appimage/AppRun} "$app/AppRun"
     mkdir "$app/bin"
-    for program in ${command}/bin/scriptor ${desktop}/bin/scriptor-desktop ${curl}/bin/curl \
+    for program in ${command}/bin/scriptor ${desktop}/bin/scriptor-desktop \
       ${lib.getLib pkgs.glib}/libexec/gio-launch-desktop; do
       path=''${program#/nix/store/}
       ln -s "../nix/''${path:0:26}''${path:32}" "$app/bin/''${path##*/}"

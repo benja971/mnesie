@@ -1,12 +1,30 @@
-# scriptor
+# Scriptor
 
-CLI de capture vérifiable de sources locales et web. Une capture conserve sa
-preuve, ses médias, ses extractions et leur provenance dans un Référentiel
-local.
+[![« Celui avec la courbe violette ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
+
+**Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens.**
+
+Un reel, une page web, un PDF ou un document texte : envoie-le à Scriptor, il en garde l'original
+et une fiche. Plus tard, un détail suffit.
+
+- **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque, recherche, inspirations et
+  envois. C'est le PC qui capture, transcrit, lit le texte à l'écran et garde les originaux.
+- **Sur Android** : les mêmes écrans, et Scriptor dans le menu « Partager ». Les fiches se
+  consultent et se cherchent même quand le PC est éteint.
+- **Dans un navigateur** : l'[app web](https://app-scriptor.benjamin-niddam.dev), à relier au PC comme
+  un téléphone.
+- **Dans Claude Code** : un serveur MCP en lecture seule.
+- **Dans un terminal** : la commande `scriptor`, pour capturer, chercher et relier les appareils.
+
+Le PC et le téléphone échangent par un relais, qui transmet des messages chiffrés sans pouvoir les
+lire. [Le site](https://scriptor.benjamin-niddam.dev) montre le résultat, et
+[ce que chaque machine voit](https://scriptor.benjamin-niddam.dev/fonctionnement.html).
 
 ## Installation
 
-### N'importe quel Linux : AppImage
+Commence par le PC : sans lui, le téléphone et l'app web restent vides.
+
+### PC sous Linux : AppImage
 
 [Télécharger la dernière version](https://github.com/benja971/scriptor/releases/latest/download/scriptor-x86_64.AppImage) :
 un seul fichier de 544 Mo, pour les PC x86-64, avec la commande `scriptor`, l'app dans sa fenêtre
@@ -24,7 +42,7 @@ suffit pour ouvrir la fenêtre.
 | Commande | Effet |
 | --- | --- |
 | `scriptor` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
-| `scriptor --download-model` | Télécharge le Modèle de transcription, 488 Mo, depuis Hugging Face |
+| `scriptor --download-model` | Télécharge le Modèle de transcription, 669 Mo, depuis Hugging Face |
 | `<nouvelle AppImage> --install` | Met à jour |
 | `scriptor --uninstall` | Retire l'app, sans toucher à la bibliothèque |
 
@@ -38,7 +56,7 @@ accélération. Alpine et les PC ARM ne sont pas essayés.
 ### Nix
 
 Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
-`whisper-cpp`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
+`parakeet-cli`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
 
 ```bash
 nix build github:benja971/scriptor -o ~/.local/share/scriptor/package
@@ -47,43 +65,29 @@ ln -s ~/.local/share/scriptor/package/bin/scriptor ~/.local/bin/scriptor
 
 Le lien `package` protège le paquet du ramasse-miettes de Nix.
 
+### Téléphone Android
+
+[Télécharger l'APK](https://github.com/benja971/scriptor/releases/latest/download/scriptor.apk),
+pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-téléphone).
+
 ### Ce qui marche sans rien configurer
 
 | Fonction | Sans réglage | Pour aller plus loin |
 | --- | --- | --- |
 | Capturer un reel public, une page web, un PDF, un texte | oui | |
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
-| Transcrire les vidéos | non | Le Modèle : `scriptor --download-model` |
+| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | non | Le Modèle : `scriptor --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
 | Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
 
-## Usage
+Les vidéos sont transcrites par [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+de NVIDIA, sous licence [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), dans la
+[conversion de ggml-org](https://huggingface.co/ggml-org/parakeet-GGUF).
 
-```bash
-scriptor capture <fichier-ou-url> --policy safe-local@1
-scriptor capture <url> --policy safe-web@1
-scriptor job wait <job_id>
-scriptor capture inspect <capture_id>
-scriptor capture search "une expression"
-```
-
-`safe-web@1` capture les pages publiques et les publications Instagram ou
-LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
-dans leur ordre de publication. Chaque vidéo capturée produit aussi une
-transcription locale via Whisper et des keyframes via ffmpeg.
-
-La recherche parcourt les preuves textuelles, captions et transcriptions
-publiées. Elle effectue actuellement une correspondance textuelle
-insensible à la casse.
-
-`scriptor knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
-connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
-images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
-
-## App
+## App sur le PC
 
 `scriptor serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
 inspirations et envois. Elle n'est visible que depuis cet ordinateur.
@@ -132,9 +136,10 @@ Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider 
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 
-L'[app Android](android/README.md) reprend les mêmes écrans et reçoit les partages. Elle
-garde une copie des fiches, reçue par un relais chiffré : voir
-[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md).
+## Relier un téléphone
+
+L'[app Android](android/README.md) reçoit les partages et garde une copie des fiches, reçue par
+un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC :
 
 ```bash
 scriptor relay join                # ou : scriptor relay join <ton relais> --code <code>
@@ -163,6 +168,33 @@ claude mcp add --scope user scriptor -- scriptor mcp
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
 quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
 
+## Ligne de commande
+
+La commande `scriptor` capture et cherche sans passer par l'app, pour les scripts et les agents.
+Une Capture garde sa Preuve, ses médias, ses Extractions et leur provenance dans un Référentiel
+local.
+
+```bash
+scriptor capture <fichier-ou-url> --policy safe-local@1
+scriptor capture <url> --policy safe-web@1
+scriptor job wait <job_id>
+scriptor capture inspect <capture_id>
+scriptor capture search "une expression"
+```
+
+`safe-web@1` capture les pages publiques et les publications Instagram ou
+LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
+dans leur ordre de publication. Chaque vidéo capturée produit aussi une
+transcription locale via Parakeet et des keyframes via ffmpeg.
+
+La recherche parcourt les preuves textuelles, captions et transcriptions
+publiées. Elle effectue actuellement une correspondance textuelle
+insensible à la casse.
+
+`scriptor knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
+connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
+images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
+
 ## Développement
 
 ```bash
@@ -176,7 +208,7 @@ cargo machete
 cargo deny check
 ```
 
-Le devShell fournit `ffmpeg`, `whisper-cpp`, `yt-dlp`, les outils Rust et les
+Le devShell fournit `ffmpeg`, `parakeet-cli`, `yt-dlp`, les outils Rust et les
 providers web emballés par le projet.
 
 `scriptor-app-test` essaie l'app dans un navigateur, sur des reels inventés. Après un

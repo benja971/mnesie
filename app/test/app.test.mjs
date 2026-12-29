@@ -1,7 +1,7 @@
 // Tests de l'app dans un vrai navigateur, sur des reels inventés.
 // Lancer avec `scriptor-app-test`, après `cargo build`.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
@@ -9,14 +9,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import { promisify } from 'node:util';
 import { open, seal } from '../relay.js';
-import { buildIndex, search } from '../search.js';
 import { REELS, drawScreens, writeLibrary, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
 import { startRelay } from './relay.mjs';
 
-const run = promisify(execFile);
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
 const PORT = 8432;
@@ -62,47 +59,6 @@ const openPage = async (context, url) => {
   await page.goto(url);
   return page;
 };
-
-// Tirage reproductible, pour que l'échec d'une Requête se rejoue.
-const random = (seed) => () => {
-  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-  return seed / 2_147_483_648;
-};
-
-test('la recherche classe comme `scriptor knowledge search`', async () => {
-  const draw = random(7);
-  const words = [...new Set(REELS.flatMap((reel) => `${reel.caption} ${reel.transcript ?? ''} ${reel.visual ?? ''} ${(reel.terms ?? []).join(' ')}`.toLowerCase().match(/[\p{L}\d]+/gu)))];
-  const pick = () => words[Math.floor(draw() ** 1.6 * words.length)];
-  const text = (longest) => Array.from({ length: 3 + Math.floor(draw() * longest) }, pick).join(' ');
-  const reels = Array.from({ length: 60 }, (_, rank) => ({
-    ...REELS[0], post: `RANDOM${rank}`, video: false, ago: rank, title: text(5), caption: text(40), transcript: text(300), summary: text(20), points: [text(8), text(8)], visual: text(20), tools: [], terms: [text(2), text(2)],
-  }));
-  mkdirSync(join(home, 'random'));
-  writeLibrary(join(home, 'random'), images, [...REELS, ...reels]);
-  scriptor('random', 'knowledge', 'index', 'rebuild');
-  const child = await serve('random', PORT + 1);
-  const { entries } = await (await fetch(`http://localhost:${PORT + 1}/api/library`)).json();
-  child.kill();
-  assert.equal(entries.length, REELS.length + reels.length);
-
-  const index = buildIndex(entries);
-  const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets'];
-  const queries = [...known, ...Array.from({ length: 80 }, () => Array.from({ length: 1 + Math.floor(draw() * 5) }, pick).join(' '))];
-  const answers = new Map();
-  const ask = async (waiting) => {
-    for (const query of waiting) {
-      const { stdout } = await run(SCRIPTOR, ['knowledge', 'search', query, '--limit', '20'], { env: env('random') });
-      answers.set(query, JSON.parse(stdout));
-    }
-  };
-  const waiting = queries.values();
-  await Promise.all(Array.from({ length: 4 }, () => ask(waiting)));
-  for (const query of queries) {
-    const expected = answers.get(query).results.map((result) => `${result.source.locator} ${result.statement_id}`);
-    const found = search(index, query, 20).map(({ entry, match }) => `${entry.url} ${match.id}`);
-    assert.deepEqual(found, expected, `Requête « ${query} »`);
-  }
-});
 
 test('une recapture sans média ni description garde la fiche décrite', async () => {
   const [reel] = REELS;

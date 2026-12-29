@@ -5,6 +5,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -22,9 +23,11 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::services::ServeFile;
 
+use super::descriptions::Descriptions;
 use super::{entries, print_json, sends, sha256_bytes};
 
 const DEFAULT_PORT: u16 = 8420;
+const RESUME_INTERVAL: Duration = Duration::from_secs(30);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -214,6 +217,14 @@ async fn serve(port: u16) -> Result<()> {
     print_json(&Listening {
         url: format!("http://localhost:{}", address.port()),
     })?;
+    // Un PC sans Relais n'a pas de `sync` pour reprendre les descriptions.
+    std::thread::spawn(|| {
+        let mut descriptions = Descriptions::default();
+        loop {
+            descriptions.resume();
+            std::thread::sleep(RESUME_INTERVAL);
+        }
+    });
     axum::serve(listener, router(address))
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
@@ -310,7 +321,7 @@ async fn blocking<T: Send + 'static>(
 async fn read_library(headers: HeaderMap) -> ApiResult {
     let content = blocking(|| {
         serde_json::to_vec(&json!({
-            "themes": entries::THEMES,
+            "themes": crate::remote_derive::THEMES,
             "entries": entries::entries()?,
         }))
         .context("serializing the Library")
