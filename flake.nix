@@ -29,6 +29,10 @@
         cp ${./scripts/binary-acquirer.mjs} "$out/binary-acquirer.mjs"
         cp ${./scripts/web-safety.mjs} "$out/web-safety.mjs"
       '';
+      appimage = pkgs.callPackage ./packaging/appimage.nix {
+        inherit webScripts mkHelpers scriptor desktop;
+        nixpkgsRevision = nixpkgs.rev;
+      };
       pageRenderer = pkgs.writeShellApplication {
         name = "scriptor-page-renderer";
         runtimeInputs = [ pkgs.nodejs pkgs.curl pkgs.playwright-test playwrightBrowsers lightpanda ];
@@ -67,16 +71,14 @@
           exec node ${webScripts}/binary-acquirer.mjs "$@"
         '';
       };
-      helpers = pkgs.symlinkJoin {
+      mkHelpers = webTools: pkgs.symlinkJoin {
         name = "scriptor-helpers";
-        paths = [
-          pageRenderer
-          binaryAcquirer
-          lightpanda
+        paths = webTools ++ [
           pkgs.poppler-utils
           (pkgs.tesseract.override { enableLanguages = [ "eng" "fra" "spa" ]; })
         ];
       };
+      helpers = mkHelpers [ pageRenderer binaryAcquirer lightpanda ];
       cargoManifest = (pkgs.lib.importTOML ./Cargo.toml).package;
       scriptor = pkgs.rustPlatform.buildRustPackage {
         pname = cargoManifest.name;
@@ -165,7 +167,7 @@
     in {
       packages.${system} = {
         default = scriptor;
-        inherit scriptor desktop helpers;
+        inherit scriptor desktop helpers appimage;
       };
       devShells.${system} = {
         default = pkgs.mkShell {

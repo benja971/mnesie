@@ -163,7 +163,7 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   assert.equal(readFileSync(opened, 'utf8'), 'https://www.instagram.com/reel/DEMO1/\n');
   await see(/^Instagram$/);
   // Le pilote graphique de la fenêtre n'est pas imposé au navigateur.
-  assert.doesNotMatch(readFileSync(`${opened}.env`, 'utf8'), /^(LIBGL_DRIVERS_PATH|GBM_BACKENDS_PATH|__EGL_VENDOR_LIBRARY_FILENAMES)=/m);
+  assert.doesNotMatch(readFileSync(`${opened}.env`, 'utf8'), /^(LIBGL_DRIVERS_PATH|GBM_BACKENDS_PATH|__EGL_VENDOR_LIBRARY_FILENAMES|GSK_RENDERER|GIO_LAUNCH_DESKTOP|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS)=|\/proc\/self\/fd\//m);
 
   // La vidéo passe du rouge au bleu : elle est décodée et elle avance.
   const link = await see(/^Instagram$/);

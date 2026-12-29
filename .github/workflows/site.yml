@@ -3,7 +3,7 @@ name: Site
 # Le site suit `develop` et les versions : après une version, la page Télécharger
 # découvre les nouveaux fichiers. Une version créée par la CI n'émet pas d'événement
 # `release`, d'où l'attente de la fin de la CI.
-# Rien n'est publié tant que la variable SITE_ONLINE du dépôt ne vaut pas `true`.
+# Rien n'est publié tant que Pages n'est pas activé dans les réglages du dépôt.
 on:
   workflow_dispatch:
   workflow_run:
@@ -14,11 +14,24 @@ concurrency:
   group: site
 
 jobs:
-  deploy:
+  ready:
     if: >-
-      vars.SITE_ONLINE == 'true' && (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
-      (github.event.workflow_run.head_branch == 'develop' || startsWith(github.event.workflow_run.head_branch, 'v'))))
+      (github.event.workflow_run.head_branch == 'develop' || startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pages: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - id: pages
+        run: echo "enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_pages)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  deploy:
+    needs: ready
+    if: needs.ready.outputs.pages == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

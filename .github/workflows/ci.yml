@@ -59,6 +59,60 @@ jobs:
           name: desktop-screenshots
           path: target/desktop
 
+  appimage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-gha-cache: false
+      - run: nix build .#appimage -L
+      - run: install -m755 result scriptor-x86_64.AppImage
+      # La fenêtre de l'AppImage, vidéo et liens compris, avec les réglages de son AppRun.
+      - run: ./scriptor-x86_64.AppImage --appimage-extract > /dev/null
+      - run: nix develop .#desktop -c scriptor-desktop-test
+        env:
+          SCRIPTOR_BIN: squashfs-root/bin/scriptor
+          SCRIPTOR_DESKTOP_BIN: squashfs-root/bin/scriptor-desktop
+          GIO_LAUNCH_DESKTOP: ${{ github.workspace }}/squashfs-root/bin/gio-launch-desktop
+          GSK_RENDERER: gl
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scriptor-appimage
+          path: scriptor-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # Sans Nix, comme chez un visiteur, sur un vrai Ubuntu puis dans d'autres distributions.
+  appimage-test:
+    needs: appimage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: scriptor-appimage
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes xvfb xdotool imagemagick fuse3
+      - run: chmod +x scriptor-x86_64.AppImage
+      - run: packaging/appimage/test.sh scriptor-x86_64.AppImage
+        env:
+          SCRIPTOR_TEST_WEB: 1
+          # 488 Mo : seulement avant une version, ou à la demande.
+          SCRIPTOR_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+          SCRIPTOR_SHOTS: target/appimage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: appimage-screenshots
+          path: target/appimage
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,7 +127,8 @@ jobs:
         run: |
           android/build.sh target/android/test.apk --debug
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass scriptor -alias test -keyalg EC -dname CN=test
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:scriptor target/android/test.apk
+          echo scriptor > "$RUNNER_TEMP/test.pass"
+          android/sign.sh "$RUNNER_TEMP/test.jks" "$RUNNER_TEMP/test.pass" target/android/test.apk target/android/test.apk
       - uses: actions/upload-artifact@v4
         with:
           name: scriptor-android
@@ -126,20 +181,52 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/tests/node_modules
           PLAYWRIGHT_CHANNEL: chrome
 
+  # Un tag `v*` publie. Un lancement à la main prépare les mêmes fichiers sans rien publier.
   release:
-    needs: [check, desktop, android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, desktop, appimage-test, android]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Seul un tag accède à la clé Android.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
-      - run: nix develop -c cargo build --release
-      - run: cp target/release/scriptor scriptor-linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: scriptor-a*
+          path: artifacts
+          merge-multiple: true
+      # Le site vitrine pointe vers ces noms dans la dernière version : ils ne changent pas.
+      - run: |
+          mkdir release
+          mv artifacts/scriptor-x86_64.AppImage release/
+      - name: Signer l'APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::Pas de clé Android dans l'environnement release : la version sort sans APK."
+            exit 0
+          fi
+          umask 077
+          printf %s "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.p12"
+          printf '%s\n' "$PASSWORD" > "$RUNNER_TEMP/android.pass"
+          android/sign.sh "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass" \
+            artifacts/scriptor-unsigned.apk release/scriptor.apk
+          rm "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass"
+      - run: sha256sum scriptor* > SHA256SUMS
+        working-directory: release
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: release-preview
+          path: release
+          compression-level: 0
+          retention-days: 3
       - name: Generate changelog
         uses: orhun/git-cliff-action@v4
         id: git-cliff
@@ -148,7 +235,9 @@ jobs:
         env:
           OUTPUT: CHANGES.md
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: scriptor-linux-x86_64
+          files: release/*
+          fail_on_unmatched_files: true
           body_path: CHANGES.md
           prerelease: ${{ contains(github.ref_name, '-') }}
