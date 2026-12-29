@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -262,7 +262,7 @@ fn read_screen(input: &Input, seen: &mut HashSet<String>) -> Result<Option<Strin
     Ok(screen_text(&text, seen))
 }
 
-fn write_empty_recipe_output(path: &PathBuf, recipe: &str) -> Result<()> {
+fn write_empty_recipe_output(path: &Path, recipe: &str) -> Result<()> {
     write_output(
         path,
         &json!({
@@ -274,7 +274,7 @@ fn write_empty_recipe_output(path: &PathBuf, recipe: &str) -> Result<()> {
     )
 }
 
-pub fn write_output(path: &PathBuf, output: &Value, effective_parameters: &Value) -> Result<()> {
+pub fn write_output(path: &Path, output: &Value, effective_parameters: &Value) -> Result<()> {
     fs::write(
         path,
         serde_json::to_vec(&output).context("serializing knowledge-card output")?,

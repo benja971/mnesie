@@ -15,6 +15,18 @@ const option = (args, name) => {
   return args[index + 1];
 };
 
+// Ce qu'un navigateur envoie quand on ouvre une page.
+const PAGE_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+  Accept: "text/html,application/xhtml+xml",
+  "Accept-Language": "fr",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+  "Upgrade-Insecure-Requests": "1",
+};
+
 export const acquire = async (args, dependencies = {}) => {
   const assertPublicUrl = dependencies.assertPublic ?? assertPublic;
   const createProxy = dependencies.createPinnedProxy ?? createPinnedProxy;
@@ -22,6 +34,9 @@ export const acquire = async (args, dependencies = {}) => {
   const outputDir = option(args, "--output-dir");
   const maxDownloadBytes = Number(option(args, "--max-download-bytes"));
   if (!Number.isSafeInteger(maxDownloadBytes) || maxDownloadBytes < 1) throw new Error("invalid acquirer budget");
+  const pageHeaders = args.includes("--as-page")
+    ? Object.entries(PAGE_HEADERS).flatMap(([name, value]) => ["--header", `${name}: ${value}`])
+    : [];
   await assertPublicUrl(url);
   await mkdir(outputDir, { recursive: true });
   const payload = join(outputDir, "payload");
@@ -36,6 +51,7 @@ export const acquire = async (args, dependencies = {}) => {
         "--location", "--max-redirs", "5",
         "--proto", "=http,https", "--proto-redir", "=http,https",
         "--fail", "--silent", "--show-error",
+        ...pageHeaders,
         "--output", payload,
         "--dump-header", headers,
         "--write-out", "%{content_type}\\n%{url_effective}",

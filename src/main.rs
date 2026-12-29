@@ -9,6 +9,7 @@ mod frames;
 mod language;
 mod local_derive;
 mod model;
+mod profile_derive;
 mod relay;
 mod remote_derive;
 mod resource;
