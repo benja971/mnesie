@@ -40,6 +40,7 @@ mod derive;
 mod descriptions;
 mod entries;
 mod error;
+mod instagram_profile;
 mod library;
 mod mcp;
 mod publication;
@@ -1137,7 +1138,10 @@ fn canonical_batch_source(source: String) -> String {
             let kind = if *kind == "reels" { "reel" } else { *kind };
             format!("/{kind}/{post_id}/")
         }
-        _ => return source,
+        segments => {
+            return instagram_profile::username(segments)
+                .map_or(source, |username| instagram_profile::url(&username));
+        }
     };
     if url.set_host(Some("www.instagram.com")).is_err() {
         return source;

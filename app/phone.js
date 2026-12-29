@@ -53,9 +53,16 @@ class ShareError extends Error {}
 
 const linkIn = (text) => /https?:\/\/[^\s"<>]+/.exec(text)?.[0] ?? null;
 
+// Même règle que `instagram_profile::username`, dont la liste RESERVED.
+const NOT_PROFILES = 'about accounts api challenge developer direct directory explore legal login p popular press privacy reel reels share stories terms tv web'.split(' ');
+const profileIn = (link) => {
+  const name = /^https?:\/\/(?:www\.)?instagram\.com\/([\w.]{1,30})(?:\/(?:reels|tagged))?\/?(?:[?#]|$)/i.exec(link ?? '')?.[1].toLowerCase();
+  return name && !NOT_PROFILES.includes(name) ? `@${name}` : null;
+};
+
 // Même identifiant que `entries::entry_id_for_url` : il lie un partage à sa fiche.
 const entryIdFor = async (link) => {
-  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1];
+  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1] ?? profileIn(link);
   if (!post) return null;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`social:instagram:${post}`));
   return hex(new Uint8Array(digest)).slice(0, 32);
@@ -223,9 +230,12 @@ const APPLY = {
     store('records').put({ record: null, updated_at: date }, id);
     store('thumbnails').delete(id);
   },
-  thumbnail: async (store, { record_id: id, updated_at: date, ...image }) => {
+  thumbnail: async (store, { record_id: id, updated_at: date, covers = {}, ...image }) => {
     const known = await result(store('thumbnails').get(id));
-    if (isNewer(date, known?.updated_at)) store('thumbnails').put({ blob: toBlob(image), updated_at: date }, id);
+    if (isNewer(date, known?.updated_at)) {
+      const posts = Object.fromEntries(Object.entries(covers).map(([name, data]) => [name, toBlob({ mime: image.mime, data })]));
+      store('thumbnails').put({ blob: toBlob(image), covers: posts, updated_at: date }, id);
+    }
   },
   library: async (store, { record_ids: ids, updated_at: date }) => {
     const kept = new Set(ids);
@@ -382,6 +392,19 @@ export const openPhone = () => {
     await load();
   };
 
+  // Adresse d'une image gardée ici, renouvelée quand le PC en envoie une autre.
+  const picture = async (id, choose, key = id) => {
+    const stored = await get('thumbnails', id);
+    const blob = stored && choose(stored);
+    if (!blob) return null;
+    const known = images.get(key);
+    if (known?.date === stored.updated_at) return known.url;
+    if (known) URL.revokeObjectURL(known.url);
+    const url = URL.createObjectURL(blob);
+    images.set(key, { url, date: stored.updated_at });
+    return url;
+  };
+
   return {
     state,
     start: async (listener) => {
@@ -395,16 +418,8 @@ export const openPhone = () => {
       new BroadcastChannel(SENT).addEventListener('message', load);
       listen();
     },
-    thumbnail: async (entry) => {
-      const stored = await get('thumbnails', entry.id);
-      if (!stored) return null;
-      const known = images.get(entry.id);
-      if (known?.date === stored.updated_at) return known.url;
-      if (known) URL.revokeObjectURL(known.url);
-      const url = URL.createObjectURL(stored.blob);
-      images.set(entry.id, { url, date: stored.updated_at });
-      return url;
-    },
+    thumbnail: (entry) => picture(entry.id, (stored) => stored.blob),
+    cover: (entry, { cover }) => picture(entry.id, (stored) => stored.covers?.[cover], `${entry.id}/${cover}`),
     // Les vidéos restent sur le laptop.
     media: () => [],
     annotate: async (entry, change) => {

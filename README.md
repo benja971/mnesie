@@ -73,7 +73,9 @@ scriptor capture search "une expression"
 `safe-web@1` capture les pages publiques et les publications Instagram ou
 LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
-transcription locale via Whisper et des keyframes via ffmpeg.
+transcription locale via Whisper et des keyframes via ffmpeg. Un profil Instagram
+public donne sa bio et ses 12 derniers posts, légende et couverture seulement
+([ADR 0017](docs/adr/0017-instagram-profile-as-one-source.md)).
 
 La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle

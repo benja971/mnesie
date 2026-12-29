@@ -38,6 +38,22 @@ export const REELS = [
   { post: 'DEMO8', screen: 'crepes', ago: 41, handle: 'cuisine.rapide', images: 1, caption: 'La pâte à crêpes de ma grand-mère, sans grumeaux ! Laisse reposer une heure au frais avant de lancer la première.\n\n• 250 g de farine\n• 4 œufs' },
 ];
 
+// Un profil : ses trois derniers posts, dont un déjà gardé (DEMO6).
+export const PROFILE = {
+  handle: 'lea.interface',
+  title: "Léa Interface : écrans denses et états vides",
+  summary: "Ce compte montre comment rendre une interface dense lisible. On y trouve des avant-après d'écrans, avec la règle appliquée.",
+  points: ['Les listes : deux niveaux de gris et peu de filets.', 'Les états vides : une seule action, un aperçu du résultat.'],
+  visual: 'Cartes sombres sur fond gris, un seul accent violet, texte court en haut de la couverture.',
+  terms: ['designer interface', 'ui designer', 'avant après'],
+  bio: 'Léa Interface\n\nJe rends tes écrans lisibles.\nUn avant-après par semaine.',
+  posts: [
+    { code: 'DEMO6', screen: 'vide', media_type: 2, caption: 'Un écran vide est ton meilleur tutoriel.' },
+    { code: 'NEUF1', screen: 'kpi', media_type: 8, caption: 'Une carte, un chiffre. Voici comment choisir lequel garder quand tout semble important.' },
+    { code: 'NEUF2', screen: 'graph', media_type: 1, caption: '' },
+  ],
+};
+
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const id = (kind, name) => `${kind}-${parseInt(sha256(name).slice(0, 12), 16)}`;
 
@@ -119,6 +135,47 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
   }
 };
 
+/** Le profil de démonstration, comme `instagram_profile.rs` le publie. */
+export const writeProfile = (dataHome, images, profile = PROFILE) => {
+  const url = `https://www.instagram.com/${profile.handle}/`;
+  const captureId = id('capture', profile.handle);
+  const directory = join(dataHome, 'scriptor', 'v2', 'captures', captureId);
+  const at = Math.floor(Date.now() / 1000) - 60;
+  const link = { kind: 'url', value: url };
+  const file = (path, data, artifactId, mime) => {
+    mkdirSync(join(directory, path, '..'), { recursive: true });
+    writeFileSync(join(directory, path), data);
+    return { artifact_id: artifactId, path, mime, sha256: sha256(data), size_bytes: Buffer.byteLength(data), created_at: at, locator: link };
+  };
+  // Un `pk` commence par la date du média.
+  const pk = (rank) => String((BigInt((at - rank * 3 * DAY) * 1000) - 1314220021721n) << 23n);
+  const edges = profile.posts.map(({ code, media_type, caption }, rank) => ({ node: { pk: pk(rank), code, media_type, caption: { text: caption } } }));
+  const metadata = JSON.stringify({ profile: { username: profile.handle }, timeline: { edges } });
+  const proof = file('proofs/instagram-metadata.json', metadata, 'proof-instagram-metadata', 'application/json');
+  const text = (artifactId, name, content) => ({ ...file(`extractions/${name}.txt`, content, artifactId, 'text/plain'), provider, proof_artifact_id: proof.artifact_id });
+  const extractions = [text('extraction-caption', 'caption', profile.bio), text('extraction-posts', 'posts', profile.posts.map(({ caption }) => caption).join('\n\n'))];
+  const artifacts = [
+    { ...file('proofs/profile-picture.jpg', images.crepes, 'profile-picture', 'image/jpeg'), order: 0 },
+    ...profile.posts.map(({ screen }, rank) => ({ ...file(`proofs/media-${rank}.jpg`, images[screen], `media-${rank}`, 'image/jpeg'), order: rank + 1 })),
+  ];
+  writeFileSync(
+    join(directory, 'manifest.json'),
+    JSON.stringify({
+      format_version: 1,
+      capture_id: captureId,
+      source: { locator: url, sha256: sha256(url) },
+      policy,
+      published_at: at,
+      proof,
+      extractions,
+      artifacts,
+      remote_provenance: { requested_url: url, final_url: url, mime: 'application/json', sha256: proof.sha256, size_bytes: proof.size_bytes, redirect_chain: [url], canonical_url: url, platform: 'instagram', post_id: `@${profile.handle}`, author: 'Léa Interface', account_handle: profile.handle },
+    }),
+  );
+  writeFileSync(join(directory, 'ledger.jsonl'), '');
+  writeCard({ reel: { ...profile, post: profile.handle, theme: 'Interface', tools: [] }, directory, captureId, extractions, at });
+};
+
 const writeCard = ({ reel, directory, captureId, extractions, at }) => {
   const anchor = (artifactId) => {
     const known = extractions.find((extraction) => extraction.artifact_id === artifactId);
@@ -194,6 +251,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const images = await drawScreens(browser);
   await browser.close();
   writeLibrary(process.argv[2], images);
+  writeProfile(process.argv[2], images);
   // PID 1 : les Envois en cours le restent après ce programme.
   writeSends(process.argv[2], 1);
 }

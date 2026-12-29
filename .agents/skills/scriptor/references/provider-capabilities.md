@@ -92,6 +92,10 @@ LinkedIn uses structured page metadata and the protected binary acquirer.
 Both Providers preserve the post caption and each acquired media item in
 publication order.
 
+A public Instagram profile URL is one Source too. Its Capture holds the
+biography, and the caption and cover of up to 12 recent posts. Those posts are
+not captured: capture a post URL to get its media.
+
 Every acquired social video is then processed locally: `ffmpeg` extracts its
 audio, `whisper-cli` produces a transcription, and `ffmpeg`/`ffprobe` extract
 keyframes. Any unavailable capability yields a `partial` Capture while the

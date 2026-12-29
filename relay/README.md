@@ -219,7 +219,7 @@ Du laptop au téléphone :
 | --- | --- | --- |
 | `share_status` | `share_id`, `state`, `record_id`, `error`, `url`, `title`, `sent_at`, `updated_at` | État d'un envoi : `queued`, `running`, `done` ou `failed`. Chaque appareil reçoit aussi les envois des autres, sauf un lien refusé. `url` est vide pour un fichier ou un lien refusé. `title` est le nom du fichier |
 | `record` | `record_id`, `updated_at`, `record` | Crée ou remplace une fiche |
-| `thumbnail` | `record_id`, `updated_at`, `mime`, `data` | Miniature, en base64 |
+| `thumbnail` | `record_id`, `updated_at`, `mime`, `data`, `covers` | Miniature, en base64. `covers`, présent pour un profil seulement, donne la couverture de ses posts par nom d'artefact |
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 

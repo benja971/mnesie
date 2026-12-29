@@ -10,7 +10,7 @@ use url::Url;
 use super::{
     Acquisition, AcquisitionResult, Capability, Extraction, Job, Locator, Manifest,
     PreparedCapture, Proof, Provider, ProviderDependency, RemoteMediaProvenance, RemoteProvenance,
-    SourceIdentity, now_secs, read_job, sha256_bytes, sha256_file,
+    SourceIdentity, instagram_profile, now_secs, read_job, sha256_bytes, sha256_file,
 };
 use crate::resource::ResourceBudget;
 
@@ -54,6 +54,9 @@ impl Acquisition for SocialAcquisition<'_> {
         }
         if !super::policy_allows(&self.job.policy, "instagram-provider") {
             bail!("Provider `instagram-provider` is not allowed by Policy");
+        }
+        if let Some(username) = instagram_profile::username_of(self.url) {
+            return instagram_profile::acquire(self.job, self.url, &username, capture, source_hash);
         }
         fs::create_dir_all(capture.staging().join("proofs"))
             .context("creating Instagram Proof directory")?;
@@ -515,7 +518,7 @@ struct LinkedInPost {
     published_at: Option<String>,
 }
 
-fn acquisition_deadline(job: &Job) -> Result<std::time::SystemTime> {
+pub(super) fn acquisition_deadline(job: &Job) -> Result<std::time::SystemTime> {
     UNIX_EPOCH
         .checked_add(Duration::from_secs(
             job.created_at
@@ -747,7 +750,7 @@ fn instagram_media_url(metadata: &Value) -> Option<&str> {
                 .as_str()
         })
 }
-fn extension(mime: &str) -> &'static str {
+pub(super) fn extension(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
         "image/png" => "png",
@@ -756,7 +759,7 @@ fn extension(mime: &str) -> &'static str {
         _ => "bin",
     }
 }
-fn proof(
+pub(super) fn proof(
     staging: &Path,
     artifact_id: &str,
     path: &str,
@@ -779,7 +782,7 @@ fn proof(
         order,
     })
 }
-fn success(name: &str, provider: Provider) -> Capability {
+pub(super) fn success(name: &str, provider: Provider) -> Capability {
     Capability {
         name: name.to_string(),
         state: "succeeded".to_string(),

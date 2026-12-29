@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, RemoteDeriveConfig};
 use crate::local_derive::{self, Cli, Input};
+use crate::profile_derive;
 
 /// Limite de l'API visée : quatre images par appel.
 const MAX_REQUEST_IMAGES: usize = 4;
@@ -23,7 +24,7 @@ const TILES_PER_MOSAIC: usize = 4;
 const MAX_TEXT_CHARS: usize = 6_000;
 /// Un article est bien plus long qu'une légende.
 const MAX_PAGE_CHARS: usize = 20_000;
-const MAX_TOKENS: u32 = 2_500;
+pub const MAX_TOKENS: u32 = 2_500;
 /// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
 pub const THEMES: [&str; 8] = [
     "Dashboard",
@@ -85,6 +86,9 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         .remote_derive
         .context("scriptor-remote-derive requires a [remote_derive] section in config.toml")?;
     let request = local_derive::read_request(&cli.request)?;
+    if profile_derive::is_profile(&request.inputs) {
+        return profile_derive::run(&config, &request, &cli.output);
+    }
     let mut card = local_derive::extractive_card(&request)?;
     let staging = cli
         .output
@@ -179,13 +183,7 @@ fn describe(
     scratch: &Path,
 ) -> Result<Description> {
     let mut content = vec![json!({"type": "text", "text": prompt})];
-    for path in request_images(images, scratch)? {
-        let bytes = fs::read(&path).context("reading prepared image")?;
-        content.push(json!({
-            "type": "image_url",
-            "image_url": {"url": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))},
-        }));
-    }
+    content.extend(image_parts(images, scratch)?);
     let text = json!({"type": "string"});
     // Une borne dans le schéma arrête une énumération sans fin, qu'une consigne laisse passer.
     let list =
@@ -212,7 +210,18 @@ fn describe(
             },
         }},
     });
-    let response: ChatResponse = serde_json::from_slice(&post(config, &body, scratch)?)
+    let answer = complete(config, &body, scratch)?;
+    let description: Description =
+        serde_json::from_str(&answer).context("parsing remote model description")?;
+    if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
+        bail!("remote model returned an empty description");
+    }
+    Ok(description)
+}
+
+/// Envoie une demande au modèle et rend sa réponse entière.
+pub fn complete(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
+    let response: ChatResponse = serde_json::from_slice(&post(config, body, scratch)?)
         .context("parsing remote model response")?;
     let choice = response
         .choices
@@ -222,13 +231,21 @@ fn describe(
     if choice.finish_reason.as_deref() == Some("length") {
         bail!("remote model output was truncated at {MAX_TOKENS} tokens");
     }
-    let description: Description =
-        serde_json::from_str(&choice.message.content.unwrap_or_default())
-            .context("parsing remote model description")?;
-    if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
-        bail!("remote model returned an empty description");
-    }
-    Ok(description)
+    Ok(choice.message.content.unwrap_or_default())
+}
+
+/// Les images préparées, dans la forme attendue par l'API.
+pub fn image_parts(images: &[&Input], scratch: &Path) -> Result<Vec<Value>> {
+    request_images(images, scratch)?
+        .iter()
+        .map(|path| {
+            let bytes = fs::read(path).context("reading prepared image")?;
+            Ok(json!({
+                "type": "image_url",
+                "image_url": {"url": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))},
+            }))
+        })
+        .collect()
 }
 
 /// Prépare au plus quatre JPEG : une vue par image, ou des mosaïques 2x2.
@@ -347,7 +364,7 @@ fn post(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Vec
     Ok(response)
 }
 
-fn mark_visual_coverage(coverage: &mut [Value], sent: &[&Input]) {
+pub fn mark_visual_coverage(coverage: &mut [Value], sent: &[&Input]) {
     for entry in coverage {
         if entry.get("reason").and_then(Value::as_str) != Some("no-local-visual-analysis") {
             continue;

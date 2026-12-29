@@ -7,6 +7,7 @@ mod config;
 mod fake_binary;
 mod frames;
 mod local_derive;
+mod profile_derive;
 mod relay;
 mod remote_derive;
 mod resource;
