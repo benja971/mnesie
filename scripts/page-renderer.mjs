@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -181,4 +182,4 @@ export const render = async (args, dependencies = {}) => {
     const redirects = []; for (let request = navigation?.request(); request; request = request.redirectedFrom()) redirects.unshift(request.url()); await writeBudgeted(join(outputDir, "proofs/screenshot.png"), await page.screenshot({ type: "png" })); await writeBudgeted(join(outputDir, "provenance.json"), JSON.stringify({ initial_url: initialUrl, final_url: page.url(), redirect_chain: redirects, browser: browserName, blocked_requests: protection.blocked() }));
   } finally { if (browser) await browser.close(); await new Promise((resolve) => proxy.server.close(resolve)); }
 };
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) { try { await render(process.argv.slice(2)); } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 1; } }
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) { try { await render(process.argv.slice(2)); } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 1; } }

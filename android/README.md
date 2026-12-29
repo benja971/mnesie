@@ -25,8 +25,8 @@ La CI construit aussi cet APK (artefact `scriptor-android`) et l'essaie dans un 
 
 ## Signer
 
-Android n'accepte une mise à jour que si elle porte la même signature. La clé reste donc sur le
-laptop, hors du dépôt, et mérite une sauvegarde. À faire une seule fois :
+Android n'accepte une mise à jour que si elle porte la même signature. La clé reste donc hors du
+dépôt, et mérite une sauvegarde. À faire une seule fois :
 
 ```bash
 bash -c 'umask 077; mkdir -p ~/.config/scriptor && head -c 32 /dev/urandom | base64 > ~/.config/scriptor/android.pass'
@@ -38,10 +38,25 @@ nix shell nixpkgs#jdk17_headless -c keytool -genkeypair -alias scriptor -keyalg 
 Puis, pour chaque version :
 
 ```bash
-nix shell nixpkgs#apksigner -c apksigner sign --ks ~/.config/scriptor/android.p12 \
-  --ks-pass file:$HOME/.config/scriptor/android.pass --out scriptor.apk scriptor-unsigned.apk
-nix shell nixpkgs#apksigner -c apksigner verify --print-certs scriptor.apk
+nix shell nixpkgs#apksigner -c android/sign.sh ~/.config/scriptor/android.p12 \
+  ~/.config/scriptor/android.pass scriptor-unsigned.apk scriptor.apk
 ```
+
+À chaque version, la CI signe elle-même l'APK. Elle lit la clé dans deux secrets de
+l'environnement GitHub `release`, que seuls les tags `v*` peuvent utiliser. À faire une fois,
+depuis le PC qui a la clé :
+
+```bash
+gh api -X PUT repos/benja971/scriptor/environments/release \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/benja971/scriptor/environments/release/deployment-branch-policies \
+  -f name='v*' -f type=tag
+base64 -w0 ~/.config/scriptor/android.p12 | gh secret set ANDROID_KEYSTORE_BASE64 --env release -R benja971/scriptor
+gh secret set ANDROID_KEYSTORE_PASSWORD --env release -R benja971/scriptor < ~/.config/scriptor/android.pass
+```
+
+Sans ces secrets, la version sort sans APK.
 
 ## Installer
 

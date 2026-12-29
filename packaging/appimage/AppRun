@@ -1,0 +1,103 @@
+#!/bin/sh
+# Point d'entrée de l'AppImage, lancé par le shell du PC.
+#   sans argument     ouvre la fenêtre, avec le service local
+#   --install         ajoute Scriptor au lanceur d'applications et la commande `scriptor`
+#   --uninstall       retire ce que --install a posé, sans toucher à la bibliothèque
+#   --download-model  télécharge le Modèle de transcription
+#   autre             commande `scriptor`
+set -eu
+
+app=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+id=dev.niddam.scriptor
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+command=$HOME/.local/bin/scriptor
+entry=$data/applications/$id.desktop
+icon=$data/icons/hicolor/scalable/apps/$id.svg
+model=$data/scriptor/models/ggml-small.bin
+model_url=https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+model_sha256=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
+
+fail() {
+  echo "scriptor : $1" >&2
+  exit 1
+}
+
+is_appimage() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(dd if="$1" bs=1 skip=8 count=2 2>/dev/null)" = AI ]
+}
+
+open_window() {
+  # Si un service tourne déjà, celui-ci s'arrête aussitôt et la fenêtre utilise l'autre.
+  "$app/bin/scriptor" serve >/dev/null 2>&1 &
+  service=$!
+  trap 'kill "$service" 2>/dev/null || true' EXIT
+  trap 'exit 143' HUP INT TERM
+  # Le lanceur de la fenêtre y ajoute les dossiers de l'AppImage : sans valeur, ceux du PC
+  # seraient perdus.
+  export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  # GTK préfère Vulkan, dont il chargerait les pilotes du PC, liés à d'autres bibliothèques.
+  export GSK_RENDERER=gl
+  # GLib ferme les descripteurs avant de lancer cet outil, qui ouvre les liens : il lui faut
+  # un vrai chemin.
+  export GIO_LAUNCH_DESKTOP="$app/bin/gio-launch-desktop"
+  # L'isolement de WebKitGTK demande des espaces de noms, qu'Ubuntu refuse aux AppImage.
+  # La fenêtre n'affiche que le service local : voir l'ADR 0014.
+  export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+  "$app/bin/scriptor-desktop"
+}
+
+install_app() {
+  [ -n "${APPIMAGE:-}" ] || fail "--install se lance depuis le fichier AppImage."
+  if [ -e "$command" ] || [ -L "$command" ]; then
+    is_appimage "$command" || fail "$command existe déjà et n'est pas une AppImage. Rien n'a été changé."
+  fi
+  mkdir -p "$(dirname "$command")" "$(dirname "$entry")" "$(dirname "$icon")"
+  if [ "$(readlink -f "$APPIMAGE")" != "$(readlink -f "$command")" ]; then
+    cp "$APPIMAGE" "$command.new"
+    chmod 755 "$command.new"
+    mv "$command.new" "$command"
+  fi
+  sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop" >"$entry"
+  # Remplace aussi une icône en lecture seule, comme le sont les fichiers de l'AppImage.
+  install -m644 "$app/$id.svg" "$icon"
+  echo "Scriptor est installé : ouvre-le depuis le lanceur d'applications."
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "Pour la commande scriptor, ajoute ~/.local/bin à ton PATH." ;;
+  esac
+  [ -e "$model" ] || echo "Pour transcrire les vidéos (488 Mo à télécharger) : $command --download-model"
+}
+
+uninstall_app() {
+  if is_appimage "$command"; then
+    unlink "$command"
+  fi
+  for file in "$entry" "$icon"; do
+    [ ! -e "$file" ] || unlink "$file"
+  done
+  echo "Scriptor est désinstallé. Ta bibliothèque reste dans $data/scriptor."
+}
+
+download_model() {
+  if [ -e "$model" ]; then
+    echo "Le Modèle est déjà là : $model"
+    return
+  fi
+  mkdir -p "$(dirname "$model")"
+  "$app/bin/curl" --fail --location --continue-at - --output "$model.part" "$model_url" ||
+    fail "téléchargement interrompu. Relance la même commande pour le reprendre."
+  if ! echo "$model_sha256  $model.part" | sha256sum --check --status; then
+    unlink "$model.part"
+    fail "le fichier reçu est abîmé. Relance la même commande."
+  fi
+  mv "$model.part" "$model"
+  echo "Modèle prêt : $model"
+}
+
+case ${1:-} in
+  "") open_window ;;
+  --install) install_app ;;
+  --uninstall) uninstall_app ;;
+  --download-model) download_model ;;
+  *) exec "$app/bin/scriptor" "$@" ;;
+esac
