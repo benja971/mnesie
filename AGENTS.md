@@ -16,9 +16,14 @@ pas à chaque PR.
 
 - **`check`** : sur chaque push/PR vers `main`/`develop`. `cargo fmt --check`, `cargo clippy
   --all-targets -- -D warnings`, `cargo build`, `cargo test`. Doit passer avant tout merge.
-- **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe `check`. Build en `--release`
-  et publie le binaire (`scriptor-linux-x86_64`) comme asset d'une **release GitHub**. Aucune
-  release n'est créée par un simple push ou merge de PR.
+- **`appimage`** puis **`appimage-test`** : construit l'AppImage avec Nix, puis l'essaie sans Nix
+  sur Ubuntu et dans d'autres distributions en conteneur.
+- **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe les autres jobs. Joint
+  `scriptor-x86_64.AppImage`, `scriptor.apk` et `SHA256SUMS` à une **release GitHub**. Le site
+  vitrine pointe vers ces noms dans `/releases/latest` : ne pas les changer. GitHub y ignore les
+  préversions, donc un tag avec un tiret (`v1.0.0-beta`) n'y apparaît pas. Aucune release n'est
+  créée par un simple push ou merge de PR. Un lancement à la main du workflow prépare les mêmes
+  fichiers, dans l'artefact `release-preview`, sans rien publier.
 
 ### Convention de commit
 

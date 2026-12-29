@@ -288,6 +288,12 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.evaluate(() => navigator.serviceWorker.ready);
     assert.deepEqual(page.problems, []);
 
+    // Un lien vers un fichier du relais, comme /scriptor.apk, donne ce fichier et non l'app.
+    const direct = await context.newPage();
+    const file = await direct.goto(new URL('/icons/icon-512.png', page.url()).href);
+    assert.equal(file.headers()['content-type'], 'image/png');
+    await direct.close();
+
     // La recherche sort de la loupe et y rentre ; l'onglet et la liste gardent leur place.
     const moving = () => page.waitForFunction(() => document.querySelectorAll('.shell').length === 2);
     const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving'));
@@ -347,6 +353,15 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });
     await page.locator('.sends a.row', { hasText: 'une seule métrique' }).click();
     await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
+
+    // Messages effacés faute d'avoir été lus : le téléphone redemande tout, une seule fois.
+    if (relay.expire) {
+      relay.expire();
+      await page.reload();
+      assert.equal((await relay.next()).type, 'resync');
+      await page.reload();
+      await assert.rejects(relay.next(), /Aucun message/);
+    }
 
     // Une fiche retirée sur le PC disparaît, un téléphone révoqué le dit.
     await relay.send('phone-1', { type: 'library', record_ids: entries.slice(1).map(({ id }) => id), updated_at: date() });

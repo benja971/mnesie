@@ -205,6 +205,10 @@ ses erreurs structurées.
 Le laptop, ou un téléphone ou un navigateur appairé, avec son jeton et sa boîte de réception sur
 le Relais.
 
+**Compte**:
+Un PC inscrit sur un Relais, avec ses Appareils et leurs messages. Il ne voit rien des
+autres Comptes. Celui du propriétaire du Relais passe avant ceux des invités.
+
 **Relais**:
 Le service hébergé qui garde les Enveloppes jusqu’à l’accusé de réception de
 leur destinataire. Il ne peut pas les lire.

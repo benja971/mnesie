@@ -34,6 +34,7 @@ use crate::resource::ResourceBudget;
 use crate::unique_id::unique_id;
 use crate::{audio, frames, transcribe};
 
+mod account;
 mod admission;
 mod derive;
 mod entries;
@@ -101,6 +102,8 @@ enum AgentCommand {
     Serve(serve::ServeCommand),
     /// Échange avec les appareils appairés, par le Relais.
     Sync(sync::SyncCommand),
+    /// Choisit le Relais qui relie ce PC à ses appareils.
+    Relay(account::RelayCommand),
     /// Gère les téléphones et les navigateurs appairés.
     #[command(alias = "phone")]
     Device(sync::DeviceCommand),
@@ -949,6 +952,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         AgentCommand::Mcp => return mcp::serve(),
         // Un service lit l'échec dans son code de sortie et ses journaux.
         AgentCommand::Sync(command) => return sync::run(&command),
+        AgentCommand::Relay(command) => return account::run(&command),
         AgentCommand::Device(command) => sync::run_device(&command),
         AgentCommand::Capture(command) => run_capture_command(command),
         AgentCommand::Knowledge(command) => run_knowledge_command(command),

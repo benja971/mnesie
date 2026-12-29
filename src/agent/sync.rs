@@ -65,7 +65,7 @@ enum DeviceSubcommand {
 pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
     match &command.command {
         DeviceSubcommand::Pair { name } => {
-            let link = Client::from_config()?.pair(name)?;
+            let link = Client::connect()?.pair(name)?;
             let code = qrcode::QrCode::new(&link)
                 .map_err(|error| anyhow!("preparing the QR code: {error}"))?;
             println!(
@@ -82,7 +82,7 @@ pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
             print_json(&json!({"devices": names}))
         }
         DeviceSubcommand::Revoke { name } => {
-            Client::from_config()?.revoke(name)?;
+            Client::connect()?.revoke(name)?;
             print_json(&json!({"revoked": name}))
         }
     }
@@ -345,26 +345,32 @@ struct Sync {
     reported: HashSet<u64>,
     /// État du disque au dernier envoi complet. `None` impose une relecture.
     published: Option<Stamp>,
+    /// Date des appairages au dernier envoi.
+    phones_modified: Option<SystemTime>,
 }
 
 /// Dates de modification de ce que les téléphones doivent recevoir.
 type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 
+/// `None` si `scriptor sync` tourne déjà.
+pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
+    let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
+    Ok(lock.try_lock_exclusive().is_ok().then_some(lock))
+}
+
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
-    let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
-    if lock.try_lock_exclusive().is_err() {
-        bail!("another scriptor sync is already running");
-    }
+    let _lock = lock(&directory)?.context("another scriptor sync is already running")?;
     let shares_path = directory.join("shares.json");
     let mut sync = Sync {
-        client: Client::from_config()?,
+        client: Client::connect()?,
         shares: read_private(&shares_path)?,
         shares_path,
         after: 0,
         reread_at: Instant::now(),
         reported: HashSet::new(),
         published: None,
+        phones_modified: None,
     };
     remove_stale_temporaries(&directory)?;
     shared_file::remove_stale()?;
@@ -417,6 +423,7 @@ impl Sync {
     }
 
     fn publish(&mut self) -> Result<()> {
+        self.phones_modified = relay::phones_modified()?;
         // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
         // tour suivant.
         let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
@@ -447,7 +454,10 @@ impl Sync {
         let mut handled = false;
         let mut wait = wait;
         loop {
-            let messages = self.client.pending(self.after, wait)?;
+            // Un appareil qu'on vient de relier n'attend pas la fin du délai.
+            let messages = self.client.pending(self.after, wait, || {
+                Ok(relay::phones_modified()? != self.phones_modified)
+            })?;
             if messages.is_empty() {
                 return Ok(handled);
             }
