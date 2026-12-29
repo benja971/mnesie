@@ -171,6 +171,9 @@ Run each of these only when the user separately requests it after seeing the
 current result:
 
 - `capture continue`
+- `capture reextract <capture_id> --policy safe-local@1`: redo the transcription,
+  Frames and OCR of a social Capture from its preserved media, without network,
+  as a new Capture version
 - retry via `scriptor capture <source> --policy <policy> --retry-of <interrupted-job-id>`
   ou `derive --retry-of <job-id>`
 - a new Capture of the same or another Source
