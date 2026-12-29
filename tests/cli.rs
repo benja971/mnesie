@@ -6023,7 +6023,8 @@ impl Drop for RunningRelay {
     }
 }
 
-fn start_relay(env: &TestEnv) -> RunningRelay {
+/// Un Relais où ce PC n'est pas inscrit.
+fn launch_relay(env: &TestEnv, settings: &[(&str, &str)]) -> RunningRelay {
     use std::io::{BufRead, BufReader};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -6037,15 +6038,10 @@ fn start_relay(env: &TestEnv) -> RunningRelay {
         .expect("compilation du Relais");
     assert!(built.success());
 
-    // 32 octets en base64url.
-    let token = "A".repeat(43);
     let mut process = std::process::Command::new(target.join("debug/scriptor-relay"))
         .env("SCRIPTOR_RELAY_LISTEN", "127.0.0.1:0")
         .env("SCRIPTOR_RELAY_DATABASE", env.work_dir.join("relay.db"))
-        .env(
-            "SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256",
-            format!("{:x}", Sha256::digest(&token)),
-        )
+        .envs(settings.iter().copied())
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("démarrage du Relais");
@@ -6059,7 +6055,20 @@ fn start_relay(env: &TestEnv) -> RunningRelay {
             .strip_prefix("écoute sur ")
             .expect("adresse annoncée")
     );
+    let curl = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|directory| directory.join("curl"))
+        .find(|path| path.is_file())
+        .expect("curl est installé");
+    std::os::unix::fs::symlink(&curl, env.bin_dir.join("curl")).expect("lien vers curl");
+    RunningRelay { process, url }
+}
 
+/// Un Relais dont ce PC est propriétaire, par sa configuration.
+fn start_relay(env: &TestEnv) -> RunningRelay {
+    // 32 octets en base64url.
+    let token = "A".repeat(43);
+    let digest = format!("{:x}", Sha256::digest(&token));
+    let relay = launch_relay(env, &[("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256", &digest)]);
     let token_file = env.work_dir.join("relay.token");
     fs::write(&token_file, token).expect("jeton du laptop");
     let config = env.xdg_config.join("scriptor/config.toml");
@@ -6068,17 +6077,13 @@ fn start_relay(env: &TestEnv) -> RunningRelay {
     fs::write(
         &config,
         format!(
-            "{previous}\n[relay]\nurl = \"{url}\"\ntoken_file = \"{}\"\n",
+            "{previous}\n[relay]\nurl = \"{}\"\ntoken_file = \"{}\"\n",
+            relay.url,
             token_file.display()
         ),
     )
     .expect("configuration du Relais");
-    let curl = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
-        .map(|directory| directory.join("curl"))
-        .find(|path| path.is_file())
-        .expect("curl est installé");
-    std::os::unix::fs::symlink(&curl, env.bin_dir.join("curl")).expect("lien vers curl");
-    RunningRelay { process, url }
+    relay
 }
 
 /// Un téléphone appairé, qui parle au Relais comme l'app.
@@ -6547,6 +6552,117 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
         .output()
         .expect("curl");
     assert_eq!(refused.stdout, b"401");
+}
+
+#[test]
+fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
+    let env = instagram_env("relay-join");
+    let code = "un-code-assez-long";
+    let relay = launch_relay(
+        &env,
+        &[
+            ("SCRIPTOR_RELAY_SIGNUP", "code"),
+            ("SCRIPTOR_RELAY_SIGNUP_CODE", code),
+            (
+                "SCRIPTOR_RELAY_INFORMATION_URL",
+                "https://example.org/relais",
+            ),
+        ],
+    );
+    let fails = |arguments: &[&str], message: &str| {
+        env.command()
+            .args(arguments)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(message));
+    };
+    env.command()
+        .args(["device", "pair", PHONE])
+        .assert()
+        .stdout(predicate::str::contains("scriptor relay join"));
+    fails(&["relay", "status"], "scriptor relay join");
+    fails(&["relay", "join", "http://example.org"], "https://");
+    fails(&["relay", "join", "example.org/chemin"], "nom de domaine");
+    fails(&["relay", "join", &relay.url], "--code");
+    fails(
+        &["relay", "join", &relay.url, "--code", "faux"],
+        "pas le bon",
+    );
+    env.command()
+        .args(["relay", "join", &relay.url, "--code", code])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("https://example.org/relais"));
+    fails(&["relay", "join", &relay.url], "utilise déjà");
+    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let mode = fs::metadata(&registration)
+        .expect("inscription")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    // Le lien d'appairage mène au Relais choisi, et l'échange passe par lui.
+    let phone = TestPhone::pair(&env);
+    assert_eq!(phone.url, relay.url);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
+    );
+    sync_until(&env, &phone, "envoi-1", "failed");
+    env.command()
+        .args(["relay", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"devices\":1"));
+
+    env.command().args(["relay", "leave"]).assert().success();
+    fails(&["sync", "--once"], "scriptor relay join");
+    env.command()
+        .args(["device", "list"])
+        .assert()
+        .stdout(predicate::str::contains("\"devices\":[]"));
+    let database = fs::read(env.work_dir.join("relay.db")).expect("base du Relais");
+    assert!(
+        !database
+            .windows(PHONE.len())
+            .any(|part| part == PHONE.as_bytes())
+    );
+}
+
+#[test]
+fn a_relay_that_forgot_the_pc_says_what_to_do() {
+    let env = instagram_env("relay-forgotten");
+    let relay = launch_relay(&env, &[("SCRIPTOR_RELAY_SIGNUP", "open")]);
+    let join = || {
+        env.command()
+            .args(["relay", "join", &relay.url])
+            .assert()
+            .success();
+    };
+    join();
+    // Ce que fait l'hébergeur, ou une trop longue absence.
+    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let registration: Value =
+        serde_json::from_slice(&fs::read(registration).expect("inscription")).expect("JSON");
+    let erased = std::process::Command::new("curl")
+        .args(["-sS", "--fail", "-X", "DELETE", "-H"])
+        .arg(format!(
+            "Authorization: Bearer {}",
+            registration["token"].as_str().expect("jeton")
+        ))
+        .arg(format!("{}/v1/account", relay.url))
+        .status()
+        .expect("curl");
+    assert!(erased.success());
+    env.command()
+        .args(["sync", "--once"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("scriptor relay leave"));
+    env.command().args(["relay", "leave"]).assert().success();
+    join();
+    env.command().args(["sync", "--once"]).assert().success();
 }
 
 #[test]

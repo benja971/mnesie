@@ -1,0 +1,7 @@
+*
+!relay/Cargo.toml
+!relay/Cargo.lock
+!relay/src
+!app
+app/test
+app/version.mjs
