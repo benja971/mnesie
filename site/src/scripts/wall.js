@@ -42,7 +42,7 @@ const ask = () => {
     title.textContent = START.title;
     answer.textContent = START.answer;
     show(FIRST);
-    keep(FIRST, 'courbe violette');
+    keep(FIRST, 'courbe jaune');
     return;
   }
   const [found] = search(index, query, 1);
