@@ -2,10 +2,10 @@ export const REPO = 'https://github.com/benja971/scriptor';
 export const WEB_APP = 'https://app-scriptor.benjamin-niddam.dev';
 
 /**
- * Le relais ouvert à tous. Tant que `open` vaut `false`, le site n'en parle pas et
- * `/confidentialite.html` n'existe pas. `SCRIPTOR_RELAY=open` montre ces textes pendant les essais.
+ * Le relais ouvert à tous. Avec `open: false`, le site n'en parle pas et `/confidentialite.html`
+ * n'existe pas : c'est ce que montre `SCRIPTOR_RELAY=closed`.
  */
-export const RELAY = { open: process.env.SCRIPTOR_RELAY === 'open', host: 'Hostinger, à Paris' };
+export const RELAY = { open: process.env.SCRIPTOR_RELAY !== 'closed', host: 'Hostinger, à Paris' };
 
 /**
  * Les adresses des fichiers de la dernière version publiée, ou `null` pour un fichier qu'elle n'a pas.
