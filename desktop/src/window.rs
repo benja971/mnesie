@@ -10,6 +10,7 @@ use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
 use crate::link::{self, Destination};
 use crate::{LOG_DOMAIN, open_in_browser, size, waiting};
 
+const MAIN: &str = "main";
 const APP: &str = "app";
 const WAITING: &str = "waiting";
 const CRASHED: &str = "crashed";
@@ -17,9 +18,10 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 const ZOOM_STEP: f64 = 1.1;
 const ZOOM_RANGE: (f64, f64) = (0.5, 3.0);
 
-/// Raccourcis de la fenêtre. Ceux de l'app (Ctrl K, flèches) restent dans la page.
+/// Raccourcis de la fenêtre. Ceux de l'app (Ctrl K, flèches, lettres) restent dans la page.
 const SHORTCUTS: &[(&str, &[&str])] = &[
-    ("window.close", &["<Ctrl>q", "<Ctrl>w"]),
+    ("app.quit", &["<Ctrl>q"]),
+    ("window.close", &["<Ctrl>w"]),
     ("win.reload", &["<Ctrl>r", "F5"]),
     ("win.fullscreen", &["F11"]),
     (
@@ -51,10 +53,61 @@ pub(crate) fn set_shortcuts(app: &gtk::Application) {
     }
 }
 
-pub(crate) fn build(app: &gtk::Application, port: u16) -> gtk::Window {
-    let view = web_view();
+/// La fenêtre principale, quand elle est ouverte.
+fn find(app: &gtk::Application) -> Option<gtk::Window> {
+    app.windows()
+        .into_iter()
+        .find(|window| window.widget_name() == MAIN)
+}
+
+fn view_of(window: &gtk::Window) -> Option<webkit6::WebView> {
+    window
+        .child()
+        .and_downcast::<gtk::Stack>()?
+        .child_by_name(APP)
+        .and_downcast()
+}
+
+/// Donne une taille de texte à GTK quand le bureau n'en annonce pas (-1, sous un Wayland sans
+/// réglages) : `WebKitGTK` en tire le zoom des vues, et la deuxième resterait vide.
+pub(crate) fn ensure_text_size() {
+    if let Some(settings) = gtk::Settings::default()
+        && settings.gtk_xft_dpi() <= 0
+    {
+        settings.set_gtk_xft_dpi(96 * 1024);
+    }
+}
+
+/// Arrête Scriptor, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille.
+pub(crate) fn quit(app: &gtk::Application) {
+    if let Some(window) = find(app) {
+        window.close();
+    }
+    app.quit();
+}
+
+/// Ramène la fenêtre principale devant, ou l'ouvre.
+pub(crate) fn present(app: &gtk::Application, port: u16) {
+    find(app)
+        .unwrap_or_else(|| build(app, port, &link::app_address(port)))
+        .present();
+}
+
+/// Ramène la fenêtre principale devant, sur cet écran de l'app.
+pub(crate) fn present_screen(app: &gtk::Application, port: u16, address: &str) {
+    let window = find(app).unwrap_or_else(|| build(app, port, address));
+    if let Some(view) = view_of(&window)
+        && view.uri().is_none_or(|current| current != address)
+    {
+        view.load_uri(address);
+    }
+    window.present();
+}
+
+/// La vue de l'app et les écrans qui la remplacent quand elle ne peut pas s'afficher.
+pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
     let screens = gtk::Stack::new();
-    screens.add_named(&view, Some(APP));
+    screens.add_named(view, Some(APP));
     let no_answer = format!(
         "Le service local n'est pas joignable sur localhost:{port}.\n\
          La bibliothèque s'ouvrira dès qu'il aura démarré."
@@ -67,6 +120,14 @@ pub(crate) fn build(app: &gtk::Application, port: u16) -> gtk::Window {
         &waiting::screen("L'affichage s'est arrêté", "Il redémarre tout seul."),
         Some(CRASHED),
     );
+    wait_for_service(view, &screens, port);
+    trim_context_menu(view);
+    screens
+}
+
+fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
+    let view = web_view();
+    let screens = screens(&view, port);
     // L'app affiche déjà son nom : la barre ne garde que les boutons de la fenêtre.
     let bar = gtk::HeaderBar::builder()
         .title_widget(&gtk::Box::default())
@@ -74,6 +135,7 @@ pub(crate) fn build(app: &gtk::Application, port: u16) -> gtk::Window {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("Scriptor")
+        .name(MAIN)
         .titlebar(&bar)
         .width_request(360)
         .height_request(320)
@@ -86,14 +148,12 @@ pub(crate) fn build(app: &gtk::Application, port: u16) -> gtk::Window {
     });
     add_actions(&window, &view);
     follow_links(&window, &view, port);
-    wait_for_service(&view, &screens, port);
-    trim_context_menu(&view);
-    view.load_uri(&link::app_address(port));
+    view.load_uri(address);
     view.grab_focus();
     window.upcast()
 }
 
-fn web_view() -> webkit6::WebView {
+pub(crate) fn web_view() -> webkit6::WebView {
     // Rien n'est gardé sur le disque : la bibliothèque est déjà sur ce PC.
     let session = webkit6::NetworkSession::new_ephemeral();
     // L'app est locale : aucun proxy ne doit la voir passer.
@@ -141,7 +201,7 @@ fn zoom(view: &webkit6::WebView, factor: f64) {
 }
 
 /// Garde l'app dans la fenêtre et confie les autres sites au navigateur.
-fn follow_links(window: &gtk::ApplicationWindow, view: &webkit6::WebView, port: u16) {
+pub(crate) fn follow_links(window: &gtk::ApplicationWindow, view: &webkit6::WebView, port: u16) {
     view.connect_decide_policy(glib::clone!(
         #[weak]
         window,

@@ -80,6 +80,7 @@ const words = async () => {
   }));
 };
 const see = (pattern) => until(`« ${pattern} » à l'écran`, async () => (await words()).find(({ text }) => pattern.test(text)));
+const clipboard = async (type) => (await run('xclip', ['-selection', 'clipboard', '-t', type, '-o'], { env, encoding: 'buffer', timeout: 5000 }).catch(() => ({ stdout: Buffer.alloc(0) }))).stdout;
 const xdotool = (...args) => run('xdotool', args.map(String), { env });
 const click = ({ x, y }) => xdotool('mousemove', x, y, 'click', 1);
 const color = async ({ x, y }) => {
@@ -174,10 +175,18 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await until('la suite de la vidéo', async () => near(await color(middle), BLUE));
   await xdotool('key', 'Escape');
 
+  // Une touche copie la fiche choisie, une autre son image.
+  await see(/^Instagram$/);
+  await xdotool('key', 'c');
+  await until('le texte copié', async () => (await clipboard('UTF8_STRING')).toString().startsWith('# Dashboard'));
+  await xdotool('key', 'i');
+  await until("l'image copiée", async () => (await clipboard('image/png')).subarray(1, 4).toString() === 'PNG');
+
   await xdotool('key', 'ctrl+k');
   await xdotool('type', '--delay', 40, 'courbe violette');
   await see(/pointill/);
   await shot('4-recherche');
+  await xdotool('key', 'Escape');
 
   // Le service redémarre : la fenêtre le retrouve seule.
   server.kill();
@@ -186,6 +195,26 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await see(/joignable/);
   await serve();
   await see(/Biblioth/);
+
+  // Le raccourci du bureau ouvre la recherche seule. Copier l'efface, Entrée ouvre la fiche.
+  const search = async () => assert.equal(await start(DESKTOP, ['--search']).ended, 0);
+  const isSearching = async () => Boolean((await xdotool('search', '--onlyvisible', '--name', '^Recherche Scriptor$').catch(() => ({ stdout: '' }))).stdout.trim());
+  await search();
+  await until('la fenêtre de recherche', isSearching);
+  await see(/Derni/);
+  await xdotool('type', '--delay', 40, 'kanban');
+  await see(/^Kanban/);
+  await shot('5-recherche-seule');
+  await xdotool('key', 'ctrl+c');
+  await until('la fin de la recherche', async () => !(await isSearching()));
+  assert.match((await clipboard('UTF8_STRING')).toString(), /^# .*Kanban/);
+  await search();
+  await until('le retour de la recherche', isSearching);
+  await xdotool('key', 'Return');
+  await until('la fiche dans la fenêtre principale', async () => !(await isSearching()));
+  await see(/^Kanban/);
+  await see(/Biblioth/);
+  await shot('6-fiche-ouverte');
 
   await xdotool('key', 'ctrl+q');
   assert.equal(await app.ended, 0);
