@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use super::publication::StagedCapture;
 use super::{
     Acquisition, AcquisitionResult, Job, JobOperation, Manifest, PreparedCapture, captures_dir,
-    create_job, knowledge_social_identity, normalize_policy, now_secs, policy_for, read_json,
-    sha256_file, social_capture, validate_id,
+    create_job, has_missing_capability, knowledge_social_identity, normalize_policy, now_secs,
+    policy_for, read_json, sha256_file, social_capture, validate_id,
 };
 
 const CAPTION: &str = "extraction-caption";
@@ -114,10 +114,7 @@ impl Acquisition for Reextraction<'_> {
         if social_capture::enrich_video_extractions(self.job, staging, &mut manifest, &videos)? {
             return Ok(AcquisitionResult::Cancelled);
         }
-        let partial = manifest
-            .capabilities
-            .iter()
-            .any(|capability| capability.state != "succeeded");
+        let partial = has_missing_capability(&manifest);
         Ok(AcquisitionResult::Ready(PreparedCapture::new(
             manifest, partial,
         )))

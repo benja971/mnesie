@@ -279,10 +279,7 @@ impl Acquisition for SocialAcquisition<'_> {
         if enrich_video_extractions(self.job, capture.staging(), &mut manifest, &videos)? {
             return Ok(AcquisitionResult::Cancelled);
         }
-        partial |= manifest
-            .capabilities
-            .iter()
-            .any(|capability| capability.state != "succeeded");
+        partial |= super::has_missing_capability(&manifest);
         Ok(AcquisitionResult::Ready(PreparedCapture::new(
             manifest, partial,
         )))
@@ -476,10 +473,7 @@ fn acquire_linkedin(
     if enrich_video_extractions(job, capture.staging(), &mut manifest, &videos)? {
         return Ok(AcquisitionResult::Cancelled);
     }
-    partial |= manifest
-        .capabilities
-        .iter()
-        .any(|capability| capability.state != "succeeded");
+    partial |= super::has_missing_capability(&manifest);
     Ok(AcquisitionResult::Ready(PreparedCapture::new(
         manifest, partial,
     )))

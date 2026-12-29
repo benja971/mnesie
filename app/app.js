@@ -13,6 +13,8 @@ const VIEWS = {
   Interface: 'Interfaces',
   "Design avec l'IA": "Design avec l'IA",
   'Conseil SaaS': 'Conseils SaaS',
+  'Agents et outils IA': 'Agents et outils IA',
+  'Outils et open source': 'Outils et open source',
 };
 const kindOf = (entry) => entry.kind ?? (entry.platform ? 'reel' : 'page');
 const KINDS = {
@@ -449,7 +451,8 @@ const themeField = (entry) => {
   const select = h(
     'select',
     { class: 'theme', 'aria-label': 'Thème', onchange: () => source.annotate(entry, { theme: select.value }) },
-    source.state.themes.map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
+    // Un PC plus récent peut donner un thème que cette app ne connaît pas encore.
+    [...new Set([...source.state.themes, entry.theme])].map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
   );
   return select;
 };

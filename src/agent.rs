@@ -54,6 +54,8 @@ use error::CodedError;
 pub use error::{AgentErrorCode, coded_error};
 use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
+/// État d'une Capability sans objet pour ce média.
+const NOT_APPLICABLE: &str = "not_applicable";
 const POLICY_NAME: &str = "safe-local@1";
 const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
@@ -2574,10 +2576,7 @@ impl Acquisition for LocalAcquisition<'_> {
         if budget.is_cancelled()? {
             return Ok(AcquisitionResult::Cancelled);
         }
-        let partial = manifest
-            .capabilities
-            .iter()
-            .any(|capability| capability.state != "succeeded");
+        let partial = has_missing_capability(&manifest);
         Ok(AcquisitionResult::Ready(PreparedCapture::new(
             manifest, partial,
         )))
@@ -3075,6 +3074,30 @@ fn discard_document_extractions(staging: &Path, manifest: &mut Manifest) {
     }
 }
 
+/// Note qu'une vidéo sans flux audio n'a rien à transcrire. Rend `false` si elle a
+/// du son, ou sans certitude : la voix est alors cherchée.
+fn record_silent_video(
+    job: &Job,
+    proof_path: &Path,
+    manifest: &mut Manifest,
+    budget: &ResourceBudget<'_>,
+    media_order: Option<u32>,
+) -> bool {
+    let silent = first_denied_provider(&job.policy, &["ffprobe"]).is_none()
+        && frames::is_silent_video(proof_path, budget).unwrap_or(false);
+    if silent {
+        for capability in ["audio-extraction", "transcription"] {
+            manifest.capabilities.push(Capability {
+                name: media_capability_name(media_order, capability),
+                state: NOT_APPLICABLE.to_string(),
+                provider: unresolved_provider("ffprobe"),
+                error: None,
+            });
+        }
+    }
+    silent
+}
+
 fn capture_local_media(
     job: &Job,
     proof_path: &Path,
@@ -3107,7 +3130,9 @@ fn capture_local_media(
     };
     let audio_allowed = policy_allows(&job.policy, "ffmpeg");
     let transcription_allowed = audio_allowed && policy_allows(&job.policy, "whisper-cli");
-    if audio_allowed {
+    if record_silent_video(job, proof_path, manifest, budget, media_order) {
+        // Rien à transcrire.
+    } else if audio_allowed {
         if let Err(error) = capture_transcription(
             proof_path,
             manifest,
@@ -3684,6 +3709,15 @@ fn capture_frame_ocr(
             false
         }
     }
+}
+
+/// Vrai si une étape a échoué ou n'a pas pu être tentée. Une vidéo muette n'a
+/// rien à transcrire : il ne lui manque rien.
+fn has_missing_capability(manifest: &Manifest) -> bool {
+    manifest
+        .capabilities
+        .iter()
+        .any(|capability| !matches!(capability.state.as_str(), "succeeded" | NOT_APPLICABLE))
 }
 
 fn failed_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {

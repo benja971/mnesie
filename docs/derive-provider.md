@@ -192,4 +192,5 @@ Termes de recherche non vides. Ils servent à la Recherche de connaissance et ne
 sont pas des Énoncés. Il accepte aussi `title` et `theme`, deux textes non vides et
 facultatifs, faits pour l'affichage : la Recherche de connaissance les ignore.
 Le Provider distant choisit `theme` parmi « Dashboard », « Liste », « Interface »,
-« Design avec l'IA », « Conseil SaaS » et « Autre ».
+« Design avec l'IA », « Conseil SaaS », « Agents et outils IA »,
+« Outils et open source » et « Autre ».

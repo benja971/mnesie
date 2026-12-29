@@ -20,15 +20,8 @@ use super::{
     rebuild_knowledge_index, record_knowledge_degradation, repository_dir, sha256_bytes, unique_id,
     write_json,
 };
+use crate::remote_derive::THEMES;
 
-pub(super) const THEMES: &[&str] = &[
-    "Dashboard",
-    "Liste",
-    "Interface",
-    "Design avec l'IA",
-    "Conseil SaaS",
-    "Autre",
-];
 const OTHER_THEME: &str = "Autre";
 pub(super) const PRIVATE_ADDRESS: &str = "Cette adresse n'est pas publique.";
 const MAX_TITLE_CHARS: usize = 90;
@@ -590,6 +583,10 @@ fn inferred_theme(texts: &[&str]) -> &'static str {
         "Interface"
     } else if has(&["saas", "startup", "mrr"]) {
         "Conseil SaaS"
+    } else if has(&["agent", "agents", "rag", "mcp", "llm", "claude", "chatgpt"]) {
+        "Agents et outils IA"
+    } else if has(&["github", "opensource", "docker", "api", "framework"]) {
+        "Outils et open source"
     } else {
         OTHER_THEME
     }
@@ -838,7 +835,8 @@ fn annotation_path(entry_id: &str) -> Result<PathBuf> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::{
-        SharedSource, entry_id, entry_id_for_url, inferred_theme, shared_source, title_from,
+        OTHER_THEME, SharedSource, THEMES, entry_id, entry_id_for_url, inferred_theme,
+        shared_source, title_from,
     };
 
     #[test]
@@ -926,6 +924,27 @@ mod tests {
             "Design avec l'IA"
         );
         assert_eq!(inferred_theme(&["Un kanban compact"]), "Liste");
+        assert_eq!(
+            inferred_theme(&["Mémoire d'un agent avec un RAG"]),
+            "Agents et outils IA"
+        );
+        assert_eq!(
+            inferred_theme(&["Un outil à lancer avec Docker"]),
+            "Outils et open source"
+        );
         assert_eq!(inferred_theme(&["Recette de crêpes"]), "Autre");
+    }
+
+    #[test]
+    fn the_app_knows_every_theme() {
+        let phone = include_str!("../../app/phone.js");
+        let views = include_str!("../../app/app.js");
+        for theme in THEMES {
+            assert!(phone.contains(theme), "{theme} is missing from phone.js");
+            assert!(
+                theme == OTHER_THEME || views.contains(theme),
+                "{theme} is missing from app.js"
+            );
+        }
     }
 }
