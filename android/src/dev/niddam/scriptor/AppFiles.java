@@ -18,7 +18,7 @@ final class AppFiles {
       Map.of(
           "Content-Security-Policy",
           "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self';"
-              + " img-src 'self' blob:; media-src 'self' blob:; connect-src 'self';"
+              + " img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self';"
               + " base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options",
           "nosniff",
