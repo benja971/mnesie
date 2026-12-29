@@ -16,9 +16,10 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ deviceScaleFactor: 1.35 });
 for (const [name, [height, drawing]] of Object.entries(ART)) {
   await page.setViewportSize({ width: 360, height });
+  const filled = drawing.replace(/photo:(\w+)/g, (_, id) => `data:image/webp;base64,${readFileSync(new URL(`photos/${id}.webp`, import.meta.url)).toString('base64')}`);
   await page.setContent(`<style>@font-face{font-family:Inter;src:url(data:font/woff2;base64,${font});font-weight:100 900}body{margin:0}svg{display:block;font-family:Inter}</style>
-    <svg width="360" height="${height}" viewBox="0 0 360 ${height}">${grain}${drawing}<rect width="360" height="${height}" filter="url(#grain)" opacity=".1" style="mix-blend-mode:overlay"/></svg>`);
-  await page.evaluate(() => document.fonts.ready);
+    <svg width="360" height="${height}" viewBox="0 0 360 ${height}">${grain}${filled}<rect width="360" height="${height}" filter="url(#grain)" opacity=".1" style="mix-blend-mode:overlay"/></svg>`);
+  await page.evaluate(() => Promise.all([document.fonts.ready, ...[...document.images].map((image) => image.decode())]));
   const png = (await page.screenshot()).toString('base64');
   const webp = await page.evaluate(async (source) => {
     const image = new Image();
