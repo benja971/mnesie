@@ -14,9 +14,12 @@ export const ORIGINS = {
   screen: "Texte à l'écran",
   caption: 'Légende',
   transcript: 'Dit dans la vidéo',
+  uncertain_transcript: 'Dit dans la vidéo, lecture incertaine',
   text: 'Dans le texte',
   note: 'Ta note',
 };
+
+export const transcriptTitle = (entry) => (entry.transcript_uncertain ? 'Transcription, mal lue par endroits' : 'Transcription');
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
 export const joined = (...parts) => parts.filter(Boolean).join(' · ');
@@ -82,7 +85,7 @@ const describe = (entry) => {
     [names.points, entry.points.map((point) => `- ${point}`).join('\n')],
     [names.visual, entry.visual],
     ['Outils cités', entry.tools],
-    ['Transcription', entry.transcript],
+    [transcriptTitle(entry), entry.transcript],
     [names.caption, entry.caption],
     ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],

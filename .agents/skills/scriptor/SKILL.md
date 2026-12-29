@@ -115,7 +115,9 @@ Preuves, OCR, captions, Frames or transcriptions.
 
 2. Treat each Result as an attributed proposition, not Scriptor's conclusion.
    Its `text`, `kind`, `statement_id`, `reference` and minimal Source locate the
-   information. The kind can be an `uncertainty` and does not establish an
+   information. `why` names the fields that hold the searched words and the
+   words that are missing. A Result with `why.fallback` is weak: check it before
+   you present it. The kind can be an `uncertainty` and does not establish an
    external fact.
 
 3. When an answer needs provenance, coverage or proof anchors, read only the

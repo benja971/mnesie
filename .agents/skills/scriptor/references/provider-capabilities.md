@@ -26,7 +26,7 @@ published Captures and Dérivés, but is an explicit maintenance operation.
 
 `safe-local@1` accepts local Sources and local Dérivés. It records duplicate
 mode `reuse`, forbids remote calls, and allows `ffmpeg`, `ffprobe`,
-`whisper-cli`, `pdftotext`, `pdfinfo`, `tesseract` and
+`parakeet-cli`, `pdftotext`, `pdfinfo`, `tesseract` and
 `scriptor-local-derive` where applicable.
 
 `safe-web@1` accepts public HTTP(S) Sources through the protected Web
@@ -49,8 +49,11 @@ values in the final report.
 ## Local media
 
 `ffmpeg` and `ffprobe` preserve the media Preuve, extract audio and locate
-Frames. `whisper-cli` produces the transcription Extraction. Provider versions,
+Frames. `parakeet-cli` produces the transcription Extraction. Provider versions,
 effective parameters and dependencies are recorded in the Capture.
+
+A transcription Capability in the `uncertain` state has a published text with
+misread passages: its error says which. Quote it only as unreliable.
 
 A Capability may be `failed` or `not_attempted` while already valid artefacts
 are published in a `partial` Capture. Report those artefacts and stop the
@@ -97,7 +100,7 @@ biography, and the caption and cover of up to 12 recent posts. Those posts are
 not captured: capture a post URL to get its media.
 
 Every acquired social video is then processed locally: `ffmpeg` extracts its
-audio, `whisper-cli` produces a transcription, and `ffmpeg`/`ffprobe` extract
+audio, `parakeet-cli` produces a transcription, and `ffmpeg`/`ffprobe` extract
 keyframes. Any unavailable capability yields a `partial` Capture while the
 caption and successfully acquired media remain usable. Captions and
 transcriptions are included in `capture search`.

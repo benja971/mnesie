@@ -218,9 +218,12 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
 
   await xdotool('key', 'ctrl+q');
   assert.equal(await app.ended, 0);
+  let rest;
   await until('la fin des processus de la fenêtre', async () => {
-    const { stdout: rest } = await run('pgrep', ['-f', 'scriptor-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }));
-    return !rest.trim();
+    rest = (await run('pgrep', ['-af', 'scriptor-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }))).stdout.trim();
+    return !rest;
+  }).catch((error) => {
+    throw new Error(`${error.message}\n${rest}`);
   });
   assert.match(readFileSync(join(env.XDG_STATE_HOME, 'scriptor', 'desktop.ini'), 'utf8'), /width=\d+/);
 });

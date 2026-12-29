@@ -64,6 +64,8 @@ pub(super) struct Entry {
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
+    /// Des passages de `transcript` sont mal lus.
+    transcript_uncertain: bool,
     /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
     text: Option<String>,
     duration_secs: Option<f64>,
@@ -183,6 +185,8 @@ pub(super) enum Origin {
     Visual,
     Caption,
     Transcript,
+    /// Speech in the video, partly misread.
+    UncertainTranscript,
     /// On-screen text.
     Screen,
     /// Web page or document.
@@ -361,6 +365,10 @@ fn entry(
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        transcript_uncertain: manifest
+            .extractions
+            .iter()
+            .any(|extraction| extraction.artifact_id.ends_with("-uncertain-transcription")),
         text,
         duration_secs: duration(&directory, manifest),
         media: media(manifest),
@@ -566,6 +574,8 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
         "extraction-caption" | crate::profile_derive::POSTS
     ) {
         Origin::Caption
+    } else if artifact_id.ends_with("-uncertain-transcription") {
+        Origin::UncertainTranscript
     } else if artifact_id.ends_with("-transcription") {
         Origin::Transcript
     } else if artifact_id.ends_with("-ocr") {

@@ -1,6 +1,8 @@
 # scriptor
 
-CLI de capture vérifiable de sources locales et web.
+Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens : reels, pages web,
+PDF et documents. L'app du PC, l'app Android, le serveur MCP et le CLI s'appuient sur les mêmes
+Captures, gardées sur le PC.
 
 ## Language
 
@@ -27,7 +29,7 @@ sociale conserve ses métadonnées et ses médias comme preuves.
 
 **Extraction**:
 Le contenu produit à partir d’une Preuve, comme une caption, une
-transcription Whisper ou une keyframe.
+transcription ou une keyframe.
 
 **Dérivé**:
 L’artefact immuable produit explicitement depuis une Capture par une Recette,

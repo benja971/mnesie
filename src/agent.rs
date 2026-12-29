@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tantivy::collector::{Count, TopDocs};
-use tantivy::query::{BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery,
+};
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Term, TextFieldIndexing, TextOptions,
     Value as TantivyValue,
@@ -58,6 +60,9 @@ use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
 /// État d'une Capability sans objet pour ce média.
 const NOT_APPLICABLE: &str = "not_applicable";
+/// Une transcription publiée, mais dont une partie est mal lue.
+const UNCERTAIN: &str = "uncertain";
+const REPLACED_TRANSCRIBER: &str = "whisper-cli";
 const POLICY_NAME: &str = "safe-local@1";
 const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
@@ -819,6 +824,8 @@ struct KnowledgeFields {
     text_english: Field,
     terms_french: Field,
     terms_english: Field,
+    title_french: Field,
+    title_english: Field,
     people: Field,
     screen_french: Field,
     screen_english: Field,
@@ -3221,7 +3228,11 @@ fn capture_local_media(
         order: media_order,
     };
     let audio_allowed = policy_allows(&job.policy, "ffmpeg");
-    let transcription_allowed = audio_allowed && policy_allows(&job.policy, "whisper-cli");
+    // Un Job créé avant Parakeet permettait déjà de transcrire sur ce PC.
+    let transcription_allowed = audio_allowed
+        && [transcribe::PROVIDER, REPLACED_TRANSCRIBER]
+            .iter()
+            .any(|provider| policy_allows(&job.policy, provider));
     if record_silent_video(job, proof_path, manifest, budget, media_order) {
         // Rien à transcrire.
     } else if audio_allowed {
@@ -3406,7 +3417,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
@@ -3430,10 +3441,10 @@ fn capture_transcription(
                     target,
                 )?;
             } else {
-                let error = denied_provider_error("whisper-cli");
+                let error = denied_provider_error(transcribe::PROVIDER);
                 manifest.capabilities.push(blocked_capability(
                     &media_capability_name(target.order, "transcription"),
-                    unresolved_provider("whisper-cli"),
+                    unresolved_provider(transcribe::PROVIDER),
                     &error,
                 ));
             }
@@ -3446,7 +3457,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
         }
@@ -3462,56 +3473,78 @@ fn capture_transcription_text(
     audio_provider: &Provider,
     target: &MediaExtractionTarget<'_>,
 ) -> Result<()> {
+    let capability = media_capability_name(target.order, "transcription");
     let transcription_provider = match transcription_parameters(config, audio_provider, budget)
-        .and_then(|parameters| provider("whisper-cli", parameters, &[], budget))
+        .and_then(|parameters| provider(transcribe::PROVIDER, parameters, &[], budget))
     {
         Ok(provider) => provider,
         Err(error) => {
             manifest.capabilities.push(failed_capability(
-                &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                &capability,
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
         }
     };
-    match transcribe::transcribe_limited(
+    let transcription = match transcribe::transcribe_limited(
         &config.model_path(),
         audio_path,
-        &config.language,
         u32::try_from(config.threads).context("converting transcription thread count")?,
-        &target.work_dir.join("transcription"),
+        target.work_dir,
         budget,
     ) {
-        Ok(transcription_path) => {
-            let destination = media_extraction_path(target.staging, "transcription", target.order);
-            copy_extraction(&transcription_path, &destination, budget)?;
-            let mut extraction = extraction(
-                &media_artifact_id(target.order, "transcription"),
-                &media_extraction_relative("transcription", target.order),
-                "text/plain",
-                &destination,
-                None,
-                transcription_provider.clone(),
-                budget,
-            )?;
-            if let Some(order) = target.order {
-                extraction.proof_artifact_id = format!("media-{order}");
-            }
-            manifest.extractions.push(extraction);
-            manifest.capabilities.push(Capability {
-                name: media_capability_name(target.order, "transcription"),
-                state: "succeeded".to_string(),
-                provider: transcription_provider,
-                error: None,
-            });
+        Ok(transcription) => transcription,
+        Err(error) => {
+            manifest.capabilities.push(failed_capability(
+                &capability,
+                transcription_provider,
+                &error,
+            ));
+            return Ok(());
         }
-        Err(error) => manifest.capabilities.push(failed_capability(
-            &media_capability_name(target.order, "transcription"),
-            transcription_provider,
-            &error,
-        )),
+    };
+    let text_path = target.work_dir.join("transcription.txt");
+    fs::write(&text_path, format!("{}\n", transcription.text)).context("writing transcription")?;
+    let destination = media_extraction_path(target.staging, "transcription", target.order);
+    copy_extraction(&text_path, &destination, budget)?;
+    // L'identifiant porte le doute jusqu'à la Fiche, qui ne voit pas les Capabilities.
+    let kind = if transcription.doubt.is_some() {
+        "uncertain-transcription"
+    } else {
+        "transcription"
+    };
+    let mut extraction = extraction(
+        &media_artifact_id(target.order, kind),
+        &media_extraction_relative("transcription", target.order),
+        "text/plain",
+        &destination,
+        None,
+        transcription_provider.clone(),
+        budget,
+    )?;
+    if let Some(order) = target.order {
+        extraction.proof_artifact_id = format!("media-{order}");
     }
+    manifest.extractions.push(extraction);
+    manifest.capabilities.push(match transcription.doubt {
+        None => Capability {
+            name: capability,
+            state: "succeeded".to_string(),
+            provider: transcription_provider,
+            error: None,
+        },
+        Some(doubt) => Capability {
+            name: capability,
+            state: UNCERTAIN.to_string(),
+            provider: transcription_provider,
+            error: Some(StructuredError {
+                code: "transcription_uncertain".to_string(),
+                message: doubt,
+                capability: None,
+            }),
+        },
+    });
     Ok(())
 }
 
@@ -3806,10 +3839,12 @@ fn capture_frame_ocr(
 /// Vrai si une étape a échoué ou n'a pas pu être tentée. Une vidéo muette n'a
 /// rien à transcrire : il ne lui manque rien.
 fn has_missing_capability(manifest: &Manifest) -> bool {
-    manifest
-        .capabilities
-        .iter()
-        .any(|capability| !matches!(capability.state.as_str(), "succeeded" | NOT_APPLICABLE))
+    manifest.capabilities.iter().any(|capability| {
+        !matches!(
+            capability.state.as_str(),
+            "succeeded" | NOT_APPLICABLE | UNCERTAIN
+        )
+    })
 }
 
 fn failed_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {
@@ -3895,9 +3930,9 @@ fn enforce_media_limits(
     if let Err(error) = result {
         manifest.extractions.retain(|extraction| {
             let affected = match capability.rsplit('-').next() {
-                Some("transcription") => {
-                    extraction.artifact_id == media_artifact_id(media_order, "transcription")
-                }
+                Some("transcription") => ["transcription", "uncertain-transcription"]
+                    .iter()
+                    .any(|kind| extraction.artifact_id == media_artifact_id(media_order, kind)),
                 Some("frames") => media_order.map_or_else(
                     || extraction.artifact_id.starts_with("extraction-frame-"),
                     |order| {
@@ -4009,8 +4044,13 @@ fn transcription_parameters(
     budget: &ResourceBudget<'_>,
 ) -> Result<Value> {
     let model_path = config.model_path();
+    if !model_path.exists() {
+        bail!(
+            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
+            model_path.display()
+        );
+    }
     Ok(json!({
-        "language": config.language,
         "threads": config.threads,
         "model": {
             "path": model_path,
@@ -4691,8 +4731,9 @@ fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<Knowledge
     })
 }
 
-/// Meilleure correspondance d'un mot, parmi ses formes et les champs de l'Index.
-fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> DisjunctionMaxQuery {
+/// Meilleure correspondance d'un mot, parmi ses formes et les champs de l'Index. Un mot
+/// du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> BooleanQuery {
     let term = |field: Field, token: &str, boost: f32| -> Box<dyn tantivy::query::Query> {
         Box::new(BoostQuery::new(
             Box::new(TermQuery::new(
@@ -4702,7 +4743,7 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Disju
             boost,
         ))
     };
-    DisjunctionMaxQuery::new(vec![
+    let anywhere = DisjunctionMaxQuery::new(vec![
         term(fields.text, &word.exact, KNOWLEDGE_EXACT_BOOST),
         term(fields.text_french, &word.french, 1.0),
         term(fields.text_english, &word.english, 1.0),
@@ -4711,7 +4752,12 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Disju
         term(fields.people, &word.exact, KNOWLEDGE_PEOPLE_BOOST),
         term(fields.screen_french, &word.french, KNOWLEDGE_SCREEN_BOOST),
         term(fields.screen_english, &word.english, KNOWLEDGE_SCREEN_BOOST),
-    ])
+    ]);
+    let title = DisjunctionMaxQuery::new(vec![
+        term(fields.title_french, &word.french, 1.0),
+        term(fields.title_english, &word.english, 1.0),
+    ]);
+    BooleanQuery::union(vec![Box::new(anywhere), Box::new(title)])
 }
 
 /// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
@@ -5243,6 +5289,8 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
             "text_english",
             "terms_french",
             "terms_english",
+            "title_french",
+            "title_english",
             "people",
             "screen_french",
             "screen_english",
@@ -5355,10 +5403,20 @@ fn knowledge_document(
     let content = joined(&|origin| {
         !matches!(
             origin,
-            entries::Origin::Screen | entries::Origin::Author | entries::Origin::Terms
+            entries::Origin::Screen
+                | entries::Origin::UncertainTranscript
+                | entries::Origin::Author
+                | entries::Origin::Terms
         )
     });
-    let screen = joined(&|origin| origin == entries::Origin::Screen);
+    // Lus avec des erreurs : ils comptent moins.
+    let screen = joined(&|origin| {
+        matches!(
+            origin,
+            entries::Origin::Screen | entries::Origin::UncertainTranscript
+        )
+    });
+    let title = joined(&|origin| origin == entries::Origin::Title);
     let people = joined(&|origin| origin == entries::Origin::Author);
     let search_terms = joined(&|origin| origin == entries::Origin::Terms);
     let stems = |value: &str, language: Language| {
@@ -5375,6 +5433,8 @@ fn knowledge_document(
         fields.text_english => stems(&content, Language::English),
         fields.terms_french => stems(&search_terms, Language::French),
         fields.terms_english => stems(&search_terms, Language::English),
+        fields.title_french => stems(&title, Language::French),
+        fields.title_english => stems(&title, Language::English),
         fields.people => knowledge_tokens(&people).join(" "),
         fields.screen_french => stems(&screen, Language::French),
         fields.screen_english => stems(&screen, Language::English),
@@ -5472,6 +5532,8 @@ fn knowledge_fields(schema: &Schema) -> Result<KnowledgeFields> {
         text_english: field("text_english")?,
         terms_french: field("terms_french")?,
         terms_english: field("terms_english")?,
+        title_french: field("title_french")?,
+        title_english: field("title_english")?,
         people: field("people")?,
         screen_french: field("screen_french")?,
         screen_english: field("screen_english")?,
@@ -5973,7 +6035,7 @@ fn policy_for(value: &str) -> Result<Policy> {
     let mut allowed_providers = vec![
         "ffmpeg".to_string(),
         "ffprobe".to_string(),
-        "whisper-cli".to_string(),
+        transcribe::PROVIDER.to_string(),
         "pdftotext".to_string(),
         "pdfinfo".to_string(),
         "tesseract".to_string(),
@@ -6031,7 +6093,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const LOCAL_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -6040,7 +6102,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const WEB_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -6063,6 +6125,16 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "reuse" | "create" | "fail"
     ) {
         bail!("invalid Policy duplicate_mode");
+    }
+    if snapshot
+        .allowed_providers
+        .iter()
+        .any(|provider| provider == REPLACED_TRANSCRIBER)
+    {
+        bail!(
+            "Provider `{REPLACED_TRANSCRIBER}` is no longer used: allow `{}` instead",
+            transcribe::PROVIDER
+        );
     }
     let limits = &snapshot.limits;
     if limits.depth_limit == 0

@@ -112,3 +112,13 @@ test('la note, le compte et le titre retrouvent un post et disent pourquoi', () 
   assert.equal(titled.why.words[0].origins[0], 'title');
   assert.equal(titled.why.words[0].how, 'exact');
 });
+
+test('un mot du titre passe devant des mentions répétées', () => {
+  const entry = (title, text) => ({ title, search_terms: [], statements: [{ id: 'point', text, origin: 'point' }], captured_at: 0 });
+  const subject = entry('Cinq palettes de couleurs', 'Chaque palette donne ses codes');
+  const mention = entry('Méthode de conception', 'Choisir les couleurs, tester les couleurs, documenter les couleurs');
+  const others = ['Graphiques', 'Tarifs', 'Boutons'].map((title) => entry(title, 'Un exemple de bibliothèque'));
+  const [first, second] = search(buildIndex([mention, subject, ...others]), 'couleurs');
+  assert.equal(first.entry, subject);
+  assert.equal(second.entry, mention);
+});
