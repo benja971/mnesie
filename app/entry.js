@@ -60,6 +60,15 @@ const nature = (entry) => {
   return `${isVideo(entry) ? 'Reel' : 'Post'} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 
+// « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
+const CALL = /^comment(?:e[rz]?|)\s.{0,20}["“”«]/i;
+
+/** Ce qui nomme un post d'un profil : sa première ligne utile. */
+export const postName = ({ caption }) => {
+  const lines = caption.split('\n').map((line) => line.trim()).filter(Boolean);
+  return lines.find((line) => !CALL.test(line) && !line.startsWith('#')) ?? lines[0] ?? null;
+};
+
 /** Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier. */
 export const headings = (entry) =>
   kindOf(entry) === 'profile' ? { points: 'Sujets récurrents', visual: 'Style', caption: 'Bio' } : { points: 'À retenir', visual: "À l'écran", caption: 'Légende' };
@@ -75,7 +84,7 @@ const describe = (entry) => {
     ['Outils cités', entry.tools],
     ['Transcription', entry.transcript],
     [names.caption, entry.caption],
-    ['Derniers posts', entry.posts?.map(({ url, caption }) => `- ${joined(caption.split('\n')[0].slice(0, 120), url)}`).join('\n')],
+    ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],
   ];
   return [

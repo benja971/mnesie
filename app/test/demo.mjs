@@ -49,7 +49,7 @@ export const PROFILE = {
   bio: 'Léa Interface\n\nJe rends tes écrans lisibles.\nUn avant-après par semaine.',
   posts: [
     { code: 'DEMO6', screen: 'vide', media_type: 2, caption: 'Un écran vide est ton meilleur tutoriel.' },
-    { code: 'NEUF1', screen: 'kpi', media_type: 8, caption: 'Une carte, un chiffre. Voici comment choisir lequel garder quand tout semble important.' },
+    { code: 'NEUF1', screen: 'kpi', media_type: 8, caption: 'Comment “KPI” and I’ll send you the file.\n\nUne carte, un chiffre. Voici comment choisir lequel garder quand tout semble important.' },
     { code: 'NEUF2', screen: 'graph', media_type: 1, caption: '' },
   ],
 };

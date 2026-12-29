@@ -1,6 +1,6 @@
 import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, headings, isVideo, joined, kindOf, length, plural, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeSearch, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -616,7 +616,7 @@ const keepButton = (post) => {
 
 const postTile = (profile, post) => {
   const kept = source.state.entries.find(({ id }) => id === post.id);
-  const name = post.caption.split('\n').find((line) => line.trim()) ?? `${POST_KINDS[post.kind] ?? 'Post'} sans légende`;
+  const name = postName(post) ?? `${POST_KINDS[post.kind] ?? 'Post'} sans légende`;
   const picture = post.cover ? h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'thumb missing' }, icon('image', 20));
   if (post.cover) source.cover(profile, post).then((url) => url && picture.setAttribute('src', url));
   return h(
