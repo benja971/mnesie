@@ -1853,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "scriptor"
-version = "0.3.0-alpha.6"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

@@ -8,7 +8,8 @@ local.
 
 ### N'importe quel Linux : AppImage
 
-Un seul fichier de 544 Mo, pour les PC x86-64 : la commande `scriptor`, l'app dans sa fenêtre
+[Télécharger la dernière version](https://github.com/benja971/scriptor/releases/latest/download/scriptor-x86_64.AppImage) :
+un seul fichier de 544 Mo, pour les PC x86-64, avec la commande `scriptor`, l'app dans sa fenêtre
 et les outils dont ils ont besoin. Il n'y a rien d'autre à installer, ni droit administrateur.
 
 ```bash
