@@ -136,7 +136,7 @@ const checks = {
     assert.equal(status, links ? 200 : 404);
   },
   'toutes les pages tiennent sur un téléphone': async () => {
-    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html', '/404.html']) {
+    for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html', '/confidentialite.html', '/404.html']) {
       const page = await open({ viewport: { width: 360, height: 740 } }, path);
       assert.ok(await fits(page), path);
     }
