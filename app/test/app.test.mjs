@@ -253,6 +253,134 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   await context.close();
 });
 
+// De vrais touchers : Chromium y applique `touch-action` et ses propres défilements.
+const fingerOn = async (page) => {
+  const session = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const finger = {
+    down: (x, y) => send('touchStart', [{ x, y }]),
+    move: async ([fromX, fromY], [x, y], steps = 12) => {
+      for (let step = 1; step <= steps; step += 1) {
+        await send('touchMove', [{ x: fromX + ((x - fromX) * step) / steps, y: fromY + ((y - fromY) * step) / steps }]);
+        await page.waitForTimeout(12);
+      }
+    },
+    up: () => send('touchEnd', []),
+    cancel: () => send('touchCancel', []),
+    swipe: async (from, to, steps) => {
+      await finger.down(...from);
+      await finger.move(from, to, steps);
+      await finger.up();
+    },
+  };
+  return finger;
+};
+
+test('le téléphone : glisser de côté change de page', async () => {
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    const page = await openPage(context, `${PC}/#/bibliotheque`);
+    await page.locator('.row').first().waitFor();
+    const finger = await fingerOn(page);
+    const { width } = page.viewportSize();
+    const [left, middle, right] = [width * 0.15, width * 0.5, width * 0.85];
+    const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving') && !document.getAnimations().length);
+    const isOn = async (hash, title) => {
+      await still();
+      assert.equal(await page.evaluate(() => location.hash), hash);
+      assert.equal(await page.locator('.head h1').innerText(), title);
+      assert.equal(await page.locator('.tabs [aria-current]').getAttribute('href'), hash);
+      assert.equal((await page.locator('main').boundingBox()).x, 0);
+    };
+
+    // La page suit le doigt, sa voisine arrive à côté, et la barre reste en place.
+    await finger.down(right, 400);
+    await finger.move([right, 400], [middle, 400]);
+    const [current, next] = await page.locator('main').all();
+    const moved = (await current.boundingBox()).x;
+    assert.ok(moved < -80, `La page a suivi le doigt (${moved})`);
+    assert.ok(Math.abs((await next.boundingBox()).x - moved - width) < 1, 'La voisine est juste à droite');
+    assert.equal((await page.locator('.shell:not(.leaving) .tabs').boundingBox()).x, 16);
+    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
+    await finger.move([middle, 400], [left, 400]);
+    await finger.up();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Deux gestes à la suite : le second n'attend pas la fin du premier.
+    await finger.swipe([left, 600], [right, 600], 5);
+    await finger.swipe([right, 600], [left, 600], 5);
+    await isOn('#/inspirations', 'Inspirations');
+    await finger.swipe([right, 600], [left, 600], 5);
+    await isOn('#/envois', 'Envois');
+
+    // Au bout, la page résiste puis revient. Le retour refait le chemin.
+    await finger.swipe([right, 600], [left, 600]);
+    await isOn('#/envois', 'Envois');
+    await page.goBack();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Un petit geste, ou un geste repris par Android, ne change rien.
+    await finger.down(right, 600);
+    await finger.move([right, 600], [right - 60, 600]);
+    await page.waitForTimeout(150);
+    await finger.up();
+    await isOn('#/inspirations', 'Inspirations');
+    await finger.down(right, 600);
+    await finger.move([right, 600], [left, 600]);
+    await finger.cancel();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Les bords sont au geste retour d'Android, les puces défilent, la liste aussi.
+    await finger.swipe([5, 600], [right, 600]);
+    await isOn('#/inspirations', 'Inspirations');
+    await page.setViewportSize({ width: 340, height: 500 });
+    const chips = page.locator('[data-strip="categories"]');
+    const { y, height } = await chips.boundingBox();
+    await finger.swipe([280, y + height / 2], [60, y + height / 2]);
+    await page.waitForFunction(() => document.querySelector('[data-strip="categories"]').scrollLeft > 20);
+    await isOn('#/inspirations', 'Inspirations');
+    const board = page.locator('[data-scroll="board"]');
+    await finger.swipe([170, 400], [185, 200]);
+    await page.waitForFunction(() => document.querySelector('[data-scroll="board"]').scrollTop > 50);
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Une page retrouvée d'un geste est là où on l'a laissée.
+    await page.waitForTimeout(500);
+    const top = await board.evaluate((node) => node.scrollTop);
+    await finger.swipe([290, 400], [50, 400], 5);
+    await isOn('#/envois', 'Envois');
+    await finger.swipe([50, 400], [290, 400], 5);
+    await isOn('#/inspirations', 'Inspirations');
+    assert.equal(await board.evaluate((node) => node.scrollTop), top);
+
+    // Le menu ouvert et une fiche ne glissent pas. Un simple toucher ouvre toujours une fiche.
+    await page.goto(`${PC}/#/bibliotheque`);
+    await isOn('#/bibliotheque', 'Bibliothèque');
+    await page.locator('.menu summary').tap();
+    await page.locator('details[open]').waitFor();
+    await finger.swipe([290, 400], [50, 400], 5);
+    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
+    await page.locator('.menu summary').tap();
+    await page.locator('details:not([open])').waitFor();
+    await page.locator('.row').first().tap();
+    await page.locator('.detail .card').waitFor();
+    const opened = await page.evaluate(() => location.hash);
+    await finger.swipe([290, 400], [50, 400], 5);
+    assert.equal(await page.evaluate(() => location.hash), opened);
+    assert.deepEqual(page.problems, []);
+
+    // Sans animations, la page change quand même.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${PC}/#/bibliotheque`);
+    await still();
+    await finger.swipe([290, 400], [50, 400], 5);
+    await isOn('#/inspirations', 'Inspirations');
+  } finally {
+    await context.close();
+  }
+});
+
 // Une vidéo du QR code, dessiné par `qrencode`, pour la fausse caméra de Chromium.
 const filmQrCode = async (link, video) => {
   const picture = join(home, 'qr.png');

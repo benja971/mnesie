@@ -1,10 +1,11 @@
 import { h, icon, progress } from './dom.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeSearch, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
+import { closeSearch, drag, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
+import { listenToSwipes } from './swipe.js';
 
 const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
 const VIEWS = {
@@ -153,19 +154,16 @@ const laptopStatus = () => {
 
 /* Navigation */
 
-const sideLink = (name, label, picture, extra) =>
+const sideLink = (screen, name, label, picture, extra) =>
   h(
     'a',
-    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(name) && 'page' },
+    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(screen, name) && 'page' },
     icon(picture),
     h('span', { class: 'grow' }, label),
     extra && h('small', {}, extra),
   );
 
-const isCurrent = (name) => {
-  const current = route().name;
-  return name === current || (name === 'bibliotheque' && current === 'reel');
-};
+const isCurrent = (screen, name) => name === screen || (name === 'bibliotheque' && screen === 'reel');
 
 // Filtre ou trie la liste affichée, qui repart du haut.
 const refine = (change) => {
@@ -186,7 +184,7 @@ const showTheme = (theme) => {
   }
 };
 
-const side = () => {
+const side = (screen) => {
   const waiting = inProgress().length + failed().length;
   const themes = Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
   return h(
@@ -199,10 +197,10 @@ const side = () => {
       h('span', { class: 'grow' }, 'Scriptor'),
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
-    sideLink('recherche', 'Rechercher', 'search', 'Ctrl K'),
-    sideLink('bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
-    sideLink('inspirations', 'Inspirations', 'grid'),
-    sideLink('envois', 'Envois', 'send', waiting || null),
+    sideLink(screen, 'recherche', 'Rechercher', 'search', 'Ctrl K'),
+    sideLink(screen, 'bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
+    sideLink(screen, 'inspirations', 'Inspirations', 'grid'),
+    sideLink(screen, 'envois', 'Envois', 'send', waiting || null),
     themes.length > 0 && h('h2', {}, 'Vues'),
     themes.map((theme) =>
       h(
@@ -221,9 +219,9 @@ const side = () => {
   );
 };
 
-const tabs = () => {
+const tabs = (screen) => {
   const tab = (name, label, picture) =>
-    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(name) && 'page' }, isCurrent(name) && h('span', { class: 'marker' }), icon(picture, 21));
+    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(screen, name) && 'page' }, isCurrent(screen, name) && h('span', { class: 'marker' }), icon(picture, 21));
   return h(
     'nav',
     { class: 'tabs', 'aria-label': 'Navigation' },
@@ -309,8 +307,8 @@ const strip = (name, attributes, chips) => {
   return frame;
 };
 
-const showPressedChip = (behavior) => {
-  for (const row of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
+const showPressedChip = (behavior, within = document) => {
+  for (const row of within.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
     const chip = row.querySelector('[aria-pressed="true"]');
     if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
   }
@@ -982,31 +980,43 @@ const motionTo = (screen, leaving) => {
   return (from, to, _, steps) => slide(from, to, Math.sign(TABS.indexOf(screen) - TABS.indexOf(before)), marker, steps);
 };
 
+const keepScrolls = () => {
+  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
+  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
+};
+
+const restoreScrolls = (shell) => {
+  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
+  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+};
+
+const makeShell = (screen, id) => {
+  const waits = !source.state.loaded && screen !== 'partage-lecture' && screen !== 'recherche' && screen !== 'reel';
+  return h(
+    'div',
+    { class: 'shell' },
+    side(screen),
+    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
+    compact.matches && !PLAIN.has(screen) && tabs(screen),
+  );
+};
+
 const render = () => {
   const { screen, id, key } = place();
   const leaving = document.querySelector('.shell:not(.leaving)');
   const move = motionTo(screen, leaving);
   const scale = settle();
-  const waits = !source.state.loaded && screen !== 'partage-lecture' && screen !== 'recherche' && screen !== 'reel';
   refreshResults = null;
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
-  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
+  keepScrolls();
   // Une puce touchée du doigt n'a pas à montrer le contour du clavier.
-  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
   const focused = document.activeElement?.closest?.('[data-id]:not(.chip), .chip[data-id]:focus-visible')?.dataset.id;
-  const shell = h(
-    'div',
-    { class: 'shell' },
-    side(),
-    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id)),
-    compact.matches && !PLAIN.has(screen) && tabs(),
-  );
+  const shell = makeShell(screen, id);
   // L'écran quitté reste dans la page sans en sortir : il perdrait sa position.
   for (const node of [...document.body.children]) if (!move || node !== leaving) node.remove();
   document.body.append(shell);
-  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
-  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+  restoreScrolls(shell);
   if (key !== shown) showPressedChip('auto');
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
@@ -1024,6 +1034,33 @@ const render = () => {
     covered: () => startTyping(shell.querySelector('#query')),
     ended: () => pending && !isBusy() && render(),
   });
+};
+
+const canSwipe = () => compact.matches && TABS.includes(place().screen) && !document.querySelector('dialog[open], details[open]');
+
+// La page voisine est dessinée dès que le doigt part de côté. L'adresse ne change que s'il va au bout.
+const swipe = (step) => {
+  settle();
+  const page = document.querySelector('.shell');
+  const name = TABS[TABS.indexOf(place().screen) + step];
+  let neighbor = null;
+  if (name) {
+    keepScrolls();
+    neighbor = makeShell(name, '');
+    document.body.append(neighbor);
+    restoreScrolls(neighbor);
+    showPressedChip('auto', neighbor);
+  }
+  const { move, release } = drag(page, neighbor, step);
+  return {
+    move,
+    release: (speed) => {
+      const turned = release(speed, () => pending && !isBusy() && render());
+      if (!turned) return;
+      shown = `${name}/`;
+      location.hash = `#/${name}`;
+    },
+  };
 };
 
 const showRoute = () => {
@@ -1133,6 +1170,7 @@ const start = async () => {
     return;
   }
   listenToKeys();
+  listenToSwipes(canSwipe, swipe);
   compact.addEventListener('change', render);
   window.addEventListener('hashchange', showRoute);
   render();
