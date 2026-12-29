@@ -1,0 +1,39 @@
+# Sert le site vitrine derrière un Traefik qui lit les étiquettes Docker. Mode d'emploi : site/host/README.md
+name: scriptor-site
+
+services:
+  site:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./files:/srv:ro
+    networks: [proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${PROXY_NETWORK}
+      traefik.http.services.scriptor-site.loadbalancer.server.port: "8080"
+      traefik.http.routers.scriptor-site.rule: Host(`${SITE_DOMAIN:?le domaine du site}`)
+      traefik.http.routers.scriptor-site.entrypoints: websecure
+      traefik.http.routers.scriptor-site.tls.certresolver: ${CERT_RESOLVER:-letsencrypt}
+      traefik.http.routers.scriptor-site-http.rule: Host(`${SITE_DOMAIN}`)
+      traefik.http.routers.scriptor-site-http.entrypoints: web
+      traefik.http.routers.scriptor-site-http.middlewares: scriptor-site-https
+      traefik.http.middlewares.scriptor-site-https.redirectscheme.scheme: https
+      traefik.http.middlewares.scriptor-site-https.redirectscheme.permanent: "true"
+    read_only: true
+    tmpfs: [/data, /config]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: "3" }
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?le réseau Docker du proxy}

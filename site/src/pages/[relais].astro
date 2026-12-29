@@ -1,0 +1,24 @@
+---
+import Page from '../layouts/Page.astro';
+import { RELAY } from '../data/links.js';
+
+// Une adresse qui n'existe que si le relais est ouvert à tous : il la donne à chaque inscription.
+export const getStaticPaths = () => (RELAY.open ? [{ params: { relais: 'confidentialite' } }] : []);
+---
+<Page title="Confidentialité du relais · Scriptor" description="Ce que le relais ouvert à tous garde, combien de temps, et comment l’effacer." current="confidentialite">
+  <div class="text">
+    <h1>Le relais transmet, il ne lit pas.</h1>
+    <p class="lead">Cette page concerne le relais ouvert à tous. Si tu héberges le tien, rien ne passe par lui.</p>
+    <dl class="choices">
+      <div><dt>Responsable</dt><dd>Benjamin Niddam, à titre personnel et gratuit : <a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a>. Le relais tourne sur un serveur loué chez {RELAY.host}.</dd></div>
+      <div><dt>Pourquoi</dt><dd>Transmettre les messages entre ton PC et tes téléphones : c’est le service que tu demandes. Limiter les abus : c’est l’intérêt légitime du relais.</dd></div>
+      <div><dt>Ce qu’il garde</dt><dd>Un identifiant de compte tiré au hasard, l’empreinte des jetons, le nom que tu donnes à chaque appareil, le nombre, la taille et les dates des messages, et les messages chiffrés.</dd><dd>Il ne demande ni nom, ni e-mail, et ne reçoit jamais la clé. Ton adresse IP sert à limiter les abus, en mémoire seulement.</dd></div>
+      <div><dt>Ce qu’il ne peut pas lire</dt><dd>Tes liens, tes notes, tes fiches et tes fichiers.</dd><dd>Une limite : dans un navigateur, il fournit aussi le code de l’app. Quelqu’un qui en prendrait le contrôle pourrait donc lire tes fiches par ce moyen. L’app Android n’a pas cette limite.</dd></div>
+      <div><dt>Combien de temps</dt><dd>Un message reçu est effacé aussitôt, et sa trace au bout de 30 jours. Un message qu’un téléphone ne vient pas chercher est effacé au bout de 30 jours.</dd><dd>Un compte est effacé après 90 jours sans passage du PC, ou après 2 jours si aucun téléphone n’a été relié.</dd><dd>L’hébergeur garde des sauvegardes du serveur. Ce que le relais efface en disparaît à son tour, au bout de trois semaines environ.</dd></div>
+      <div><dt>Limites du service</dt><dd>5 appareils, 100 Mo en attente par appareil et 250 Mo par compte. Ni la disponibilité ni la sauvegarde ne sont garanties : ta bibliothèque reste sur ton PC.</dd></div>
+      <div><dt>Effacer ton compte</dt><dd><code>scriptor relay leave</code> efface tout de suite ton compte et ses messages du relais, puis les sauvegardes suivent. Tu peux aussi écrire, avec l’identifiant que donne <code>scriptor relay status</code>.</dd><dd>Si tu as perdu ton PC, le compte s’efface à l’échéance : rien ne permet de prouver qu’il est à toi.</dd></div>
+      <div><dt>Tes droits</dt><dd>Accès, rectification, effacement, limitation et opposition, en écrivant à la même adresse. Tu peux aussi adresser une plainte à la <a href="https://www.cnil.fr/fr/plaintes">CNIL</a>. Tes données ne sont ni vendues ni cédées.</dd></div>
+      <div><dt>Signaler un abus</dt><dd>À la même adresse.</dd></div>
+    </dl>
+  </div>
+</Page>

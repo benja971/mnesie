@@ -1,0 +1,36 @@
+# Derrière Traefik, sans journal des visites.
+{
+	auto_https off
+	admin off
+	# Le journal des erreurs citerait l'adresse du visiteur.
+	log default {
+		exclude http.log.error
+	}
+}
+
+(rules) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+:8080 {
+	root * /srv/current
+	encode zstd gzip
+	import rules
+	# Le nom des fichiers de /_astro change avec leur contenu. Les autres sont redemandés, dont /sw.js.
+	@named path /_astro/*
+	header @named Cache-Control "public, max-age=31536000, immutable"
+	@others not path /_astro/*
+	header @others Cache-Control no-cache
+	file_server
+	handle_errors {
+		import rules
+		header Cache-Control no-cache
+		rewrite * /404.html
+		file_server
+	}
+}

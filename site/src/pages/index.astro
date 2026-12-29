@@ -1,0 +1,90 @@
+---
+import Page from '../layouts/Page.astro';
+import { MEMORIES, layWall } from '../data/memories.js';
+
+const { columns, places } = layWall();
+const first = MEMORIES[0];
+const place = (id) => places.get(id);
+const wall = MEMORIES.map(({ id, color, title, source, pieces, summary, points, tall }) => ({ id, color, title, source, pieces, summary, points, tall, ...place(id) }));
+const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.color};--ratio:${16 / 9}`;
+---
+<Page title="Scriptor : décris-le, il le retrouve" description="Envoie à Scriptor un reel, une page ou un document. Plus tard, décris ce dont tu te souviens : il le retrouve." current="accueil">
+  <section class="story" style={look}>
+    <div class="stage">
+      <div class="hero">
+        <div class="space back" aria-hidden="true">
+          <div class="plane">
+            <div class="wall">
+              {columns.map(({ start, cards }) => (
+                <div class="column" style={`--start:${start}`}>
+                  {cards.map(({ id, tall }) => <img src={`/cards/${id}.webp`} alt="" width="360" height={tall ? 640 : 480} decoding="async" />)}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div class="shade"></div>
+        <div class="night"></div>
+        <div class="space front" aria-hidden="true">
+          <div class="plane">
+            <div class="travel"><img class="lit" fetchpriority="high" src={`/cards/${first.id}.webp`} alt="" /></div>
+          </div>
+        </div>
+        <div class="copy">
+          <h1 data-title>« Celui avec la courbe violette »</h1>
+          <p data-answer aria-live="polite">Reel, page ou document : décris-le comme tu t’en souviens. Scriptor le retrouve.</p>
+          <form role="search">
+            <label class="ask"><span class="sr">Décris un souvenir</span><input type="search" placeholder="Chercher un souvenir" autocomplete="off" enterkeyhint="search" maxlength="60" /></label>
+            <div class="hints"><button type="button">tram jaune</button><button type="button">zéro grumeau</button><button type="button">plan bleu</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="scene">
+        <div class="step one">
+          <div class="visual">
+            <div class="phone"><img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" /></div>
+            <div class="sent"><i></i><b>Envoyé à Scriptor</b></div>
+          </div>
+          <div class="caption"><h2>Tu l’envoies.</h2><p>Un reel, une page, un PDF, une note : depuis le menu Partager de ton téléphone.</p></div>
+        </div>
+        <div class="step two">
+          <div class="visual">
+            <img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" />
+            <dl class="pieces">{first.pieces.map(([label, text]) => <div><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
+          </div>
+          <div class="caption"><h2>Ton PC le regarde, l’écoute, le lit.</h2><p>Les paroles, les images, le texte : chaque détail pourra servir à le retrouver.</p></div>
+        </div>
+        <div class="step three">
+          <div class="visual">
+            <article class="record">
+              <div class="top"><img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" /><div><h3 data-name>{first.title}</h3><small data-source>{first.source}</small></div></div>
+              <h4>Résumé</h4><p data-summary>{first.summary}</p>
+              <h4>À retenir</h4><ul data-points>{first.points.map((point) => <li>{point}</li>)}</ul>
+            </article>
+          </div>
+          <div class="caption"><h2>Il t’en garde une fiche.</h2><p>Courte, claire, et prête à revenir quand tu n’as plus qu’un détail en tête.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="end">
+    <div class="space" aria-hidden="true">
+      <div class="wall">
+        {columns.slice(3, 13).map(({ start, cards }) => (
+          <div class="column" style={`--start:${start}`}>
+            {cards.slice(0, 5).map(({ id, tall }) => <img src={`/cards/${id}.webp`} alt="" width="360" height={tall ? 640 : 480} loading="lazy" decoding="async" />)}
+          </div>
+        ))}
+      </div>
+    </div>
+    <h2>Retrouve les tiens.</h2>
+    <p>Un projet personnel, au code ouvert, à installer soi-même sur Linux.</p>
+    <a class="button" href="/telecharger.html">Installer Scriptor</a>
+  </section>
+  <script type="application/json" id="souvenirs" set:html={JSON.stringify(wall)} />
+  <script>
+    import '../scripts/wall.js';
+  </script>
+</Page>
