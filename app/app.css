@@ -16,8 +16,8 @@
   --text: #f7f8f8;
   --text-2: #c3c7cf;
   --text-3: #8a8f98;
-  --accent: #9aa3f5;
-  --alert: #f0a07c;
+  --accent: #f0b84a;
+  --alert: #ff7b7b;
   /* L'app Android remplace ces marges par celles de ses barres système. */
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
@@ -500,7 +500,7 @@ dialog::backdrop { background: #000c; }
 .sheet label .field { font-weight: 400; background: var(--panel); }
 .sheet .chips { flex-wrap: wrap; padding: 0; }
 .sheet .chip { color: var(--text); }
-.sheet .chip[aria-pressed='true'] { border-color: var(--accent); background: #2a2c44; }
+.sheet .chip[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); }
 .gate { grid-template-columns: minmax(0, 1fr); min-height: 100dvh; padding: var(--top) 0 var(--bottom); display: grid; place-items: center; }
 main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--top) 0 var(--bottom); overflow-y: auto; }
 .pairing { width: 100%; max-width: 520px; margin: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
