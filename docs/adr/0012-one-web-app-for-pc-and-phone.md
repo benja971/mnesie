@@ -17,7 +17,7 @@ L'adresse du relais sert aussi de site : la largeur de l'écran choisit la mise 
 
 ## Consequences
 
-La recherche de l'ADR 0009 existe deux fois, en Rust et en JavaScript. `app/test/app.test.mjs` compare les deux classements sur des Sources tirées au hasard : une modification de l'une sans l'autre échoue en CI. L'app cherche aussi dans les notes, que la CLI ignore.
+La recherche de l'ADR 0009 existe deux fois, en Rust et en JavaScript. `app/test/search.test.mjs` compare les deux classements et leurs raisons sur des Sources tirées au hasard : une modification de l'une sans l'autre échoue en CI.
 
 `scriptor serve` écoute sur `127.0.0.1`. Il refuse un `Host` inconnu et, pour toute écriture, une autre origine : une page web ouverte dans le navigateur ne peut donc pas l'utiliser. Un autre programme du même ordinateur le peut, comme il peut déjà lire les fichiers.
 

@@ -1,6 +1,8 @@
 # scriptor
 
-CLI de capture vérifiable de sources locales et web.
+Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens : reels, pages web,
+PDF et documents. L'app du PC, l'app Android, le serveur MCP et le CLI s'appuient sur les mêmes
+Captures, gardées sur le PC.
 
 ## Language
 
@@ -22,7 +24,7 @@ sociale conserve ses métadonnées et ses médias comme preuves.
 
 **Extraction**:
 Le contenu produit à partir d’une Preuve, comme une caption, une
-transcription Whisper ou une keyframe.
+transcription ou une keyframe.
 
 **Dérivé**:
 L’artefact immuable produit explicitement depuis une Capture par une Recette,
@@ -176,8 +178,9 @@ un nouvel État.
 La relation automatique où une Fiche de connaissance plus récente, issue du
 même État observé de Source et de la même Recette, remplace une Fiche antérieure
 dans la Recherche de connaissance. Une modification de l'État observé produit
-une Fiche distincte, qui ne la supersède pas. La Fiche supersédée demeure
-immuable, lisible et vérifiable par sa Référence.
+une Fiche distincte, qui ne la supersède pas. Une Fiche locale ne supersède jamais
+une Fiche décrite par un modèle. La Fiche supersédée demeure immuable, lisible et
+vérifiable par sa Référence.
 
 **Entrée**:
 Une Source telle que l'app la montre : sa Fiche la plus récente, son auteur, sa

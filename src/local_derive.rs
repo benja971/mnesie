@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
@@ -7,8 +8,11 @@ use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::frames;
+
 const PASSAGE_CHARS: usize = 1_000;
 const MAX_PASSAGES: usize = 200;
+const MIN_SCREEN_WORDS: usize = 3;
 
 #[derive(Parser)]
 pub struct Cli {
@@ -29,6 +33,8 @@ pub struct Request {
 pub struct ExtractiveCard {
     pub coverage: Vec<Value>,
     pub statements: Vec<Value>,
+    /// Texte lisible des images choisies, une entrée par image.
+    pub screen: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,31 +96,50 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
     let mut coverage = Vec::new();
     let mut statements = Vec::new();
     let has_caption = request.inputs.iter().any(is_caption);
+    let chosen = chosen_images(&request.inputs)
+        .into_iter()
+        .filter_map(artifact_id)
+        .collect::<HashSet<_>>();
+    let mut screen = Vec::new();
+    let mut screen_words: HashMap<&str, HashSet<String>> = HashMap::new();
 
     for (index, input) in request.inputs.iter().enumerate() {
         let id = index.checked_add(1).context("numbering local statements")?;
         if is_capture_metadata(input) {
-            coverage.push(json!({
-                "reference": input.reference,
-                "state": "examined",
-                "reason": "capture-provenance",
-            }));
+            coverage.push(covered(&input.reference, "examined", "capture-provenance"));
             continue;
         }
         if input.mime.starts_with("image/") {
-            coverage.push(json!({
-                "reference": input.reference,
-                "state": "unusable",
-                "reason": "no-local-visual-analysis",
-            }));
+            coverage.push(covered(
+                &input.reference,
+                "unusable",
+                "no-local-visual-analysis",
+            ));
             continue;
         }
-        if has_caption && is_ocr(input) {
-            coverage.push(json!({
-                "reference": input.reference,
-                "state": "unusable",
-                "reason": "ocr-layout-not-reliable-for-extractive-card",
-            }));
+        if has_caption && let Some(image) = read_image(input) {
+            let seen = screen_words.entry(frames::media_id(image)).or_default();
+            let is_read = !image.contains("-frame-") || chosen.contains(image);
+            if let Some(text) = is_read
+                .then(|| read_screen(input, seen))
+                .transpose()?
+                .flatten()
+            {
+                publish_passages(
+                    &input.reference,
+                    passages(&text),
+                    id,
+                    &mut coverage,
+                    &mut statements,
+                )?;
+                screen.push(text);
+            } else {
+                coverage.push(covered(
+                    &input.reference,
+                    "unusable",
+                    "on-screen-text-unreadable-or-repeated",
+                ));
+            }
             continue;
         }
         let text =
@@ -125,47 +150,25 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
             } else {
                 None
             };
-        if is_caption(input)
-            && publish_caption(
-                &input.reference,
-                text.as_deref(),
-                id,
-                &mut coverage,
-                &mut statements,
-            )?
-        {
+        let cut = if is_caption(input) {
+            caption_excerpts
+        } else {
+            passages
+        };
+        if publish_passages(
+            &input.reference,
+            text.as_deref().map(cut).unwrap_or_default(),
+            id,
+            &mut coverage,
+            &mut statements,
+        )? {
             continue;
         }
-        if is_document_text(input) {
-            let passages = text.as_deref().map(passages).unwrap_or_default();
-            if publish_passages(
-                &input.reference,
-                passages,
-                id,
-                &mut coverage,
-                &mut statements,
-            )? {
-                continue;
-            }
-        } else if let Some(text) = text.as_deref().and_then(text_excerpt) {
-            coverage.push(json!({
-                "reference": input.reference,
-                "state": "examined",
-                "reason": "local-text-extraction",
-            }));
-            statements.push(json!({
-                "id": format!("statement-{id}"),
-                "kind": "attributed-declaration",
-                "text": format!("La Source indique : {text}"),
-                "anchors": [{"reference": input.reference}],
-            }));
-            continue;
-        }
-        coverage.push(json!({
-            "reference": input.reference,
-            "state": "unusable",
-            "reason": "no-local-text-extraction",
-        }));
+        coverage.push(covered(
+            &input.reference,
+            "unusable",
+            "no-local-text-extraction",
+        ));
         statements.push(json!({
             "id": format!("uncertainty-{id}"),
             "kind": "uncertainty",
@@ -174,17 +177,89 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
             "limitation": "Le Provider local ne réalise ni analyse visuelle ni inférence de contenu binaire.",
         }));
     }
-    coverage.extend(context.excluded_candidates.into_iter().map(|candidate| {
-        json!({
-            "reference": candidate.reference,
-            "state": "excluded",
-            "reason": candidate.reason,
-        })
-    }));
+    coverage.extend(
+        context
+            .excluded_candidates
+            .into_iter()
+            .map(|candidate| covered(&candidate.reference, "excluded", &candidate.reason)),
+    );
     Ok(ExtractiveCard {
         coverage,
         statements,
+        screen,
     })
+}
+
+/// Images d'une Capture qui sont décrites et dont le texte est lu.
+pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
+    let images = inputs
+        .iter()
+        .filter(|input| input.mime.starts_with("image/"))
+        .collect::<Vec<_>>();
+    let shots = images
+        .iter()
+        .map(|image| {
+            let time = image.reference.pointer("/locator/timestamps_secs/0");
+            (
+                artifact_id(image).unwrap_or_default(),
+                time.and_then(Value::as_f64),
+            )
+        })
+        .collect::<Vec<_>>();
+    frames::sampled(&shots, frames::MAX_READ_IMAGES)
+        .into_iter()
+        .filter_map(|position| images.get(position).copied())
+        .collect()
+}
+
+/// Mots lisibles d'une image. `None` si la lecture n'a donné que du bruit, ou si une
+/// image précédente du même média montre déjà ce texte.
+fn screen_text(text: &str, seen: &mut HashSet<String>) -> Option<String> {
+    let total = text.split_whitespace().count();
+    let words = text
+        .split_whitespace()
+        .filter(|word| is_readable(word))
+        .collect::<Vec<_>>();
+    if words.len() < MIN_SCREEN_WORDS || words.len().saturating_mul(2) < total {
+        return None;
+    }
+    let distinct = words
+        .iter()
+        .map(|word| word.to_lowercase())
+        .collect::<HashSet<_>>();
+    let new = distinct.difference(seen).count();
+    let is_repeated = new.saturating_mul(3) < distinct.len();
+    seen.extend(distinct);
+    (!is_repeated).then(|| words.join(" "))
+}
+
+/// Un nombre, ou un mot avec une voyelle : « oo » et « ss » sont des icônes mal lues.
+fn is_readable(word: &str) -> bool {
+    let core = word.trim_matches(|letter: char| !letter.is_alphanumeric());
+    let letters = core.chars().filter(|letter| letter.is_alphabetic()).count();
+    let symbols = core
+        .chars()
+        .filter(|letter| {
+            !letter.is_alphanumeric() && !matches!(letter, '-' | '\'' | '’' | '.' | '/' | '@' | '_')
+        })
+        .count();
+    let is_number = core.starts_with(|first: char| first.is_ascii_digit()) && letters <= 2;
+    let lower = core.to_lowercase();
+    let is_word = letters >= 3 || letters == 2 && lower.chars().next() != lower.chars().last();
+    let vowels = [
+        'a', 'e', 'i', 'o', 'u', 'y', 'é', 'è', 'ê', 'à', 'ô', 'û', 'î',
+    ];
+    symbols == 0 && (is_number || is_word && lower.contains(vowels))
+}
+
+fn covered(reference: &Value, state: &str, reason: &str) -> Value {
+    json!({"reference": reference, "state": state, "reason": reason})
+}
+
+fn read_screen(input: &Input, seen: &mut HashSet<String>) -> Result<Option<String>> {
+    let text = fs::read_to_string(&input.path)
+        .with_context(|| format!("reading on-screen text {}", input.path.display()))?;
+    Ok(screen_text(&text, seen))
 }
 
 fn write_empty_recipe_output(path: &PathBuf, recipe: &str) -> Result<()> {
@@ -233,13 +308,18 @@ pub fn is_page_text(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id == "extraction-markdown")
 }
 
-fn is_document_text(input: &Input) -> bool {
-    is_page_text(input)
-        || artifact_id(input).is_some_and(|id| matches!(id, "proof-source" | "extraction-pdf-text"))
+/// Paroles dont la transcription a douté.
+pub fn is_uncertain(input: &Input) -> bool {
+    artifact_id(input).is_some_and(|id| id.ends_with("-uncertain-transcription"))
 }
 
 pub fn is_ocr(input: &Input) -> bool {
-    artifact_id(input).is_some_and(|id| id.ends_with("-ocr"))
+    read_image(input).is_some()
+}
+
+/// Image dont cette Extraction est le texte.
+fn read_image(input: &Input) -> Option<&str> {
+    artifact_id(input)?.strip_suffix("-ocr")
 }
 
 pub fn is_capture_metadata(input: &Input) -> bool {
@@ -259,17 +339,6 @@ fn text_excerpt(text: &str) -> Option<String> {
     }
 }
 
-fn publish_caption(
-    reference: &Value,
-    text: Option<&str>,
-    id: usize,
-    coverage: &mut Vec<Value>,
-    statements: &mut Vec<Value>,
-) -> Result<bool> {
-    let excerpts = text.map(caption_excerpts).unwrap_or_default();
-    publish_passages(reference, excerpts, id, coverage, statements)
-}
-
 /// Un Énoncé par passage. Rend `false` s'il n'y a aucun texte.
 fn publish_passages(
     reference: &Value,
@@ -287,9 +356,7 @@ fn publish_passages(
         "reason": "local-text-extraction",
     }));
     for (part, text) in excerpts.into_iter().enumerate() {
-        let part = part
-            .checked_add(1)
-            .context("numbering caption statements")?;
+        let part = part.checked_add(1).context("numbering local statements")?;
         statements.push(json!({
             "id": format!("statement-{id}-{part}"),
             "kind": "attributed-declaration",
@@ -300,7 +367,7 @@ fn publish_passages(
     Ok(true)
 }
 
-/// Texte d'un document ou d'une page, coupé en passages : sans eux, la recherche ne
+/// Texte d'un document, d'une page ou d'une vidéo, coupé en passages : sans eux, la recherche ne
 /// trouverait que le début d'un long texte.
 fn passages(text: &str) -> Vec<String> {
     let mut passages = Vec::new();
@@ -358,8 +425,16 @@ fn push_paragraph(excerpts: &mut Vec<String>, paragraph: &mut Vec<&str>) {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "un test doit échouer bruyamment")]
 mod tests {
-    use super::{MAX_PASSAGES, PASSAGE_CHARS, caption_excerpts, passages};
+    use std::collections::HashSet;
+    use std::fs;
+
+    use anyhow::Result;
+    use serde_json::{Value, json};
+
+    use super::{ExtractiveCard, Input, Recipe, Request, RequestContext, extractive_card};
+    use super::{MAX_PASSAGES, PASSAGE_CHARS, caption_excerpts, passages, screen_text};
 
     #[test]
     fn a_long_text_is_cut_into_bounded_passages_that_keep_every_word() {
@@ -372,6 +447,82 @@ mod tests {
         assert_eq!(passages(&"mot ".repeat(400_000)).len(), MAX_PASSAGES);
         assert!(passages(&"x".repeat(5_000)).is_empty());
         assert!(passages(" \n ").is_empty());
+    }
+
+    fn video_card() -> Result<(Vec<String>, ExtractiveCard)> {
+        let root = std::env::temp_dir().join(crate::unique_id::unique_id());
+        fs::create_dir_all(&root)?;
+        let input = |id: &str, mime: &str, time: Option<f64>, text: &str| -> Result<Input> {
+            let path = root.join(id);
+            fs::write(&path, text)?;
+            Ok(Input {
+                reference: json!({"artifact_id": id, "locator": {"timestamps_secs": [time]}}),
+                path,
+                mime: mime.to_string(),
+            })
+        };
+        let speech = (0..900).map(|n| format!("parole{n}")).collect::<Vec<_>>();
+        let mut inputs = vec![
+            input("extraction-caption", "text/plain", None, "Une légende")?,
+            input(
+                "extraction-media-0-transcription",
+                "text/plain",
+                None,
+                &speech.join(" "),
+            )?,
+            input("media-1", "image/jpeg", None, "")?,
+            input("media-1-ocr", "text/plain", None, "Trois erreurs de tarif")?,
+        ];
+        for index in 0..40 {
+            let id = format!("extraction-media-0-frame-{index:04}");
+            inputs.push(input(&id, "image/jpeg", Some(f64::from(index)), "")?);
+            let text = format!("écran{index}a écran{index}b écran{index}c");
+            inputs.push(input(&format!("{id}-ocr"), "text/plain", None, &text)?);
+        }
+        let context = root.join("context.json");
+        fs::write(&context, r#"{"excluded_candidates": []}"#)?;
+        let card = extractive_card(&Request {
+            context: RequestContext { path: context },
+            recipe: Recipe {
+                kind: "knowledge-card".to_string(),
+            },
+            inputs,
+        })?;
+        fs::remove_dir_all(&root)?;
+        Ok((speech, card))
+    }
+
+    #[test]
+    fn a_video_keeps_all_its_speech_and_the_text_of_the_chosen_frames() {
+        let (speech, card) = video_card().expect("Fiche locale");
+        let said = card
+            .statements
+            .iter()
+            .filter_map(|statement| statement.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(speech.iter().all(|word| said.contains(word.as_str())));
+        assert!(said.contains("Trois erreurs de tarif"));
+        // La diapo prend une des seize places ; les Frames, les quinze autres.
+        assert_eq!(card.screen.len(), 16);
+        assert!(said.contains("écran0a") && said.contains("écran39a"));
+    }
+
+    #[test]
+    fn on_screen_text_is_kept_when_readable_and_new() {
+        let mut seen = HashSet::new();
+        let mut read = |text| screen_text(text, &mut seen);
+        assert_eq!(
+            read("Pricing\n$49\nper\nmonth\n©\n|\nTeam").as_deref(),
+            Some("Pricing $49 per month Team")
+        );
+        assert_eq!(read("Pricing\n$49\nper\nmonth\nTeam\nPro"), None);
+        assert_eq!(read("Finance a A° =e ss oo/ @280 wm —_ \\i ‘ Lt"), None);
+        assert_eq!(read(" "), None);
+        assert_eq!(
+            read("Cancel anytime without fees").as_deref(),
+            Some("Cancel anytime without fees")
+        );
     }
 
     #[test]

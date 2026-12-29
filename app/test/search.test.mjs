@@ -1,0 +1,124 @@
+// La recherche de l'app et celle de `scriptor knowledge search` rendent les mêmes
+// posts, dans le même ordre, pour les mêmes raisons.
+// Lancer avec `scriptor-app-test`, après `cargo build`.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, before, test } from 'node:test';
+import { promisify } from 'node:util';
+import { buildIndex, search } from '../search.js';
+import { REELS, writeLibrary } from './demo.mjs';
+
+const run = promisify(execFile);
+const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
+const PORT = 8452;
+const home = mkdtempSync(join(tmpdir(), 'scriptor-search-'));
+const env = { ...process.env, XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') };
+const images = Object.fromEntries(REELS.map(({ screen }) => [screen, Buffer.from(screen)]));
+
+// Tirage reproductible, pour que l'échec d'une Requête se rejoue.
+const random = (seed) => () => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+  return seed / 2_147_483_648;
+};
+const draw = random(7);
+const words = [...new Set(REELS.flatMap((reel) => `${reel.caption} ${reel.transcript ?? ''} ${reel.visual ?? ''} ${(reel.terms ?? []).join(' ')}`.toLowerCase().match(/[\p{L}\d]+/gu)))];
+const pick = () => words[Math.floor(draw() ** 1.6 * words.length)];
+const text = (longest) => Array.from({ length: 3 + Math.floor(draw() * longest) }, pick).join(' ');
+
+let server;
+let index;
+const library = async () => (await (await fetch(`http://localhost:${PORT}/api/library`)).json()).entries;
+const ask = async (query) => JSON.parse((await run(SCRIPTOR, ['knowledge', 'search', query, '--limit', '20'], { env })).stdout).results;
+
+before(async () => {
+  const reels = Array.from({ length: 60 }, (_, rank) => ({
+    ...REELS[0], post: `RANDOM${rank}`, video: false, ago: rank, title: text(5), caption: text(40), transcript: text(300), summary: text(20), points: [text(8), text(8)], visual: text(20), tools: [], terms: [text(2), text(2)],
+    handle: `${pick()}.${pick()}`, ocr: rank % 3 ? undefined : text(30),
+  }));
+  writeLibrary(join(home, 'data'), images, [...REELS.map((reel) => ({ ...reel, video: false })), ...reels]);
+  execFileSync(SCRIPTOR, ['knowledge', 'index', 'rebuild'], { env });
+  server = spawn(SCRIPTOR, ['serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready, failed) => {
+    server.stdout.once('data', ready);
+    server.once('exit', (code) => failed(new Error(`scriptor serve s'est arrêté (${code})`)));
+  });
+  const entries = await library();
+  assert.equal(entries.length, REELS.length + reels.length);
+  // Une note change l'Index du PC sans autre commande.
+  const annotate = (entry, note) =>
+    fetch(`http://localhost:${PORT}/api/entries/${entry.id}`, { method: 'PUT', headers: { Origin: `http://localhost:${PORT}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+  assert.equal((await annotate(entries[3], 'Pour la refonte de Zanzibar, courbe violette')).status, 204);
+  assert.equal((await annotate(entries[4], 'Zanzibar aussi')).status, 204);
+  assert.equal((await annotate(entries[4], '')).status, 204);
+  index = buildIndex(await library());
+});
+
+after(() => {
+  server?.kill();
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('la recherche classe et explique comme `scriptor knowledge search`', async () => {
+  const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets', 'studio nord', 'zanzibar', 'violette zzz yyy xxx www'];
+  const queries = [...known, ...Array.from({ length: 80 }, (_, rank) => [...Array.from({ length: 1 + Math.floor(draw() * 5) }, pick), ...(rank % 4 ? [] : ['zzz', 'yyy', 'xxx'])].join(' '))];
+  const answers = new Map();
+  const waiting = queries.values();
+  const work = async () => {
+    for (const query of waiting) answers.set(query, await ask(query));
+  };
+  await Promise.all(Array.from({ length: 4 }, work));
+  for (const query of queries) {
+    const expected = answers.get(query);
+    const found = search(index, query, 20);
+    assert.deepEqual(
+      found.map(({ entry, match }) => `${entry.url} ${match.id}`),
+      expected.map((result) => `${result.source.locator} ${result.statement_id}`),
+      `Requête « ${query} »`,
+    );
+    found.forEach(({ score, why }, rank) => {
+      const total = why.words.reduce((sum, { points }) => sum + points, why.phrase.points);
+      assert.ok(Math.abs(total - score) < 1e-4, `« ${query} » : ${total} points pour ${score}`);
+      const bare = ({ words, phrase, ...rest }) => ({ ...rest, phrase: phrase.found, words: words.map(({ points, ...one }) => one) });
+      const reasons = expected[rank].why;
+      assert.deepEqual(bare(why), bare(reasons), `Raisons de « ${query} »`);
+      const points = (one) => [...one.words.map((each) => each.points), one.phrase.points];
+      points(why).forEach((value, position) => assert.ok(Math.abs(value - points(reasons)[position]) < 1e-2));
+    });
+  }
+});
+
+test('un souvenir imprécis donne des posts, après ceux qui correspondent mieux', () => {
+  const found = search(index, 'violette zzz yyy xxx www');
+  assert.ok(found.length > 1);
+  assert.ok(found.every(({ why }) => why.fallback));
+  assert.deepEqual(found[0].why.missing, ['zzz', 'yyy', 'xxx', 'www']);
+
+  const mixed = search(index, 'courbe violette crêpes', 100).map(({ why }) => why.fallback);
+  assert.ok(mixed.includes(false) && mixed.includes(true));
+  assert.deepEqual(mixed, mixed.toSorted((left, right) => left - right));
+  assert.deepEqual(search(index, 'zzz'), []);
+});
+
+test('la note, le compte et le titre retrouvent un post et disent pourquoi', () => {
+  const [noted, ...others] = search(index, 'zanzibar');
+  assert.equal(others.length, 0, 'une note effacée ne répond plus');
+  assert.equal(noted.match.origin, 'note');
+  assert.deepEqual(noted.why.words[0].origins, ['note']);
+  assert.ok(search(index, 'nord').some(({ entry }) => entry.handle === 'studio.nord'));
+  const [titled] = search(index, 'kanban');
+  assert.equal(titled.why.words[0].origins[0], 'title');
+  assert.equal(titled.why.words[0].how, 'exact');
+});
+
+test('un mot du titre passe devant des mentions répétées', () => {
+  const entry = (title, text) => ({ title, search_terms: [], statements: [{ id: 'point', text, origin: 'point' }], captured_at: 0 });
+  const subject = entry('Cinq palettes de couleurs', 'Chaque palette donne ses codes');
+  const mention = entry('Méthode de conception', 'Choisir les couleurs, tester les couleurs, documenter les couleurs');
+  const others = ['Graphiques', 'Tarifs', 'Boutons'].map((title) => entry(title, 'Un exemple de bibliothèque'));
+  const [first, second] = search(buildIndex([mention, subject, ...others]), 'couleurs');
+  assert.equal(first.entry, subject);
+  assert.equal(second.entry, mention);
+});

@@ -8,12 +8,13 @@ use serde_json::{Value, json};
 
 use super::{AgentErrorCode, coded_error};
 use super::{
-    ArtifactMetadata, Capability, Job, JobOperation, LedgerEvent, Manifest, Policy, Provider,
-    Recipe, RecipeKind, RecipeTarget, Reference, append_job_event, append_json_line,
-    artifact_for as capture_artifact_for, captures_dir, file_size, lock_capture_ledger, lock_job,
-    now_secs, provider_path, read_job, read_json, read_json_lines, rebuild_knowledge_index,
-    rebuild_search_index, record_index_degradation, record_knowledge_degradation,
-    reference_for_artifact, sha256_file, unique_id, unlock_job, write_job, write_json,
+    ArtifactMetadata, Capability, Job, JobOperation, KnowledgeCard, LedgerEvent, Manifest, Policy,
+    Provider, PublishedCard, Recipe, RecipeKind, RecipeTarget, Reference, append_job_event,
+    append_json_line, artifact_for as capture_artifact_for, captures_dir, file_size, is_described,
+    lock_capture_ledger, lock_job, now_secs, provider_path, read_job, read_json, read_json_lines,
+    rebuild_knowledge_index, rebuild_search_index, record_index_degradation,
+    record_knowledge_degradation, reference_for_artifact, sha256_file, unique_id, unlock_job,
+    write_job, write_json,
 };
 use crate::resource::ResourceBudget;
 
@@ -912,6 +913,25 @@ pub(super) fn list(capture_id: &str) -> Result<Vec<Derivative>> {
             .then_with(|| left.derive_id.cmp(&right.derive_id))
     });
     Ok(derivatives)
+}
+
+/// La dernière Fiche de cette Capture qu'un modèle a décrite.
+pub(super) fn described_card(capture_id: &str) -> Result<Option<PublishedCard>> {
+    let capture_dir = captures_dir()?.join(capture_id);
+    for derivative in list(capture_id)?.into_iter().rev() {
+        if derivative.recipe.kind != RecipeKind::KnowledgeCard {
+            continue;
+        }
+        let card: KnowledgeCard = read_json(&artifact_path(&capture_dir, &derivative.artifact)?)?;
+        if is_described(&card.knowledge_core.statements) {
+            return Ok(Some(PublishedCard {
+                job_id: derivative.job_id,
+                derive_id: derivative.derive_id,
+                reference: derivative.reference,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn reference_for(capture_id: &str, derive_id: &str) -> Result<Option<Reference>> {

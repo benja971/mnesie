@@ -115,7 +115,9 @@ Preuves, OCR, captions, Frames or transcriptions.
 
 2. Treat each Result as an attributed proposition, not Scriptor's conclusion.
    Its `text`, `kind`, `statement_id`, `reference` and minimal Source locate the
-   information. The kind can be an `uncertainty` and does not establish an
+   information. `why` names the fields that hold the searched words and the
+   words that are missing. A Result with `why.fallback` is weak: check it before
+   you present it. The kind can be an `uncertainty` and does not establish an
    external fact.
 
 3. When an answer needs provenance, coverage or proof anchors, read only the
@@ -171,6 +173,9 @@ Run each of these only when the user separately requests it after seeing the
 current result:
 
 - `capture continue`
+- `capture reextract <capture_id> --policy safe-local@1`: redo the transcription,
+  Frames and OCR of a social Capture from its preserved media, without network,
+  as a new Capture version
 - retry via `scriptor capture <source> --policy <policy> --retry-of <interrupted-job-id>`
   ou `derive --retry-of <job-id>`
 - a new Capture of the same or another Source

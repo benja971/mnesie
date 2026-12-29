@@ -43,7 +43,7 @@ fn admit_web(source: &Path, policy: &Policy) -> Result<Source> {
     const SAFE_WEB_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        crate::transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",

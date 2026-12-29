@@ -52,7 +52,8 @@ Dérivé, Fiche et erreur.
   cette déduplication. Les autres Sources restent inchangées. Aucune
   découverte, URL Saved, cookie ou session de navigateur n'est acceptée.
 - Une reprise explicite est un nouveau lot avec seulement Sources choisies par
-  l'utilisateur. Le premier jalon ne relance jamais automatiquement un échec.
+  l'utilisateur. Seule une description distante échouée est reprise
+  automatiquement, voir l'[ADR-0016](../adr/0016-local-card-before-the-description.md).
 
 ## Testing Decisions
 
@@ -70,7 +71,7 @@ Dérivé, Fiche et erreur.
 - Import automatisé d'une collection Instagram connectée, lecture de cookies,
   sélection navigateur, sync périodique et découverte de Sources.
 - Agrégation de Fiches, réponse IA, vecteurs, interface graphique, priorité de
-  lot et reprise automatique.
+  lot et reprise automatique d'une Capture.
 
 ## Further Notes
 
