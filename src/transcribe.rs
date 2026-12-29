@@ -104,7 +104,7 @@ impl Reader<'_> {
             }
         }
         let text = join(all.iter().map(|piece| piece.text.as_str()));
-        let doubt = doubt(&all, &text, spoken);
+        let doubt = doubt(&all, &text, spoken, samples.len());
         Ok(Transcription { text, doubt })
     }
 
@@ -331,6 +331,9 @@ fn suspects(pieces: &[Piece], samples: &[i16], spoken: Option<&str>) -> Vec<usiz
         .collect()
 }
 
+/// Une vidéo parlée dépasse vingt mots pour dix secondes, une chanson mal lue en a six.
+const MIN_WORDS_PER_TEN_SECONDS: usize = 15;
+const MIN_JUDGED_SECONDS: usize = 10;
 /// Mots par minute au-delà desquels la vidéo est parlée, et non chantée ou presque muette.
 const MIN_PACE: usize = 60;
 
@@ -349,7 +352,7 @@ fn is_better(candidate: &str, current: &str, spoken: Option<&str>) -> bool {
     rank(candidate) > rank(current)
 }
 
-fn doubt(pieces: &[Piece], text: &str, spoken: Option<&str>) -> Option<String> {
+fn doubt(pieces: &[Piece], text: &str, spoken: Option<&str>, length: usize) -> Option<String> {
     if !language::is_readable(text) {
         return Some("langue non reconnue".to_string());
     }
@@ -359,7 +362,14 @@ fn doubt(pieces: &[Piece], text: &str, spoken: Option<&str>) -> Option<String> {
         .filter(|piece| has_drifted(&piece.text, spoken))
         .map(|piece| format!("{} à {} s", seconds(piece.start), seconds(piece.end)))
         .collect::<Vec<_>>();
-    (!drifted.is_empty()).then(|| format!("passages mal lus : {}", drifted.join(", ")))
+    if !drifted.is_empty() {
+        return Some(format!("passages mal lus : {}", drifted.join(", ")));
+    }
+    // Aucun mot n'est pas un doute : la vidéo n'a pas de paroles.
+    let words = text.split_whitespace().count();
+    let expected = seconds(length).saturating_mul(MIN_WORDS_PER_TEN_SECONDS);
+    (words > 0 && seconds(length) >= MIN_JUDGED_SECONDS && words.saturating_mul(10) < expected)
+        .then(|| "peu de mots pour la durée".to_string())
 }
 
 /// Réunit des lectures qui se recouvrent sur leur plus longue suite de mots communs.
@@ -438,10 +448,8 @@ mod tests {
     };
     use crate::fake_binary::write_executable;
 
-    const ENGLISH: &str =
-        "This is what you can do with the tool and how you can get the best from it for your site";
-    const FRENCH: &str =
-        "Voici ce que vous pouvez faire avec cet outil pour que votre site soit le meilleur";
+    const ENGLISH: &str = "Here is what you can do with this small tool today and why it was made for people that draw maps of their own garden every single spring";
+    const FRENCH: &str = "Voici une petite recette facile que je prépare chaque dimanche avec mes enfants pour le goûter quand il pleut dehors toute la journée et sans four";
 
     /// Lit `seconds` d'un son constant avec un faux `parakeet-cli`, dont `script` reçoit
     /// chaque morceau dans `$file`.
@@ -520,7 +528,7 @@ mod tests {
     #[test]
     fn a_piece_turned_to_english_is_read_again_in_smaller_pieces() -> Result<()> {
         let read = transcribe(
-            60,
+            35,
             &format!(
                 "case \"$file\" in *pieces-440/00001.wav) echo '{ENGLISH}' ;; *) echo '{FRENCH}' ;; esac > \"$file.txt\""
             ),
@@ -533,7 +541,7 @@ mod tests {
     #[test]
     fn a_piece_that_stays_wrong_is_kept_and_reported() -> Result<()> {
         let read = transcribe(
-            60,
+            35,
             &format!(
                 "case \"$file\" in *pieces-440/00001.wav|*pieces-200/*) echo '{ENGLISH}' ;; *) echo '{FRENCH}' ;; esac > \"$file.txt\""
             ),
@@ -553,6 +561,19 @@ mod tests {
         let read = transcribe(10, &format!("echo '{gibberish}' > \"$file.txt\""))?;
         assert_eq!(read.text, gibberish);
         assert_eq!(read.doubt.as_deref(), Some("langue non reconnue"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_audio_with_few_words_is_reported() -> Result<()> {
+        let doubt = |seconds, words: usize| -> Result<Option<String>> {
+            let text = vec!["le"; words].join(" ");
+            Ok(transcribe(seconds, &format!("echo '{text}' > \"$file.txt\""))?.doubt)
+        };
+        assert_eq!(doubt(10, 15)?, None);
+        assert_eq!(doubt(10, 14)?.as_deref(), Some("peu de mots pour la durée"));
+        assert_eq!(doubt(9, 1)?, None);
+        assert_eq!(doubt(10, 0)?, None);
         Ok(())
     }
 

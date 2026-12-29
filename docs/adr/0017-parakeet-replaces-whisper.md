@@ -8,7 +8,7 @@ accepted
 
 Sur un audio long, Parakeet saute des phrases ou passe à l'anglais. L'audio est donc lu par morceaux de 12 à 22 secondes, coupés au moment le plus calme. Chaque morceau déborde d'une seconde de chaque côté, et deux lectures voisines se réunissent sur leurs mots communs : sans cela, un mot coupé en deux devenait deux autres mots. Un morceau passé à l'anglais, ou presque vide alors que le son est là, est relu en morceaux de 5 à 10 secondes. Un seul `parakeet-cli` tourne à la fois.
 
-Un texte douteux n'est jamais supprimé. Si un passage reste en anglais dans une vidéo d'une autre langue, ou si le texte n'a presque aucun mot courant d'une langue lue, la Capability `transcription` est `uncertain` et dit pourquoi. L'Extraction s'appelle alors `uncertain-transcription` : elle compte moins dans la recherche, et le modèle distant la reçoit comme peu fiable.
+Un texte douteux n'est jamais supprimé. Si un passage reste en anglais dans une vidéo d'une autre langue, si le texte n'a presque aucun mot courant d'une langue lue, ou s'il a moins de 1,5 mot par seconde sur un audio d'au moins 10 secondes, la Capability `transcription` est `uncertain` et dit pourquoi. L'Extraction s'appelle alors `uncertain-transcription` : elle compte moins dans la recherche, et le modèle distant la reçoit comme peu fiable.
 
 ## Considered Options
 
@@ -20,6 +20,8 @@ Un texte douteux n'est jamais supprimé. Si un passage reste en anglais dans une
 ## Consequences
 
 Parakeet lit 25 langues d'Europe : allemand, anglais, bulgare, croate, danois, espagnol, estonien, finnois, français, grec, hongrois, italien, letton, lituanien, maltais, néerlandais, polonais, portugais, roumain, russe, slovaque, slovène, suédois, tchèque et ukrainien. Une vidéo en arabe, en chinois ou en japonais n'a plus de paroles utilisables, alors que Whisper les lisait.
+
+Limite connue : le contrôle de langue ne reconnaît pas toute lecture fausse. Sur des voix de synthèse, il signale l'arabe, le chinois et le turc, mais laisse passer le coréen et le vietnamien, que Parakeet ne lit pas. Il laisse aussi passer un grec et un finnois mal lus. Il signale parfois à tort une vidéo anglaise faite d'une liste de conseils sans mots de liaison.
 
 Le Modèle est sous licence CC-BY-4.0, qui demande de citer NVIDIA. Il n'est ni dans le dépôt, ni dans l'AppImage. `scriptor --download-model` le prend à une révision figée, reprend un téléchargement coupé et vérifie son empreinte.
 
