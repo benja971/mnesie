@@ -1,6 +1,8 @@
 # scriptor
 
-CLI de capture vérifiable de sources locales et web.
+Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens : reels, pages web,
+PDF et documents. L'app du PC, l'app Android, le serveur MCP et le CLI s'appuient sur les mêmes
+Captures, gardées sur le PC.
 
 ## Language
 
