@@ -9,9 +9,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, REMOTE_DERIVE_POLICY_NAME,
-    REMOTE_DERIVE_PROVIDER, StructuredError, entries, is_terminal, jobs_dir, read_json,
-    reconcile_interrupted,
+    DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
+    REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, StructuredError, entries, is_terminal,
+    jobs_dir, read_json, reconcile_interrupted,
 };
 use crate::config::Config;
 
@@ -69,7 +69,17 @@ pub(super) fn list() -> Result<Vec<Send>> {
 
 fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
     let item = batch.batch_items.get(position);
+    // Un lot arrêté ne décrit plus rien : sa Fiche locale est là, et la description
+    // sera reprise à part.
+    let is_describing = !is_terminal(&batch.state)
+        && batch
+            .batch_items
+            .last()
+            .is_some_and(|item| item.description == Some(DescriptionState::Pending));
     let (state, capture_id, error) = match item {
+        Some(item) if is_describing && item.description == Some(DescriptionState::Pending) => {
+            (SendState::Describing, item.capture_id.clone(), None)
+        }
         Some(item) if item.reference.is_some() => (SendState::Done, item.capture_id.clone(), None),
         Some(item) => (
             SendState::Failed,
@@ -77,7 +87,7 @@ fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
             item.error.clone(),
         ),
         None if is_terminal(&batch.state) => (SendState::Failed, None, batch.error.clone()),
-        None if batch.state == "queued" || position > batch.batch_items.len() => {
+        None if batch.state == "queued" || is_describing || position > batch.batch_items.len() => {
             (SendState::Queued, None, None)
         }
         None => running(batch, source, jobs),
@@ -120,7 +130,7 @@ fn running(
 
 /// Tous les Jobs, du plus récent au plus ancien. Un Job actif sans Worker vivant
 /// est d'abord marqué interrompu.
-fn jobs() -> Result<Vec<Job>> {
+pub(super) fn jobs() -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
     for entry in std::fs::read_dir(jobs_dir()?).context("listing Jobs")? {
         let path = entry.context("reading Job entry")?.path();
@@ -173,21 +183,98 @@ pub(super) fn start_file(path: &str) -> Result<()> {
     )
 }
 
+fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
+    run_scriptor(
+        Command::new(std::env::current_exe().context("resolving current executable")?)
+            .args(["knowledge", "batch", "--source", source])
+            .args(["--capture-policy", capture_policy])
+            .args(["--derive-policy", policy])
+            .args(["--recipe", "knowledge-card", "--provider", provider]),
+    )
+}
+
+/// Redemande au modèle distant la description d'une Capture déjà publiée.
+pub(super) fn describe_again(capture_id: &str, retry_of: Option<&str>) -> Result<()> {
+    let mut command =
+        Command::new(std::env::current_exe().context("resolving current executable")?);
+    command
+        .args(["derive", capture_id, "--whole-capture"])
+        .args(["--policy", REMOTE_DERIVE_POLICY_NAME])
+        .args(["--recipe", "knowledge-card"])
+        .args(["--provider", REMOTE_DERIVE_PROVIDER]);
+    if let Some(retry_of) = retry_of {
+        command.args(["--retry-of", retry_of]);
+    }
+    run_scriptor(&mut command)
+}
+
 /// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
 /// peut donc s'arrêter sans l'interrompre.
-fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
-    let output = Command::new(std::env::current_exe().context("resolving current executable")?)
-        .args(["knowledge", "batch", "--source", source])
-        .args(["--capture-policy", capture_policy])
-        .args(["--derive-policy", policy])
-        .args(["--recipe", "knowledge-card", "--provider", provider])
+fn run_scriptor(command: &mut Command) -> Result<()> {
+    let output = command
         .stdin(Stdio::null())
         .output()
-        .context("launching knowledge batch")?;
+        .context("launching scriptor")?;
     let response: Value =
-        serde_json::from_slice(&output.stdout).context("parsing knowledge batch response")?;
+        serde_json::from_slice(&output.stdout).context("parsing scriptor response")?;
     if let Some(message) = response.pointer("/error/message").and_then(Value::as_str) {
-        bail!("knowledge batch refused the Source: {message}");
+        bail!("scriptor refused the request: {message}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "un test doit échouer bruyamment")]
+mod tests {
+    use serde_json::json;
+
+    use super::{Job, SendState, send};
+
+    #[test]
+    fn a_local_card_is_not_the_end_of_a_send_while_the_model_works() {
+        let sources = ["https://example.com/a", "https://example.com/b"];
+        let states = |batch_state: &str, description: &str| {
+            let policy = super::super::policy_for("remote-derive@1").unwrap();
+            let batch: Job = serde_json::from_value(json!({
+                "job_id": "job-1", "state": batch_state, "source": "knowledge-batch",
+                "operation": {
+                    "kind": "knowledge_batch", "sources": sources, "derive_policy": policy,
+                    "provider": "scriptor-remote-derive",
+                },
+                "policy": policy, "created_at": 1, "updated_at": 1, "worker_pid": null,
+                "capture_id": null, "error": null,
+                "batch_items": [{
+                    "source": sources[0], "capture_job_id": null, "capture_id": "capture-1",
+                    "derive_job_id": null, "derive_id": null, "description": description,
+                    "reference": {
+                        "capture_id": "capture-1", "artifact_id": "a", "sha256": "0",
+                        "locator": null,
+                    },
+                    "error": (description == "failed")
+                        .then(|| json!({"code": "derive_provider_failed", "message": "panne"})),
+                }],
+            }))
+            .unwrap();
+            let sends = [(0, sources[0]), (1, sources[1])]
+                .map(|(position, source)| send(&batch, position, source, &[]));
+            // Une fiche est là : l'app n'a pas d'échec à montrer.
+            assert!(sends[0].error.is_none());
+            sends.map(|send| send.state)
+        };
+        assert_eq!(
+            states("running", "pending"),
+            [SendState::Describing, SendState::Queued]
+        );
+        for description in ["published", "failed"] {
+            assert_eq!(
+                states("running", description),
+                [SendState::Done, SendState::Capturing]
+            );
+        }
+        // Le PC s'est arrêté : la fiche locale suffit, la description suivra.
+        assert_eq!(
+            states("interrupted", "pending"),
+            [SendState::Done, SendState::Failed]
+        );
+    }
 }

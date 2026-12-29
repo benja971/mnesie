@@ -95,6 +95,7 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
       extractions.push(extraction('extraction-media-0-transcription', reel.transcript, 'text/plain', file('extractions/media-0/transcription.txt', reel.transcript)));
       extractions.push(extraction('extraction-media-0-frame-0001', image, 'image/jpeg', file('extractions/media-0/frames/0001.jpg', image)));
     }
+    if (reel.ocr) extractions.push(extraction('extraction-media-0-frame-0001-ocr', reel.ocr, 'text/plain', file('extractions/ocr/0001.txt', reel.ocr)));
     for (let order = 0; order < (reel.images ?? 0); order += 1) {
       const data = order ? images[order === 1 ? 'liste' : 'graph'] : image;
       artifacts.push({ ...file(`proofs/media-${order}.jpg`, data), artifact_id: `media-${order}`, mime: 'image/jpeg', locator: link, order });
@@ -134,6 +135,7 @@ const writeCard = ({ reel, directory, captureId, extractions, at }) => {
   const quoted = [
     ['statement-1', reel.caption, 'extraction-caption'],
     ['statement-2', reel.transcript, 'extraction-media-0-transcription'],
+    ['statement-3', reel.ocr, 'extraction-media-0-frame-0001-ocr'],
   ]
     .filter(([, text]) => text)
     .map(([statement, text, artifact]) => ({ id: statement, kind: 'attributed-declaration', text: `La Source indique : ${text.replace(/\s+/g, ' ')}`, anchors: anchor(artifact) }));

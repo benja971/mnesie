@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
@@ -11,12 +12,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use fs2::FileExt;
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tantivy::collector::TopDocs;
+use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{
-    BooleanQuery, BoostQuery, DisjunctionMaxQuery, Occur, PhraseQuery, QueryParser, TermQuery,
+    BooleanQuery, BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery,
 };
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Term, TextFieldIndexing, TextOptions,
@@ -25,7 +27,7 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     Language, LowerCaser, RawTokenizer, SimpleTokenizer, Stemmer, TextAnalyzer, TokenStream,
 };
-use tantivy::{Index, TantivyDocument, doc};
+use tantivy::{DocAddress, Index, TantivyDocument, doc};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
 
@@ -37,11 +39,13 @@ use crate::{audio, frames, transcribe};
 mod account;
 mod admission;
 mod derive;
+mod descriptions;
 mod entries;
 mod error;
 mod library;
 mod mcp;
 mod publication;
+mod reextract;
 mod sends;
 mod serve;
 mod shared_file;
@@ -53,16 +57,25 @@ use error::CodedError;
 pub use error::{AgentErrorCode, coded_error};
 use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
+/// État d'une Capability sans objet pour ce média.
+const NOT_APPLICABLE: &str = "not_applicable";
+/// Une transcription publiée, mais dont une partie est mal lue.
+const UNCERTAIN: &str = "uncertain";
+const REPLACED_TRANSCRIBER: &str = "whisper-cli";
 const POLICY_NAME: &str = "safe-local@1";
 const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
 const SEARCH_MAX_CANDIDATES: usize = 500;
 const SEARCH_INDEX_VERSION: u8 = 4;
-const KNOWLEDGE_INDEX_VERSION: u8 = 3;
+const KNOWLEDGE_INDEX_VERSION: u8 = 4;
 const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
 const KNOWLEDGE_EXACT_BOOST: f32 = 2.0;
 const KNOWLEDGE_TERMS_BOOST: f32 = 0.5;
+/// Le nom d'un compte retrouve ses posts, sans passer devant leur sujet.
+const KNOWLEDGE_PEOPLE_BOOST: f32 = 0.5;
+/// Le texte lu par OCR est abondant et parfois faux.
+const KNOWLEDGE_SCREEN_BOOST: f32 = 0.5;
 /// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens.
 const KNOWLEDGE_STOP_WORDS: &[&str] = &[
     "a", "an", "and", "au", "aux", "avec", "ce", "ces", "cette", "d", "dans", "de", "des", "du",
@@ -72,7 +85,11 @@ const KNOWLEDGE_STOP_WORDS: &[&str] = &[
 ];
 /// Préfixes de mise en forme des Fiches : les indexer ferait correspondre
 /// presque toutes les Sources à « source » ou « outils ».
+/// Énoncé ajouté par la recherche pour la note de la personne, absente de la Fiche.
+const NOTE_ID: &str = "note";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
+/// Énoncé que seule une Fiche décrite par un modèle contient.
+const DESCRIPTION_ID: &str = "description-resume";
 const LOCAL_DERIVE_PROVIDER: &str = "scriptor-local-derive";
 const REMOTE_DERIVE_PROVIDER: &str = "scriptor-remote-derive";
 const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
@@ -197,6 +214,10 @@ enum CaptureSubcommand {
         capture_id: String,
         #[arg(long = "discovery")]
         discovery_ids: Vec<String>,
+    },
+    /// Refait la transcription et les images depuis les médias conservés.
+    Reextract {
+        capture_id: String,
     },
     #[command(alias = "get")]
     Inspect {
@@ -337,8 +358,20 @@ struct BatchItem {
     capture_id: Option<String>,
     derive_job_id: Option<String>,
     derive_id: Option<String>,
+    /// La Fiche disponible : l'extractive d'abord, puis la description.
     reference: Option<Reference>,
+    /// `None` quand le lot ne demande rien à un modèle distant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<DescriptionState>,
     error: Option<StructuredError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DescriptionState {
+    Pending,
+    Published,
+    Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -351,6 +384,9 @@ enum JobOperation {
     Continue {
         parent_capture_id: String,
         discovery_ids: Vec<String>,
+    },
+    Reextract {
+        capture_id: String,
     },
     Derive {
         capture_id: String,
@@ -556,7 +592,7 @@ struct Proof {
     order: Option<u32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Extraction {
     artifact_id: String,
     path: String,
@@ -787,12 +823,18 @@ struct KnowledgeFields {
     text_english: Field,
     terms_french: Field,
     terms_english: Field,
-    results: Field,
+    title_french: Field,
+    title_english: Field,
+    people: Field,
+    screen_french: Field,
+    screen_english: Field,
+    source: Field,
 }
 
 /// Un mot de Requête : sa forme exacte et ses racines, comparées chacune au
 /// champ indexé de la même façon.
 struct KnowledgeWord {
+    typed: String,
     exact: String,
     french: String,
     english: String,
@@ -815,19 +857,77 @@ struct KnowledgeResult {
     source: KnowledgeSourceSummary,
 }
 
-/// Énoncé candidat conservé dans l'Index, avec la date qui départage deux Sources.
-#[derive(Deserialize, Serialize)]
-struct KnowledgeCandidate {
+/// Un Résultat et la raison de sa place.
+#[derive(Clone, Deserialize, Serialize)]
+struct RankedResult {
+    #[serde(flatten)]
     result: KnowledgeResult,
-    remote_published_at: Option<String>,
-    capture_published_at: u64,
+    why: Why,
+}
+
+/// Why a result was found. The points add up to its rank score.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+struct Why {
+    words: Vec<WordMatch>,
+    /// Searched words that the post does not contain.
+    missing: Vec<String>,
+    phrase: PhraseMatch,
+    /// true when the post holds less than half of the searched words: a weak result.
+    fallback: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+struct WordMatch {
+    /// The searched word.
+    query: String,
+    /// The word of the post that matched it.
+    found: String,
+    how: MatchKind,
+    /// Where it was found, most telling place first.
+    origins: Vec<entries::Origin>,
+    points: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum MatchKind {
+    /// Same word.
+    Exact,
+    /// Another form of the word.
+    Close,
+    /// Only in the search terms that a model added.
+    Related,
+}
+
+/// The whole query, word for word.
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+struct PhraseMatch {
+    found: bool,
+    points: f64,
+}
+
+/// Ce que l'Index garde d'une Source, pour montrer un Résultat et l'expliquer.
+#[derive(Deserialize, Serialize)]
+struct KnowledgeSource {
+    published_at: Option<String>,
+    captured_at: u64,
+    /// Énoncés qui peuvent représenter la Source.
+    candidates: Vec<KnowledgeResult>,
+    /// Tout ce qui est comparé, dans l'ordre d'`Origin`.
+    texts: Vec<(entries::Origin, String)>,
+}
+
+/// Une Source trouvée, avec sa date.
+struct KnowledgeMatch {
+    ranked: RankedResult,
+    published_at: Option<String>,
 }
 
 /// Sources qui correspondent à une Requête, dans l'ordre de Pertinence lexicale.
 struct KnowledgeMatches {
     normalized_query: String,
     snapshot: String,
-    candidates: Vec<KnowledgeCandidate>,
+    matches: Vec<KnowledgeMatch>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -837,7 +937,7 @@ struct KnowledgeSourceSummary {
 
 #[derive(Serialize)]
 struct KnowledgePage {
-    results: Vec<KnowledgeResult>,
+    results: Vec<RankedResult>,
     next_cursor: Option<String>,
 }
 
@@ -847,7 +947,7 @@ struct KnowledgeCursor {
     query: String,
     snapshot: String,
     position: usize,
-    results: Vec<KnowledgeResult>,
+    results: Vec<RankedResult>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -910,7 +1010,6 @@ struct KnowledgeCardRecord {
     source_identity: String,
     supersession_key: String,
     source_locator: String,
-    remote_published_at: Option<String>,
     capture_published_at: u64,
 }
 
@@ -1218,6 +1317,9 @@ fn run_capture_command(command: CaptureCommand) -> Result<()> {
             capture_id,
             discovery_ids,
         }) => continue_capture(&capture_id, &discovery_ids, command.policy.as_deref()),
+        Some(CaptureSubcommand::Reextract { capture_id }) => {
+            reextract::enqueue(&capture_id, command.policy.as_deref())
+        }
         Some(CaptureSubcommand::Inspect { capture_id }) => inspect_capture(&capture_id),
         Some(CaptureSubcommand::List { cursor, limit }) => list_captures(cursor.as_deref(), limit),
         Some(CaptureSubcommand::Search {
@@ -1453,7 +1555,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
         bail!("Knowledge batch Worker received a non-batch Job");
     };
     let mut partial = false;
-    for source in sources {
+    for (position, source) in sources.iter().enumerate() {
         if read_job(&job.id)?.state == "cancelled" {
             return Ok(());
         }
@@ -1464,6 +1566,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             derive_job_id: None,
             derive_id: None,
             reference: None,
+            description: None,
             error: None,
         };
         let capture_source = match admit_batch_source(source, &job.policy) {
@@ -1471,7 +1574,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             Err(error) => {
                 partial = true;
                 item.error = Some(batch_item_error("capture_rejected", &error));
-                append_batch_item(&job.id, item)?;
+                put_batch_item(&job.id, position, item)?;
                 continue;
             }
         };
@@ -1498,7 +1601,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
                 "capture_not_usable",
                 "Capture did not publish a usable result",
             ));
-            append_batch_item(&job.id, item)?;
+            put_batch_item(&job.id, position, item)?;
             continue;
         }
         let Some(capture_id) = capture_job.capture_id else {
@@ -1507,73 +1610,136 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
                 "capture_not_usable",
                 "Capture succeeded without a capture_id",
             ));
-            append_batch_item(&job.id, item)?;
+            put_batch_item(&job.id, position, item)?;
             continue;
         };
-        let target = RecipeTarget::Capture {
-            capture_id: capture_id.clone(),
-        };
-        if let Err(error) = derive::admit(
-            &capture_id,
-            RecipeKind::KnowledgeCard,
-            provider,
-            &target,
-            derive_policy,
-        ) {
-            partial = true;
-            item.error = Some(batch_item_error("derive_rejected", &error));
-            append_batch_item(&job.id, item)?;
-            continue;
+        if provider == REMOTE_DERIVE_PROVIDER {
+            // La Fiche locale rend la Source cherchable sans attendre le modèle, qui
+            // peut être lent ou injoignable.
+            let Some(card) = card_before_description(&job.id, &capture_id)? else {
+                return Ok(());
+            };
+            item.description = Some(DescriptionState::Pending);
+            if let Ok(card) = card {
+                item.derive_job_id = Some(card.job_id);
+                item.derive_id = Some(card.derive_id);
+                item.reference = Some(card.reference);
+                put_batch_item(&job.id, position, item.clone())?;
+            }
         }
-        let derive_job = enqueue_job(
-            capture_id.clone(),
-            derive_policy.clone(),
-            JobOperation::Derive {
-                capture_id: capture_id.clone(),
-                recipe: Recipe {
-                    kind: RecipeKind::KnowledgeCard,
-                    target,
-                },
-                provider: provider.clone(),
-                parameters: Value::Object(serde_json::Map::new()),
-            },
-            None,
-        )?;
-        item.derive_job_id = Some(derive_job.id.clone());
-        let Some(derive_job) = wait_for_batch_child(&job.id, &derive_job.id)? else {
+        let Some(card) = publish_card(&job.id, &capture_id, provider, derive_policy)? else {
             return Ok(());
         };
-        item.derive_id.clone_from(&derive_job.derive_id);
-        if derive_job.state != "succeeded" {
-            partial = true;
-            item.error = Some(batch_child_error(
-                &derive_job,
-                "derive_not_published",
-                "Derive did not publish a knowledge card",
-            ));
-            append_batch_item(&job.id, item)?;
-            continue;
+        match card {
+            Ok(card) => {
+                item.derive_job_id = Some(card.job_id);
+                item.derive_id = Some(card.derive_id);
+                item.reference = Some(card.reference);
+                item.description = item.description.map(|_| DescriptionState::Published);
+            }
+            Err(failure) => {
+                partial = true;
+                // Une Fiche déjà là garde ses propres identifiants.
+                if item.reference.is_none() {
+                    item.derive_job_id = failure.job_id;
+                }
+                item.description = item.description.map(|_| DescriptionState::Failed);
+                item.error = Some(failure.error);
+            }
         }
-        let Some(derive_id) = derive_job.derive_id else {
-            partial = true;
-            item.error = Some(batch_message_error(
-                "derive_not_published",
-                "Derive succeeded without a derive_id",
-            ));
-            append_batch_item(&job.id, item)?;
-            continue;
-        };
-        item.reference = derive::reference_for(&capture_id, &derive_id)?;
-        if item.reference.is_none() {
-            partial = true;
-            item.error = Some(batch_message_error(
-                "derive_not_published",
-                "Derive succeeded without a readable knowledge-card Reference",
-            ));
-        }
-        append_batch_item(&job.id, item)?;
+        put_batch_item(&job.id, position, item)?;
     }
     complete_knowledge_batch_job(&job.id, partial)
+}
+
+/// Une Fiche publiée, avec le Job qui l'a produite.
+struct PublishedCard {
+    job_id: String,
+    derive_id: String,
+    reference: Reference,
+}
+
+struct CardFailure {
+    /// `None` si la demande a été refusée avant son Job.
+    job_id: Option<String>,
+    error: StructuredError,
+}
+
+type CardResult = std::result::Result<PublishedCard, CardFailure>;
+
+/// La Fiche à montrer pendant que le modèle distant travaille : celle qu'il a déjà
+/// décrite pour cette Capture, sinon une Fiche locale. `None` si le lot est annulé.
+fn card_before_description(batch_id: &str, capture_id: &str) -> Result<Option<CardResult>> {
+    if let Some(card) = derive::described_card(capture_id)? {
+        return Ok(Some(Ok(card)));
+    }
+    publish_card(
+        batch_id,
+        capture_id,
+        LOCAL_DERIVE_PROVIDER,
+        &policy_for(POLICY_NAME)?,
+    )
+}
+
+/// Demande une Fiche et attend sa publication. `None` si le lot est annulé.
+fn publish_card(
+    batch_id: &str,
+    capture_id: &str,
+    provider: &str,
+    policy: &Policy,
+) -> Result<Option<CardResult>> {
+    let target = RecipeTarget::Capture {
+        capture_id: capture_id.to_string(),
+    };
+    if let Err(error) = derive::admit(
+        capture_id,
+        RecipeKind::KnowledgeCard,
+        provider,
+        &target,
+        policy,
+    ) {
+        return Ok(Some(Err(CardFailure {
+            job_id: None,
+            error: batch_item_error("derive_rejected", &error),
+        })));
+    }
+    let job = enqueue_job(
+        capture_id.to_string(),
+        policy.clone(),
+        JobOperation::Derive {
+            capture_id: capture_id.to_string(),
+            recipe: Recipe {
+                kind: RecipeKind::KnowledgeCard,
+                target,
+            },
+            provider: provider.to_string(),
+            parameters: Value::Object(serde_json::Map::new()),
+        },
+        None,
+    )?;
+    let Some(job) = wait_for_batch_child(batch_id, &job.id)? else {
+        return Ok(None);
+    };
+    let reference = match (job.state.as_str(), &job.derive_id) {
+        ("succeeded", Some(derive_id)) => derive::reference_for(capture_id, derive_id)?
+            .map(|reference| (derive_id.clone(), reference)),
+        _ => None,
+    };
+    Ok(Some(match reference {
+        Some((derive_id, reference)) => Ok(PublishedCard {
+            job_id: job.id,
+            derive_id,
+            reference,
+        }),
+        None => Err(CardFailure {
+            error: batch_child_error(
+                &job,
+                "derive_not_published",
+                "Derive did not publish a readable knowledge card",
+            ),
+            job_id: Some(job.id),
+        }),
+    }))
 }
 
 fn capture_has_usable_caption(capture_id: Option<&str>) -> Result<bool> {
@@ -1615,14 +1781,23 @@ fn wait_for_batch_child(parent_job_id: &str, child_job_id: &str) -> Result<Optio
     }
 }
 
-fn append_batch_item(job_id: &str, item: BatchItem) -> Result<()> {
+/// Enregistre le bilan d'une Source, ou remplace celui publié avant sa description.
+fn put_batch_item(job_id: &str, position: usize, item: BatchItem) -> Result<()> {
     let lock = lock_job(job_id)?;
     let mut job = read_job(job_id)?;
     if job.state != "cancelled" {
-        job.batch_items.push(item);
+        let event = if item.description == Some(DescriptionState::Pending) {
+            "batch_item_searchable"
+        } else {
+            "batch_item_finished"
+        };
+        match job.batch_items.get_mut(position) {
+            Some(known) => *known = item,
+            None => job.batch_items.push(item),
+        }
         job.updated_at = now_secs();
         write_job(&job)?;
-        append_job_event(job_id, "batch_item_finished")?;
+        append_job_event(job_id, event)?;
     }
     unlock_job(&lock)
 }
@@ -2185,7 +2360,10 @@ impl JobOperation {
     fn discovery_ids(&self) -> &[String] {
         match self {
             Self::Continue { discovery_ids, .. } => discovery_ids,
-            Self::Capture { .. } | Self::Derive { .. } | Self::KnowledgeBatch { .. } => &[],
+            Self::Capture { .. }
+            | Self::Reextract { .. }
+            | Self::Derive { .. }
+            | Self::KnowledgeBatch { .. } => &[],
         }
     }
 }
@@ -2270,6 +2448,9 @@ fn append_discovery_event(
 }
 
 fn publish_capture(job: &Job) -> Result<Publication> {
+    if let JobOperation::Reextract { capture_id } = &job.operation {
+        return publication::publish(job, &reextract::Reextraction::new(job, capture_id)?);
+    }
     match admission::admit_job(job)? {
         admission::Source::Local(source) => publication::publish(
             job,
@@ -2323,6 +2504,7 @@ const fn selected_renderer(job: &Job) -> Option<WebRenderer> {
     match job.operation {
         JobOperation::Capture { renderer } => renderer,
         JobOperation::Continue { .. }
+        | JobOperation::Reextract { .. }
         | JobOperation::Derive { .. }
         | JobOperation::KnowledgeBatch { .. } => None,
     }
@@ -2472,6 +2654,11 @@ impl Acquisition for LocalAcquisition<'_> {
                 &budget,
                 None,
             );
+            if let Err(error) =
+                enrich_image_ocr(self.job, capture.staging(), &mut manifest, &budget)
+            {
+                record_image_ocr_cancellation_failure(&mut manifest, &error);
+            }
         } else if is_document_source(self.source) {
             capture_local_document(
                 self.job,
@@ -2484,10 +2671,7 @@ impl Acquisition for LocalAcquisition<'_> {
         if budget.is_cancelled()? {
             return Ok(AcquisitionResult::Cancelled);
         }
-        let partial = manifest
-            .capabilities
-            .iter()
-            .any(|capability| capability.state != "succeeded");
+        let partial = has_missing_capability(&manifest);
         Ok(AcquisitionResult::Ready(PreparedCapture::new(
             manifest, partial,
         )))
@@ -2794,12 +2978,15 @@ fn ocr_image(
     Ok((extraction, provider))
 }
 
+/// Lit le texte des images fixes, puis celui des Frames choisies : lire toutes les
+/// Frames prend plusieurs minutes et répète le même texte.
 pub fn enrich_image_ocr(
     job: &Job,
     staging: &Path,
     manifest: &mut Manifest,
     budget: &ResourceBudget<'_>,
 ) -> Result<()> {
+    enrich_frame_ocr(staging, manifest, budget)?;
     let already_extracted = |artifact_id: &str| {
         manifest
             .extractions
@@ -2825,7 +3012,9 @@ pub fn enrich_image_ocr(
             .extractions
             .iter()
             .filter(|artifact| {
-                artifact.mime.starts_with("image/") && !already_extracted(&artifact.artifact_id)
+                artifact.mime.starts_with("image/")
+                    && frame_time(artifact).is_none()
+                    && !already_extracted(&artifact.artifact_id)
             })
             .map(|artifact| {
                 (
@@ -2980,6 +3169,30 @@ fn discard_document_extractions(staging: &Path, manifest: &mut Manifest) {
     }
 }
 
+/// Note qu'une vidéo sans flux audio n'a rien à transcrire. Rend `false` si elle a
+/// du son, ou sans certitude : la voix est alors cherchée.
+fn record_silent_video(
+    job: &Job,
+    proof_path: &Path,
+    manifest: &mut Manifest,
+    budget: &ResourceBudget<'_>,
+    media_order: Option<u32>,
+) -> bool {
+    let silent = first_denied_provider(&job.policy, &["ffprobe"]).is_none()
+        && frames::is_silent_video(proof_path, budget).unwrap_or(false);
+    if silent {
+        for capability in ["audio-extraction", "transcription"] {
+            manifest.capabilities.push(Capability {
+                name: media_capability_name(media_order, capability),
+                state: NOT_APPLICABLE.to_string(),
+                provider: unresolved_provider("ffprobe"),
+                error: None,
+            });
+        }
+    }
+    silent
+}
+
 fn capture_local_media(
     job: &Job,
     proof_path: &Path,
@@ -3011,8 +3224,14 @@ fn capture_local_media(
         order: media_order,
     };
     let audio_allowed = policy_allows(&job.policy, "ffmpeg");
-    let transcription_allowed = audio_allowed && policy_allows(&job.policy, "whisper-cli");
-    if audio_allowed {
+    // Un Job créé avant Parakeet permettait déjà de transcrire sur ce PC.
+    let transcription_allowed = audio_allowed
+        && [transcribe::PROVIDER, REPLACED_TRANSCRIBER]
+            .iter()
+            .any(|provider| policy_allows(&job.policy, provider));
+    if record_silent_video(job, proof_path, manifest, budget, media_order) {
+        // Rien à transcrire.
+    } else if audio_allowed {
         if let Err(error) = capture_transcription(
             proof_path,
             manifest,
@@ -3081,9 +3300,6 @@ fn capture_local_media(
         &media_capability_name(media_order, "frames"),
         media_order,
     );
-    if let Err(error) = enrich_image_ocr(job, staging, manifest, budget) {
-        record_image_ocr_cancellation_failure(manifest, &error);
-    }
     cleanup_work_dir(&work_dir, manifest);
 }
 
@@ -3197,7 +3413,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
@@ -3221,10 +3437,10 @@ fn capture_transcription(
                     target,
                 )?;
             } else {
-                let error = denied_provider_error("whisper-cli");
+                let error = denied_provider_error(transcribe::PROVIDER);
                 manifest.capabilities.push(blocked_capability(
                     &media_capability_name(target.order, "transcription"),
-                    unresolved_provider("whisper-cli"),
+                    unresolved_provider(transcribe::PROVIDER),
                     &error,
                 ));
             }
@@ -3237,7 +3453,7 @@ fn capture_transcription(
             ));
             manifest.capabilities.push(blocked_capability(
                 &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
         }
@@ -3253,56 +3469,78 @@ fn capture_transcription_text(
     audio_provider: &Provider,
     target: &MediaExtractionTarget<'_>,
 ) -> Result<()> {
+    let capability = media_capability_name(target.order, "transcription");
     let transcription_provider = match transcription_parameters(config, audio_provider, budget)
-        .and_then(|parameters| provider("whisper-cli", parameters, &[], budget))
+        .and_then(|parameters| provider(transcribe::PROVIDER, parameters, &[], budget))
     {
         Ok(provider) => provider,
         Err(error) => {
             manifest.capabilities.push(failed_capability(
-                &media_capability_name(target.order, "transcription"),
-                unresolved_provider("whisper-cli"),
+                &capability,
+                unresolved_provider(transcribe::PROVIDER),
                 &error,
             ));
             return Ok(());
         }
     };
-    match transcribe::transcribe_limited(
+    let transcription = match transcribe::transcribe_limited(
         &config.model_path(),
         audio_path,
-        &config.language,
         u32::try_from(config.threads).context("converting transcription thread count")?,
-        &target.work_dir.join("transcription"),
+        target.work_dir,
         budget,
     ) {
-        Ok(transcription_path) => {
-            let destination = media_extraction_path(target.staging, "transcription", target.order);
-            copy_extraction(&transcription_path, &destination, budget)?;
-            let mut extraction = extraction(
-                &media_artifact_id(target.order, "transcription"),
-                &media_extraction_relative("transcription", target.order),
-                "text/plain",
-                &destination,
-                None,
-                transcription_provider.clone(),
-                budget,
-            )?;
-            if let Some(order) = target.order {
-                extraction.proof_artifact_id = format!("media-{order}");
-            }
-            manifest.extractions.push(extraction);
-            manifest.capabilities.push(Capability {
-                name: media_capability_name(target.order, "transcription"),
-                state: "succeeded".to_string(),
-                provider: transcription_provider,
-                error: None,
-            });
+        Ok(transcription) => transcription,
+        Err(error) => {
+            manifest.capabilities.push(failed_capability(
+                &capability,
+                transcription_provider,
+                &error,
+            ));
+            return Ok(());
         }
-        Err(error) => manifest.capabilities.push(failed_capability(
-            &media_capability_name(target.order, "transcription"),
-            transcription_provider,
-            &error,
-        )),
+    };
+    let text_path = target.work_dir.join("transcription.txt");
+    fs::write(&text_path, format!("{}\n", transcription.text)).context("writing transcription")?;
+    let destination = media_extraction_path(target.staging, "transcription", target.order);
+    copy_extraction(&text_path, &destination, budget)?;
+    // L'identifiant porte le doute jusqu'à la Fiche, qui ne voit pas les Capabilities.
+    let kind = if transcription.doubt.is_some() {
+        "uncertain-transcription"
+    } else {
+        "transcription"
+    };
+    let mut extraction = extraction(
+        &media_artifact_id(target.order, kind),
+        &media_extraction_relative("transcription", target.order),
+        "text/plain",
+        &destination,
+        None,
+        transcription_provider.clone(),
+        budget,
+    )?;
+    if let Some(order) = target.order {
+        extraction.proof_artifact_id = format!("media-{order}");
     }
+    manifest.extractions.push(extraction);
+    manifest.capabilities.push(match transcription.doubt {
+        None => Capability {
+            name: capability,
+            state: "succeeded".to_string(),
+            provider: transcription_provider,
+            error: None,
+        },
+        Some(doubt) => Capability {
+            name: capability,
+            state: UNCERTAIN.to_string(),
+            provider: transcription_provider,
+            error: Some(StructuredError {
+                code: "transcription_uncertain".to_string(),
+                message: doubt,
+                capability: None,
+            }),
+        },
+    });
     Ok(())
 }
 
@@ -3345,24 +3583,14 @@ fn capture_frames(
         Ok(frame_count) => {
             let destination = media_extraction_path(staging, "frames", media_order);
             if frame_count > 0 {
-                let frame_ocr_provider = frame_ocr_provider(manifest, budget, media_order);
-                let frame_ocr_succeeded = capture_frame_extractions(
+                capture_frame_extractions(
                     &frames_dir,
                     &destination,
                     manifest,
                     &frames_provider,
-                    frame_ocr_provider.as_ref(),
                     budget,
                     media_order,
                 )?;
-                if let Some(provider) = frame_ocr_provider.filter(|_| frame_ocr_succeeded) {
-                    manifest.capabilities.push(Capability {
-                        name: media_capability_name(media_order, "frame-ocr"),
-                        state: "succeeded".to_string(),
-                        provider,
-                        error: None,
-                    });
-                }
             }
             manifest.capabilities.push(Capability {
                 name: media_capability_name(media_order, "frames"),
@@ -3387,10 +3615,9 @@ fn capture_frame_extractions(
     destination: &Path,
     manifest: &mut Manifest,
     frames_provider: &Provider,
-    frame_ocr_provider: Option<&Provider>,
     budget: &ResourceBudget<'_>,
     media_order: Option<u32>,
-) -> Result<bool> {
+) -> Result<()> {
     budget.check()?;
     fs::create_dir_all(destination).with_context(|| {
         format!(
@@ -3404,7 +3631,6 @@ fn capture_frame_extractions(
         .collect::<std::io::Result<Vec<_>>>()
         .context("reading Frame paths")?;
     frames.sort();
-    let mut frame_ocr_succeeded = true;
     for (index, frame) in frames.iter().enumerate() {
         budget.check()?;
         let filename = frame.file_name().context("reading Frame filename")?;
@@ -3435,20 +3661,85 @@ fn capture_frame_extractions(
             extraction.proof_artifact_id = format!("media-{order}");
         }
         manifest.extractions.push(extraction);
-        if let Some(provider) = frame_ocr_provider {
-            frame_ocr_succeeded &= capture_frame_ocr(
-                &extraction_path,
-                destination,
-                index,
-                timestamp,
-                media_order,
-                provider,
-                manifest,
-                budget,
-            );
+    }
+    Ok(())
+}
+
+/// Instant d'une Frame. `None` pour les autres Extractions.
+fn frame_time(extraction: &Extraction) -> Option<f64> {
+    match &extraction.locator {
+        Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+        _ => None,
+    }
+}
+
+fn enrich_frame_ocr(
+    staging: &Path,
+    manifest: &mut Manifest,
+    budget: &ResourceBudget<'_>,
+) -> Result<()> {
+    let stills = std::iter::once(&manifest.proof)
+        .chain(&manifest.artifacts)
+        .filter(|artifact| artifact.mime.starts_with("image/"))
+        .map(|artifact| (artifact.artifact_id.as_str(), None));
+    let images = manifest
+        .extractions
+        .iter()
+        .filter(|extraction| extraction.mime.starts_with("image/"))
+        .collect::<Vec<_>>();
+    let shots = stills
+        .chain(
+            images
+                .iter()
+                .map(|image| (image.artifact_id.as_str(), frame_time(image))),
+        )
+        .collect::<Vec<_>>();
+    let chosen = frames::sampled(&shots, frames::MAX_READ_IMAGES)
+        .into_iter()
+        .filter_map(|position| shots.get(position))
+        .map(|(id, _)| *id)
+        .collect::<HashSet<_>>();
+    let mut by_media: BTreeMap<Option<u32>, Vec<Extraction>> = BTreeMap::new();
+    for frame in images {
+        if frame_time(frame).is_some() && chosen.contains(frame.artifact_id.as_str()) {
+            by_media
+                .entry(frame_media_order(&frame.artifact_id))
+                .or_default()
+                .push(frame.clone());
         }
     }
-    Ok(frame_ocr_succeeded)
+    for (media_order, frames) in by_media {
+        let Some(provider) = frame_ocr_provider(manifest, budget, media_order) else {
+            continue;
+        };
+        let mut succeeded = true;
+        for frame in &frames {
+            if budget.is_cancelled()? {
+                return Ok(());
+            }
+            succeeded &=
+                capture_frame_ocr(frame, staging, media_order, &provider, manifest, budget);
+        }
+        if succeeded {
+            manifest.capabilities.push(Capability {
+                name: media_capability_name(media_order, "frame-ocr"),
+                state: "succeeded".to_string(),
+                provider,
+                error: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `extraction-media-2-frame-0001` vient du média 2.
+fn frame_media_order(artifact_id: &str) -> Option<u32> {
+    artifact_id
+        .strip_prefix("extraction-media-")?
+        .split_once("-frame-")?
+        .0
+        .parse()
+        .ok()
 }
 
 fn frame_ocr_provider(
@@ -3478,12 +3769,9 @@ fn frame_ocr_provider(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn capture_frame_ocr(
-    frame_path: &Path,
-    destination: &Path,
-    frame_index: usize,
-    timestamp: f64,
+    frame: &Extraction,
+    staging: &Path,
     media_order: Option<u32>,
     provider: &Provider,
     manifest: &mut Manifest,
@@ -3491,39 +3779,43 @@ fn capture_frame_ocr(
 ) -> bool {
     let result = (|| -> Result<()> {
         let mut command = Command::new("tesseract");
-        command.args([frame_path, Path::new("stdout"), Path::new("tsv")]);
+        command.args([
+            staging.join(&frame.path).as_path(),
+            Path::new("stdout"),
+            Path::new("tsv"),
+        ]);
         let output = budget.output(&mut command)?;
         provider_succeeded("tesseract", &output)?;
         let (text, regions) = parse_tesseract_tsv(&output.stdout)?;
-        let output_path = destination.join(format!("frame-{frame_index:04}.ocr.txt"));
+        let (_, index) = frame
+            .artifact_id
+            .rsplit_once('-')
+            .context("parsing Frame identifier")?;
+        let path = Path::new(&frame.path)
+            .with_file_name(format!("frame-{index}.ocr.txt"))
+            .to_string_lossy()
+            .into_owned();
+        let output_path = staging.join(&path);
         budget.check_disk_capacity(
             u64::try_from(text.len()).context("converting OCR output size")?,
         )?;
         fs::write(&output_path, text)
             .with_context(|| format!("writing Frame OCR Extraction {}", output_path.display()))?;
-        let artifact_id = media_order.map_or_else(
-            || format!("extraction-frame-{frame_index:04}-ocr"),
-            |order| format!("extraction-media-{order}-frame-{frame_index:04}-ocr"),
-        );
-        let path = media_order.map_or_else(
-            || format!("extractions/frames/frame-{frame_index:04}.ocr.txt"),
-            |order| format!("extractions/media-{order}/frames/frame-{frame_index:04}.ocr.txt"),
-        );
         let mut extraction = extraction(
-            &artifact_id,
+            &format!("{}-ocr", frame.artifact_id),
             &path,
             "text/plain; charset=utf-8",
             &output_path,
             Some(Locator::FrameRegions {
-                timestamps_secs: vec![timestamp],
+                timestamps_secs: frame_time(frame).into_iter().collect(),
                 regions,
             }),
             provider.clone(),
             budget,
         )?;
-        if let Some(order) = media_order {
-            extraction.proof_artifact_id = format!("media-{order}");
-        }
+        extraction
+            .proof_artifact_id
+            .clone_from(&frame.proof_artifact_id);
         manifest.extractions.push(extraction);
         Ok(())
     })();
@@ -3538,6 +3830,17 @@ fn capture_frame_ocr(
             false
         }
     }
+}
+
+/// Vrai si une étape a échoué ou n'a pas pu être tentée. Une vidéo muette n'a
+/// rien à transcrire : il ne lui manque rien.
+fn has_missing_capability(manifest: &Manifest) -> bool {
+    manifest.capabilities.iter().any(|capability| {
+        !matches!(
+            capability.state.as_str(),
+            "succeeded" | NOT_APPLICABLE | UNCERTAIN
+        )
+    })
 }
 
 fn failed_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {
@@ -3623,9 +3926,9 @@ fn enforce_media_limits(
     if let Err(error) = result {
         manifest.extractions.retain(|extraction| {
             let affected = match capability.rsplit('-').next() {
-                Some("transcription") => {
-                    extraction.artifact_id == media_artifact_id(media_order, "transcription")
-                }
+                Some("transcription") => ["transcription", "uncertain-transcription"]
+                    .iter()
+                    .any(|kind| extraction.artifact_id == media_artifact_id(media_order, kind)),
                 Some("frames") => media_order.map_or_else(
                     || extraction.artifact_id.starts_with("extraction-frame-"),
                     |order| {
@@ -3737,8 +4040,13 @@ fn transcription_parameters(
     budget: &ResourceBudget<'_>,
 ) -> Result<Value> {
     let model_path = config.model_path();
+    if !model_path.exists() {
+        bail!(
+            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
+            model_path.display()
+        );
+    }
     Ok(json!({
-        "language": config.language,
         "threads": config.threads,
         "model": {
             "path": model_path,
@@ -4143,7 +4451,7 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
         let cursor = decode_knowledge_cursor(cursor)?;
         let lock = lock_knowledge_index_shared()?;
         let metadata = read_knowledge_metadata()?;
-        if cursor.version != 1
+        if cursor.version != 2
             || cursor.query != normalized_query
             || cursor.snapshot != metadata.snapshot
             || cursor.position > cursor.results.len()
@@ -4155,18 +4463,14 @@ fn search_knowledge(query: &str, cursor: Option<&str>, limit: usize) -> Result<(
         unlock_knowledge_index(&lock)?;
         return print_json(&page);
     }
-    let matches = find_knowledge(query)?;
+    let found = find_knowledge(query)?;
     print_json(&knowledge_page(
         KnowledgeCursor {
-            version: 1,
-            query: matches.normalized_query,
-            snapshot: matches.snapshot,
+            version: 2,
+            query: found.normalized_query,
+            snapshot: found.snapshot,
             position: 0,
-            results: matches
-                .candidates
-                .into_iter()
-                .map(|candidate| candidate.result)
-                .collect(),
+            results: found.matches.into_iter().map(|one| one.ranked).collect(),
         },
         limit,
     )?)
@@ -4213,6 +4517,16 @@ fn find_knowledge(query: &str) -> Result<KnowledgeMatches> {
             "knowledge Index has an unsupported format or analyzer",
         ));
     }
+    let matches = ranked_knowledge(query)?;
+    unlock_knowledge_index(&lock)?;
+    Ok(KnowledgeMatches {
+        normalized_query,
+        snapshot: metadata.snapshot,
+        matches,
+    })
+}
+
+fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
     let index = Index::open_in_dir(knowledge_index_path()?).map_err(|error| {
         structured_error(
             "index_unavailable",
@@ -4221,49 +4535,174 @@ fn find_knowledge(query: &str) -> Result<KnowledgeMatches> {
     })?;
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
-    let words = knowledge_words(query);
-    let ranked = knowledge_query(&fields, &words, &knowledge_tokens(query));
-    let reader = index
+    let stemmer = KnowledgeStemmer::default();
+    let words = knowledge_words(query, &stemmer);
+    let tokens = knowledge_tokens(query);
+    let searcher = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
-        .context("opening knowledge Index reader")?;
-    let searcher = reader.searcher();
+        .context("opening knowledge Index reader")?
+        .searcher();
     let result_limit =
         usize::try_from(searcher.num_docs()).context("counting knowledge Sources")?;
-    let hits = searcher
-        .search(&ranked, &TopDocs::with_limit(result_limit).order_by_score())
-        .map_err(|error| anyhow::anyhow!(error))
-        .context("searching knowledge Sources")?;
-    let mut candidates = hits
+    // Une recherche par mot : ses points classent la Source et expliquent sa place.
+    let points = |query: &dyn tantivy::query::Query| -> Result<HashMap<DocAddress, f64>> {
+        if result_limit == 0 {
+            return Ok(HashMap::new());
+        }
+        // Seul, `TopDocs` additionne les champs d'un `DisjunctionMaxQuery` au lieu de garder
+        // le meilleur. `Count` évite ce raccourci de tantivy.
+        let collector = (TopDocs::with_limit(result_limit).order_by_score(), Count);
+        Ok(searcher
+            .search(query, &collector)
+            .map_err(|error| anyhow::anyhow!(error))
+            .context("searching knowledge Sources")?
+            .0
+            .into_iter()
+            .map(|(points, address)| (address, f64::from(points)))
+            .collect())
+    };
+    let by_word = words
+        .iter()
+        .map(|word| points(&knowledge_word_query(&fields, word)))
+        .collect::<Result<Vec<_>>>()?;
+    let by_phrase = knowledge_phrase_query(&fields, &tokens)
+        .map(|query| points(&query))
+        .transpose()?
+        .unwrap_or_default();
+    let addresses = by_word
+        .iter()
+        .flat_map(HashMap::keys)
+        .copied()
+        .collect::<HashSet<_>>();
+    let mut matches = addresses
         .into_iter()
-        .map(|(score, address)| {
+        .map(|address| {
             let document: TantivyDocument = searcher
                 .doc(address)
                 .map_err(|error| anyhow::anyhow!(error))
                 .context("reading knowledge Search result")?;
-            Ok((score, knowledge_result_for(&document, &fields, &words)?))
+            let source: KnowledgeSource =
+                serde_json::from_str(&stored_search_string(&document, fields.source, "source")?)
+                    .context("parsing knowledge Source")?;
+            let word_points = by_word
+                .iter()
+                .map(|points| points.get(&address).copied())
+                .collect::<Vec<_>>();
+            let phrase = by_phrase.get(&address).copied();
+            let score = word_points.iter().flatten().sum::<f64>() + phrase.unwrap_or_default();
+            let why = explain(&source.texts, &words, &word_points, phrase, &stemmer);
+            let result = knowledge_result_for(source.candidates, &words, &stemmer)?;
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_possible_truncation,
+                reason = "l'app arrondit de même : mêmes égalités, donc même ordre"
+            )]
+            let score = score as f32;
+            Ok((
+                score,
+                source.captured_at,
+                KnowledgeMatch {
+                    ranked: RankedResult { result, why },
+                    published_at: source.published_at,
+                },
+            ))
         })
         .collect::<Result<Vec<_>>>()?;
-    candidates.sort_unstable_by(|(left_score, left), (right_score, right)| {
-        right_score
-            .total_cmp(left_score)
-            .then_with(|| knowledge_result_date(right).cmp(&knowledge_result_date(left)))
-            .then_with(|| {
-                left.result
-                    .reference
-                    .artifact_id
-                    .cmp(&right.result.reference.artifact_id)
+    // Une Source qui contient la moitié des mots passe toujours devant. Les autres
+    // suivent : un souvenir imprécis ne donne pas une page vide.
+    matches.sort_unstable_by(
+        |(left_score, left_date, left), (right_score, right_date, right)| {
+            left.ranked
+                .why
+                .fallback
+                .cmp(&right.ranked.why.fallback)
+                .then_with(|| right_score.total_cmp(left_score))
+                .then_with(|| right.published_at.cmp(&left.published_at))
+                .then_with(|| right_date.cmp(left_date))
+                .then_with(|| {
+                    left.ranked
+                        .result
+                        .reference
+                        .artifact_id
+                        .cmp(&right.ranked.result.reference.artifact_id)
+                })
+        },
+    );
+    Ok(matches.into_iter().map(|(_, _, one)| one).collect())
+}
+
+/// Dit où chaque mot de la Requête a été trouvé, d'après les points du classement.
+fn explain(
+    texts: &[(entries::Origin, String)],
+    words: &[KnowledgeWord],
+    points: &[Option<f64>],
+    phrase: Option<f64>,
+    stemmer: &KnowledgeStemmer,
+) -> Why {
+    let tokens = texts
+        .iter()
+        .flat_map(|(origin, text)| {
+            knowledge_raw_tokens(text)
+                .into_iter()
+                .map(|token| (*origin, stemmer.word(token)))
+        })
+        .collect::<Vec<_>>();
+    let mut matched = Vec::new();
+    let mut missing = Vec::new();
+    for (word, points) in words.iter().zip(points) {
+        let found = points.and_then(|points| {
+            let hits = tokens
+                .iter()
+                .filter_map(|(origin, token)| {
+                    Some((match_kind(*origin, word, token)?, *origin, token))
+                })
+                .collect::<Vec<_>>();
+            // `min_by_key` rend le premier : `texts` suit l'ordre d'`Origin`.
+            let (how, _, token) = hits.iter().min_by_key(|(how, _, _)| *how)?;
+            Some(WordMatch {
+                query: word.typed.clone(),
+                found: token.typed.clone(),
+                how: *how,
+                origins: hits
+                    .iter()
+                    .map(|(_, origin, _)| *origin)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+                points,
             })
-    });
-    unlock_knowledge_index(&lock)?;
-    Ok(KnowledgeMatches {
-        normalized_query,
-        snapshot: metadata.snapshot,
-        candidates: candidates
-            .into_iter()
-            .map(|(_, candidate)| candidate)
-            .collect(),
-    })
+        });
+        match found {
+            Some(found) => matched.push(found),
+            None => missing.push(word.typed.clone()),
+        }
+    }
+    Why {
+        fallback: matched.len() < words.len().div_ceil(2),
+        words: matched,
+        missing,
+        phrase: PhraseMatch {
+            found: phrase.is_some(),
+            points: phrase.unwrap_or_default(),
+        },
+    }
+}
+
+fn match_kind(
+    origin: entries::Origin,
+    word: &KnowledgeWord,
+    token: &KnowledgeWord,
+) -> Option<MatchKind> {
+    let is_same = word.exact == token.exact;
+    let is_close = word.french == token.french || word.english == token.english;
+    match origin {
+        entries::Origin::Terms => is_close.then_some(MatchKind::Related),
+        // Un nom ne se décline pas.
+        entries::Origin::Author => is_same.then_some(MatchKind::Exact),
+        _ if is_same => Some(MatchKind::Exact),
+        _ => is_close.then_some(MatchKind::Close),
+    }
 }
 
 fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<KnowledgePage> {
@@ -4288,20 +4727,9 @@ fn knowledge_page(mut cursor: KnowledgeCursor, limit: usize) -> Result<Knowledge
     })
 }
 
-fn knowledge_result_date(result: &KnowledgeCandidate) -> (Option<&str>, u64) {
-    (
-        result.remote_published_at.as_deref(),
-        result.capture_published_at,
-    )
-}
-
-/// Chaque mot ajoute au score sans être obligatoire, mais une Source doit en
-/// contenir au moins la moitié : une Requête hors sujet reste presque vide.
-fn knowledge_query(
-    fields: &KnowledgeFields,
-    words: &[KnowledgeWord],
-    tokens: &[String],
-) -> BooleanQuery {
+/// Meilleure correspondance d'un mot, parmi ses formes et les champs de l'Index. Un mot
+/// du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> BooleanQuery {
     let term = |field: Field, token: &str, boost: f32| -> Box<dyn tantivy::query::Query> {
         Box::new(BoostQuery::new(
             Box::new(TermQuery::new(
@@ -4311,48 +4739,44 @@ fn knowledge_query(
             boost,
         ))
     };
-    let clauses = words
-        .iter()
-        .map(|word| {
-            let query: Box<dyn tantivy::query::Query> = Box::new(DisjunctionMaxQuery::new(vec![
-                term(fields.text, &word.exact, KNOWLEDGE_EXACT_BOOST),
-                term(fields.text_french, &word.french, 1.0),
-                term(fields.text_english, &word.english, 1.0),
-                term(fields.terms_french, &word.french, KNOWLEDGE_TERMS_BOOST),
-                term(fields.terms_english, &word.english, KNOWLEDGE_TERMS_BOOST),
-            ]));
-            (Occur::Should, query)
-        })
-        .collect();
-    let matching = BooleanQuery::with_minimum_required_clauses(clauses, words.len().div_ceil(2));
-    let mut ranked: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
-        vec![(Occur::Must, Box::new(matching))];
-    // La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
-    if tokens.len() > 1 {
-        let phrase = PhraseQuery::new(
-            tokens
-                .iter()
-                .map(|token| Term::from_field_text(fields.text, token))
-                .collect(),
-        );
-        ranked.push((
-            Occur::Should,
-            Box::new(BoostQuery::new(Box::new(phrase), KNOWLEDGE_PHRASE_BOOST)),
-        ));
-    }
-    BooleanQuery::new(ranked)
+    let anywhere = DisjunctionMaxQuery::new(vec![
+        term(fields.text, &word.exact, KNOWLEDGE_EXACT_BOOST),
+        term(fields.text_french, &word.french, 1.0),
+        term(fields.text_english, &word.english, 1.0),
+        term(fields.terms_french, &word.french, KNOWLEDGE_TERMS_BOOST),
+        term(fields.terms_english, &word.english, KNOWLEDGE_TERMS_BOOST),
+        term(fields.people, &word.exact, KNOWLEDGE_PEOPLE_BOOST),
+        term(fields.screen_french, &word.french, KNOWLEDGE_SCREEN_BOOST),
+        term(fields.screen_english, &word.english, KNOWLEDGE_SCREEN_BOOST),
+    ]);
+    let title = DisjunctionMaxQuery::new(vec![
+        term(fields.title_french, &word.french, 1.0),
+        term(fields.title_english, &word.english, 1.0),
+    ]);
+    BooleanQuery::union(vec![Box::new(anywhere), Box::new(title)])
+}
+
+/// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
+fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> Option<BoostQuery> {
+    (tokens.len() > 1).then(|| {
+        BoostQuery::new(
+            Box::new(PhraseQuery::new(
+                tokens
+                    .iter()
+                    .map(|token| Term::from_field_text(fields.text, token))
+                    .collect(),
+            )),
+            KNOWLEDGE_PHRASE_BOOST,
+        )
+    })
 }
 
 /// Mots utiles d'une Requête. Une Requête faite seulement de mots vides les garde.
-fn knowledge_words(query: &str) -> Vec<KnowledgeWord> {
+fn knowledge_words(query: &str, stemmer: &KnowledgeStemmer) -> Vec<KnowledgeWord> {
     let words = || {
         knowledge_raw_tokens(query)
             .into_iter()
-            .map(|token| KnowledgeWord {
-                exact: fold_accents(&token),
-                french: knowledge_stem(&token, Language::French),
-                english: knowledge_stem(&token, Language::English),
-            })
+            .map(|token| stemmer.word(token))
     };
     let useful = words()
         .filter(|word| !KNOWLEDGE_STOP_WORDS.contains(&word.exact.as_str()))
@@ -4364,16 +4788,37 @@ fn knowledge_words(query: &str) -> Vec<KnowledgeWord> {
     }
 }
 
-/// Racine d'un mot, sans accent. Les règles françaises lisent les accents : la
-/// racine se calcule donc avant de les retirer.
-fn knowledge_stem(token: &str, language: Language) -> String {
-    let mut analyzer = TextAnalyzer::builder(RawTokenizer::default())
-        .filter(Stemmer::new(language))
-        .build();
-    let mut stream = analyzer.token_stream(token);
-    let mut stem = token.to_string();
-    stream.process(&mut |token| stem.clone_from(&token.text));
-    fold_accents(&stem)
+/// Racines déjà calculées : un mot revient des centaines de fois dans la bibliothèque.
+#[derive(Default)]
+struct KnowledgeStemmer(RefCell<HashMap<(String, Language), String>>);
+
+impl KnowledgeStemmer {
+    fn word(&self, token: String) -> KnowledgeWord {
+        KnowledgeWord {
+            exact: fold_accents(&token),
+            french: self.stem(&token, Language::French),
+            english: self.stem(&token, Language::English),
+            typed: token,
+        }
+    }
+
+    /// Racine d'un mot, sans accent. Les règles françaises lisent les accents : la
+    /// racine se calcule donc avant de les retirer.
+    fn stem(&self, token: &str, language: Language) -> String {
+        self.0
+            .borrow_mut()
+            .entry((token.to_string(), language))
+            .or_insert_with(|| {
+                let mut analyzer = TextAnalyzer::builder(RawTokenizer::default())
+                    .filter(Stemmer::new(language))
+                    .build();
+                let mut stream = analyzer.token_stream(token);
+                let mut stem = token.to_string();
+                stream.process(&mut |token| stem.clone_from(&token.text));
+                fold_accents(&stem)
+            })
+            .clone()
+    }
 }
 
 fn fold_accents(value: &str) -> String {
@@ -4739,10 +5184,6 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),
-                remote_published_at: manifest
-                    .remote_provenance
-                    .as_ref()
-                    .and_then(|remote| remote.published_at.clone()),
                 capture_published_at: manifest.published_at,
             });
         }
@@ -4762,10 +5203,19 @@ fn knowledge_artifact_path(capture_dir: &Path, artifact_path: &str) -> Result<Pa
     Ok(capture_dir.join(relative))
 }
 
+fn is_described(statements: &[KnowledgeStatement]) -> bool {
+    statements
+        .iter()
+        .any(|statement| statement.id == DESCRIPTION_ID)
+}
+
+/// La Fiche la plus récente de chaque État observé. Une Fiche locale, publiée en
+/// attendant le modèle, ne remplace jamais une Fiche décrite.
 fn active_knowledge_cards(mut records: Vec<KnowledgeCardRecord>) -> Vec<KnowledgeCardRecord> {
     records.sort_unstable_by(|left, right| {
         left.supersession_key
             .cmp(&right.supersession_key)
+            .then_with(|| is_described(&left.statements).cmp(&is_described(&right.statements)))
             .then_with(|| left.derivative.created_at.cmp(&right.derivative.created_at))
             .then_with(|| {
                 left.derivative
@@ -4794,9 +5244,12 @@ fn knowledge_source_identity(manifest: &Manifest) -> String {
 
 fn knowledge_supersession_key(manifest: &Manifest, source_identity: &str) -> Result<String> {
     let mut proof_hashes = if knowledge_social_identity(manifest).is_some() {
+        // La légende est une preuve de contenu ; la transcription et l'OCR
+        // dépendent du Provider et ne créent pas un nouvel État observé.
         manifest
             .extractions
             .iter()
+            .filter(|extraction| extraction.artifact_id == "extraction-caption")
             .map(|extraction| extraction.sha256.clone())
             .collect()
     } else {
@@ -4832,10 +5285,15 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
             "text_english",
             "terms_french",
             "terms_english",
+            "title_french",
+            "title_english",
+            "people",
+            "screen_french",
+            "screen_english",
         ] {
             schema_builder.add_text_field(name, text_options.clone());
         }
-        schema_builder.add_text_field("results", STORED);
+        schema_builder.add_text_field("source", STORED);
         let schema = schema_builder.build();
         let fields = knowledge_fields(&schema)?;
         let index = Index::create_in_dir(&temporary, schema)
@@ -4855,8 +5313,16 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
                 .or_default()
                 .push(record);
         }
-        for mut cards in sources.into_values() {
-            let Some(document) = knowledge_document(&fields, &mut cards)? else {
+        let entries = entries::entries()?
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry))
+            .collect::<HashMap<_, _>>();
+        let stemmer = KnowledgeStemmer::default();
+        for (identity, mut cards) in sources {
+            let entry = entries
+                .get(&entries::entry_id(identity))
+                .context("knowledge Source has no Library Entry")?;
+            let Some(document) = knowledge_document(&fields, &mut cards, entry, &stemmer)? else {
                 continue;
             };
             writer
@@ -4900,47 +5366,85 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
     result
 }
 
-/// Document d'une Source : le texte de ses Fiches actives sous chaque forme
-/// comparée, et ses Énoncés candidats.
+/// Document d'une Source. Ses mots viennent de son Entrée, que l'app compare aussi :
+/// les deux recherches lisent le même texte.
 fn knowledge_document(
     fields: &KnowledgeFields,
     cards: &mut [&KnowledgeCardRecord],
+    entry: &entries::Entry,
+    stemmer: &KnowledgeStemmer,
 ) -> Result<Option<TantivyDocument>> {
     // La Fiche la plus récente d'abord : elle gagne à égalité de mots.
     cards.sort_by_key(|card| std::cmp::Reverse(card.derivative.created_at));
-    let candidates = knowledge_candidates(cards);
+    let mut candidates = knowledge_candidates(cards);
+    candidates.extend(
+        entry
+            .note
+            .as_ref()
+            .zip(cards.first())
+            .map(|(note, card)| knowledge_candidate(card, NOTE_ID, NOTE_ID, note)),
+    );
     if candidates.is_empty() {
         return Ok(None);
     }
-    let content = candidates
-        .iter()
-        .map(|candidate| knowledge_statement_content(&candidate.result.text))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let search_terms = cards
-        .iter()
-        .flat_map(|card| card.search_terms.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut texts = entry.texts();
+    let joined = |selects: &dyn Fn(entries::Origin) -> bool| {
+        texts
+            .iter()
+            .filter(|(origin, _)| selects(*origin))
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let content = joined(&|origin| {
+        !matches!(
+            origin,
+            entries::Origin::Screen
+                | entries::Origin::UncertainTranscript
+                | entries::Origin::Author
+                | entries::Origin::Terms
+        )
+    });
+    // Lus avec des erreurs : ils comptent moins.
+    let screen = joined(&|origin| {
+        matches!(
+            origin,
+            entries::Origin::Screen | entries::Origin::UncertainTranscript
+        )
+    });
+    let title = joined(&|origin| origin == entries::Origin::Title);
+    let people = joined(&|origin| origin == entries::Origin::Author);
+    let search_terms = joined(&|origin| origin == entries::Origin::Terms);
     let stems = |value: &str, language: Language| {
         knowledge_raw_tokens(value)
             .iter()
-            .map(|token| knowledge_stem(token, language))
+            .map(|token| stemmer.stem(token, language))
             .collect::<Vec<_>>()
             .join(" ")
     };
+    texts.sort_by_key(|(origin, _)| *origin);
     Ok(Some(doc!(
         fields.text => knowledge_tokens(&content).join(" "),
         fields.text_french => stems(&content, Language::French),
         fields.text_english => stems(&content, Language::English),
         fields.terms_french => stems(&search_terms, Language::French),
         fields.terms_english => stems(&search_terms, Language::English),
-        fields.results => serde_json::to_string(&candidates)
-            .context("serializing knowledge Results")?,
+        fields.title_french => stems(&title, Language::French),
+        fields.title_english => stems(&title, Language::English),
+        fields.people => knowledge_tokens(&people).join(" "),
+        fields.screen_french => stems(&screen, Language::French),
+        fields.screen_english => stems(&screen, Language::English),
+        fields.source => serde_json::to_string(&KnowledgeSource {
+            published_at: entry.published_at.clone(),
+            captured_at: entry.captured_at,
+            candidates,
+            texts,
+        })
+        .context("serializing knowledge Source")?,
     )))
 }
 
-fn knowledge_candidates(cards: &[&KnowledgeCardRecord]) -> Vec<KnowledgeCandidate> {
+fn knowledge_candidates(cards: &[&KnowledgeCardRecord]) -> Vec<KnowledgeResult> {
     cards
         .iter()
         .flat_map(|card| {
@@ -4952,20 +5456,27 @@ fn knowledge_candidates(cards: &[&KnowledgeCardRecord]) -> Vec<KnowledgeCandidat
             !is_metadata_only_statement(&statement.text)
                 && !knowledge_tokens(&statement.text).is_empty()
         })
-        .map(|(card, statement)| KnowledgeCandidate {
-            result: KnowledgeResult {
-                text: statement.text.clone(),
-                kind: statement.kind.clone(),
-                reference: card.derivative.reference.clone(),
-                statement_id: statement.id.clone(),
-                source: KnowledgeSourceSummary {
-                    locator: card.source_locator.clone(),
-                },
-            },
-            remote_published_at: card.remote_published_at.clone(),
-            capture_published_at: card.capture_published_at,
+        .map(|(card, statement)| {
+            knowledge_candidate(card, &statement.id, &statement.kind, &statement.text)
         })
         .collect()
+}
+
+fn knowledge_candidate(
+    card: &KnowledgeCardRecord,
+    id: &str,
+    kind: &str,
+    text: &str,
+) -> KnowledgeResult {
+    KnowledgeResult {
+        text: text.to_string(),
+        kind: kind.to_string(),
+        reference: card.derivative.reference.clone(),
+        statement_id: id.to_string(),
+        source: KnowledgeSourceSummary {
+            locator: card.source_locator.clone(),
+        },
+    }
 }
 
 fn knowledge_statement_content(text: &str) -> &str {
@@ -5017,40 +5528,47 @@ fn knowledge_fields(schema: &Schema) -> Result<KnowledgeFields> {
         text_english: field("text_english")?,
         terms_french: field("terms_french")?,
         terms_english: field("terms_english")?,
-        results: field("results")?,
+        title_french: field("title_french")?,
+        title_english: field("title_english")?,
+        people: field("people")?,
+        screen_french: field("screen_french")?,
+        screen_english: field("screen_english")?,
+        source: field("source")?,
     })
 }
 
 /// Choisit l'Énoncé de la Source qui contient le plus de mots de la Requête. À
 /// égalité, le premier Énoncé de la Fiche la plus récente.
 fn knowledge_result_for(
-    document: &TantivyDocument,
-    fields: &KnowledgeFields,
+    candidates: Vec<KnowledgeResult>,
     words: &[KnowledgeWord],
-) -> Result<KnowledgeCandidate> {
-    let candidates: Vec<KnowledgeCandidate> =
-        serde_json::from_str(&stored_search_string(document, fields.results, "results")?)
-            .context("parsing knowledge Results")?;
+    stemmer: &KnowledgeStemmer,
+) -> Result<KnowledgeResult> {
     candidates
         .into_iter()
         .rev()
-        .max_by_key(|candidate| knowledge_word_matches(&candidate.result.text, words))
+        .max_by_key(|candidate| knowledge_word_matches(&candidate.text, words, stemmer))
         .context("knowledge Source has no Result")
 }
 
-fn knowledge_word_matches(text: &str, words: &[KnowledgeWord]) -> usize {
-    let tokens = knowledge_raw_tokens(knowledge_statement_content(text));
-    let found = |matches: &dyn Fn(&KnowledgeWord, &str) -> bool| {
+fn knowledge_word_matches(
+    text: &str,
+    words: &[KnowledgeWord],
+    stemmer: &KnowledgeStemmer,
+) -> usize {
+    let tokens = knowledge_raw_tokens(knowledge_statement_content(text))
+        .into_iter()
+        .map(|token| stemmer.word(token))
+        .collect::<Vec<_>>();
+    let found = |matches: &dyn Fn(&KnowledgeWord, &KnowledgeWord) -> bool| {
         words
             .iter()
             .filter(|word| tokens.iter().any(|token| matches(word, token)))
             .count()
     };
-    let exact = found(&|word, token| fold_accents(token) == word.exact);
+    let exact = found(&|word, token| word.exact == token.exact);
     let close = found(&|word, token| {
-        fold_accents(token) == word.exact
-            || knowledge_stem(token, Language::French) == word.french
-            || knowledge_stem(token, Language::English) == word.english
+        word.exact == token.exact || word.french == token.french || word.english == token.english
     });
     // Un mot proche compte, un mot exact départage.
     close
@@ -5062,7 +5580,6 @@ fn read_knowledge_metadata() -> Result<KnowledgeIndexMetadata> {
     read_json(&knowledge_metadata_path()?).context("reading knowledge Index metadata")
 }
 
-#[allow(dead_code)]
 fn record_knowledge_degradation(error: &anyhow::Error) {
     let result = (|| -> Result<()> {
         let directory = repository_dir()?;
@@ -5514,7 +6031,7 @@ fn policy_for(value: &str) -> Result<Policy> {
     let mut allowed_providers = vec![
         "ffmpeg".to_string(),
         "ffprobe".to_string(),
-        "whisper-cli".to_string(),
+        transcribe::PROVIDER.to_string(),
         "pdftotext".to_string(),
         "pdfinfo".to_string(),
         "tesseract".to_string(),
@@ -5572,7 +6089,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const LOCAL_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -5581,7 +6098,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     const WEB_PROVIDERS: &[&str] = &[
         "ffmpeg",
         "ffprobe",
-        "whisper-cli",
+        transcribe::PROVIDER,
         "pdftotext",
         "pdfinfo",
         "tesseract",
@@ -5604,6 +6121,16 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "reuse" | "create" | "fail"
     ) {
         bail!("invalid Policy duplicate_mode");
+    }
+    if snapshot
+        .allowed_providers
+        .iter()
+        .any(|provider| provider == REPLACED_TRANSCRIBER)
+    {
+        bail!(
+            "Provider `{REPLACED_TRANSCRIBER}` is no longer used: allow `{}` instead",
+            transcribe::PROVIDER
+        );
     }
     let limits = &snapshot.limits;
     if limits.depth_limit == 0
@@ -5791,7 +6318,9 @@ fn append_job_event(job_id: &str, event: &str) -> Result<()> {
     )
 }
 
+/// La version la plus récente : une réextraction remplace les précédentes.
 fn find_capture_by_source_hash(source_hash: &str) -> Result<Option<String>> {
+    let mut latest: Option<(u64, String)> = None;
     for entry in fs::read_dir(captures_dir()?).context("listing Captures")? {
         let entry = entry.context("reading Capture directory entry")?;
         if !entry
@@ -5806,11 +6335,15 @@ fn find_capture_by_source_hash(source_hash: &str) -> Result<Option<String>> {
             continue;
         }
         let manifest: Manifest = read_json(&manifest_path)?;
-        if manifest.source.sha256 == source_hash {
-            return Ok(Some(manifest.capture_id));
+        if manifest.source.sha256 == source_hash
+            && latest
+                .as_ref()
+                .is_none_or(|(version, _)| manifest.capture_version > *version)
+        {
+            latest = Some((manifest.capture_version, manifest.capture_id));
         }
     }
-    Ok(None)
+    Ok(latest.map(|(_, capture_id)| capture_id))
 }
 
 fn next_capture_version(source_hash: &str) -> Result<u64> {

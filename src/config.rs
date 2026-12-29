@@ -8,19 +8,21 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::model;
+
+/// Modèles de Whisper, que Scriptor écrivait dans la configuration avant Parakeet.
+const WHISPER_MODELS: [&str; 5] = ["tiny", "base", "small", "medium", "large"];
+
 /// Configuration de `scriptor`, chargée depuis `config.toml` avec application de
 /// défauts pour tout champ absent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// Nom du Modèle whisper utilisé pour la transcription (ex. `small`).
+    /// Nom du Modèle de transcription.
     #[serde(default = "default_model")]
     pub model: String,
     /// Dossier dans lequel `scriptor` cherche les fichiers de Modèle.
     #[serde(default = "default_models_dir")]
     pub models_dir: PathBuf,
-    /// Langue de transcription (`auto` pour la détection automatique).
-    #[serde(default = "default_language")]
-    pub language: String,
     /// Nombre de threads utilisés par la transcription.
     #[serde(default = "default_threads")]
     pub threads: usize,
@@ -71,7 +73,6 @@ impl Default for Config {
         Self {
             model: default_model(),
             models_dir: default_models_dir(),
-            language: default_language(),
             threads: default_threads(),
             frame_interval_secs: default_frame_interval_secs(),
             frame_scene_threshold: default_frame_scene_threshold(),
@@ -105,6 +106,11 @@ impl Config {
         self.models_dir.join(format!("ggml-{}.bin", self.model))
     }
 
+    /// Où ranger le Modèle publié, quel que soit celui de la configuration.
+    pub fn published_model_path(&self) -> PathBuf {
+        self.models_dir.join(format!("ggml-{}.bin", model::NAME))
+    }
+
     /// Implémentation testable de [`Config::load`], paramétrée par le chemin du
     /// fichier de configuration (évite de dépendre de `~/.config` réel en test).
     fn load_from_path(path: &Path) -> Result<Self> {
@@ -117,8 +123,21 @@ impl Config {
 
         let content = fs::read_to_string(path)
             .with_context(|| format!("reading configuration file {}", path.display()))?;
-        let config: Self = toml::from_str(&content)
+        let mut config: Self = toml::from_str(&content)
             .with_context(|| format!("parsing configuration file {}", path.display()))?;
+        if WHISPER_MODELS
+            .iter()
+            .any(|name| config.model.split(['.', '-']).next() == Some(name))
+        {
+            eprintln!(
+                "Le Modèle `{}` de Whisper n'est plus utilisé : {} le remplace. Mets `model = \"{}\"` dans {}.",
+                config.model,
+                model::NAME,
+                model::NAME,
+                path.display()
+            );
+            config.model = default_model();
+        }
         Ok(config)
     }
 
@@ -146,7 +165,7 @@ fn config_file_path() -> Result<PathBuf> {
 }
 
 fn default_model() -> String {
-    "small".to_string()
+    model::NAME.to_string()
 }
 
 fn default_models_dir() -> PathBuf {
@@ -154,10 +173,6 @@ fn default_models_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("scriptor")
         .join("models")
-}
-
-fn default_language() -> String {
-    "auto".to_string()
 }
 
 fn default_threads() -> usize {
@@ -193,8 +208,7 @@ mod tests {
 
     use super::{
         Config, default_frame_dedup_window_secs, default_frame_interval_secs,
-        default_frame_scene_threshold, default_language, default_model, default_models_dir,
-        default_threads,
+        default_frame_scene_threshold, default_model, default_models_dir, default_threads,
     };
 
     #[test]
@@ -206,7 +220,6 @@ mod tests {
 
         assert_eq!(config.model, default_model());
         assert_eq!(config.models_dir, default_models_dir());
-        assert_eq!(config.language, default_language());
         assert_eq!(config.threads, default_threads());
         assert_eq!(config.frame_interval_secs, default_frame_interval_secs());
         assert!(
@@ -240,15 +253,33 @@ mod tests {
         let path = temp.path().join("scriptor").join("config.toml");
         std::fs::create_dir_all(path.parent().expect("path has a parent"))
             .expect("creating parent directory");
-        std::fs::write(&path, "model = \"medium\"\nthreads = 4\n")
+        std::fs::write(&path, "model = \"parakeet-autre\"\nthreads = 4\n")
             .expect("writing partial configuration file");
 
         let config = Config::load_from_path(&path).expect("loading should succeed");
 
-        assert_eq!(config.model, "medium");
+        assert_eq!(config.model, "parakeet-autre");
         assert_eq!(config.threads, 4);
         assert_eq!(config.models_dir, default_models_dir());
-        assert_eq!(config.language, default_language());
+    }
+
+    #[test]
+    fn an_old_whisper_model_is_replaced_and_other_settings_are_kept() {
+        let temp = assert_fs::TempDir::new().expect("temporary directory");
+        let path = temp.path().join("config.toml");
+        for name in ["small", "medium.en", "large-v3-turbo-q5_0"] {
+            let old = format!("model = \"{name}\"\nlanguage = \"auto\"\nthreads = 4\n");
+            std::fs::write(&path, &old).expect("writing old configuration file");
+
+            let config = Config::load_from_path(&path).expect("loading should succeed");
+
+            assert_eq!(config.model, default_model());
+            assert_eq!(config.threads, 4);
+            assert_eq!(
+                std::fs::read_to_string(&path).expect("reading configuration file"),
+                old
+            );
+        }
     }
 
     #[test]
