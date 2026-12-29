@@ -256,12 +256,20 @@ const readTogether = async (relay, messages) => {
   return { read, unreadable, interrupted: null };
 };
 
+// Le relais a effacé des messages restés trop longtemps sans être lus : le PC renvoie tout.
+const askAgain = async (expiredAt) => {
+  if (!expiredAt || expiredAt === (await get('meta', 'expired_at'))) return;
+  await queue({ type: 'resync' }, undefined, ['meta'], (store) => store('meta').put(expiredAt, 'expired_at'));
+  await flush();
+};
+
 // Reçoit tout ce qui attend. Rend `true` si la copie locale a changé.
 const receive = (relay, progress, wait, signal, advanced) =>
   navigator.locks.request('scriptor-inbox', { signal }, async () => {
     let moved = false;
     for (;;) {
-      const messages = await relay.list(progress.after, wait, signal);
+      const { messages, expired_at: expiredAt } = await relay.list(progress.after, wait, signal);
+      await askAgain(expiredAt);
       if (!messages.length) return moved;
       for (let start = 0; start < messages.length; start += TOGETHER) {
         const { read, unreadable, interrupted } = await readTogether(relay, messages.slice(start, start + TOGETHER));

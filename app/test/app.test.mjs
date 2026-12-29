@@ -354,6 +354,15 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.locator('.sends a.row', { hasText: 'une seule métrique' }).click();
     await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
 
+    // Messages effacés faute d'avoir été lus : le téléphone redemande tout, une seule fois.
+    if (relay.expire) {
+      relay.expire();
+      await page.reload();
+      assert.equal((await relay.next()).type, 'resync');
+      await page.reload();
+      await assert.rejects(relay.next(), /Aucun message/);
+    }
+
     // Une fiche retirée sur le PC disparaît, un téléphone révoqué le dit.
     await relay.send('phone-1', { type: 'library', record_ids: entries.slice(1).map(({ id }) => id), updated_at: date() });
     await page.getByText('Fiche introuvable').waitFor();
