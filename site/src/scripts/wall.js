@@ -8,6 +8,7 @@ const hero = story.querySelector('.hero');
 const form = story.querySelector('form');
 const input = form.querySelector('input');
 const title = story.querySelector('[data-title]');
+const asked = story.querySelector('[data-asked]');
 const answer = story.querySelector('[data-answer]');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const START = { title: title.textContent, answer: answer.textContent };
@@ -41,6 +42,7 @@ const ask = () => {
   if (!query) {
     title.textContent = START.title;
     answer.textContent = START.answer;
+    asked.textContent = 'courbe jaune';
     show(FIRST);
     keep(FIRST, 'courbe jaune');
     return;
@@ -54,7 +56,10 @@ const ask = () => {
   } else {
     answer.textContent = 'Rien ne s’allume. Le mur d’essai n’a que 24 souvenirs : décris une image, un mot entendu, une couleur.';
   }
-  if (found) keep(found.entry.id, query);
+  if (found) {
+    asked.textContent = query;
+    keep(found.entry.id, query);
+  }
   show(found?.entry.id ?? null);
 };
 
