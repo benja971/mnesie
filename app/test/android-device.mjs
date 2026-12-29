@@ -289,6 +289,7 @@ try {
   await page.locator('.row').first().click();
   await screenshot('7-fiche-hors-ligne');
   await relay.up();
+  assert.doesNotMatch(shell('logcat -d chromium:I *:S'), /Refused to load/, "l'app a le droit de charger toutes ses images");
   console.log('Tout passe.');
 } catch (error) {
   await screenshot('echec');

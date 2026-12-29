@@ -21,12 +21,12 @@ export const listenToSwipes = (canSwipe, start) => {
     return (last.x - first.x) / Math.max(1, last.time - first.time);
   };
 
-  document.addEventListener('pointerdown', ({ isPrimary, pointerType, pointerId, target, clientX: x, clientY: y }) => {
+  document.addEventListener('pointerdown', ({ isPrimary, pointerType, pointerId, target, clientX: x, clientY: y, timeStamp: time }) => {
     if (!isPrimary || pointerType !== 'touch') return;
     touch = null;
     if (x < EDGE || x > innerWidth - EDGE) return;
     if (!target.closest('.shell') || target.closest(EXCLUDED) || !canSwipe()) return;
-    touch = { id: pointerId, x, y, points: [], swipe: null };
+    touch = { id: pointerId, x, y, points: [{ x, time }], swipe: null };
   });
 
   document.addEventListener('pointermove', ({ pointerId, clientX: x, clientY: y, timeStamp: time }) => {
@@ -38,9 +38,11 @@ export const listenToSwipes = (canSwipe, start) => {
         touch = null;
         return;
       }
-      touch.swipe = start(x < touch.x ? 1 : -1);
-      // La page part de sa place, sans sauter jusqu'au doigt.
-      touch.x = x;
+      const step = x < touch.x ? 1 : -1;
+      touch.swipe = start(step);
+      // La page part de sa place, sans sauter. Un téléphone lent regroupe les mouvements : le
+      // premier peut déjà avoir traversé l'écran, et ce chemin compte.
+      touch.x -= step * START;
     }
     touch.points.push({ x, time });
     touch.swipe.move(x - touch.x);

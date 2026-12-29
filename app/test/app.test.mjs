@@ -420,6 +420,12 @@ test('le téléphone : glisser de côté change de page', async () => {
     await finger.cancel();
     await isOn('#/inspirations', 'Inspirations');
 
+    // Un téléphone lent regroupe tout le geste en un seul mouvement : la page change quand même.
+    await finger.swipe([right, 600], [left, 600], 1);
+    await isOn('#/envois', 'Envois');
+    await finger.swipe([left, 600], [right, 600], 1);
+    await isOn('#/inspirations', 'Inspirations');
+
     // Les bords sont au geste retour d'Android, les puces défilent, la liste aussi.
     await finger.swipe([5, 600], [right, 600]);
     await isOn('#/inspirations', 'Inspirations');
