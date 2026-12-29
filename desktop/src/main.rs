@@ -1,10 +1,12 @@
 //! Fenêtre de Scriptor sur le PC.
 //!
 //! Elle affiche l'app servie par `scriptor serve`, sans navigateur ni copie des écrans.
-//! GTK garantit une seule instance : relancer Scriptor ramène la fenêtre ouverte.
+//! GTK garantit une seule instance : relancer Scriptor ramène la fenêtre ouverte, et
+//! `--search` ouvre ou referme la petite fenêtre de recherche.
 
 mod environment;
 mod link;
+mod search;
 mod size;
 mod waiting;
 mod window;
@@ -23,12 +25,14 @@ const APP_ID: &str = "dev.niddam.scriptor";
 const LOG_DOMAIN: &str = "scriptor-desktop";
 /// Port par défaut de `scriptor serve`.
 const DEFAULT_PORT: u16 = 8420;
+const SEARCH: &str = "search";
 
 fn main() -> glib::ExitCode {
     // Sous X11, la fenêtre prend ce nom ; sous Wayland, celui de l'application.
     glib::set_prgname(Some(APP_ID));
     let app = gtk::Application::builder().application_id(APP_ID).build();
     let port = Rc::new(Cell::new(DEFAULT_PORT));
+    let starts_with_search = Rc::new(Cell::new(false));
     app.add_main_option(
         "port",
         glib::Char::from(0),
@@ -37,10 +41,30 @@ fn main() -> glib::ExitCode {
         "Port de `scriptor serve` sur ce PC",
         Some("PORT"),
     );
+    app.add_main_option(
+        "search",
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Ouvre ou referme la recherche, seule dans une petite fenêtre",
+        None,
+    );
     app.connect_handle_local_options(glib::clone!(
         #[strong]
         port,
-        move |_, options| {
+        #[strong]
+        starts_with_search,
+        move |app, options| {
+            if options.contains("search") {
+                if let Err(error) = app.register(gio::Cancellable::NONE) {
+                    return refuse(&error.to_string());
+                }
+                if app.is_remote() {
+                    app.activate_action(SEARCH, None);
+                    return ControlFlow::Break(glib::ExitCode::SUCCESS);
+                }
+                starts_with_search.set(true);
+            }
             match options.lookup::<i32>("port") {
                 Ok(None) => ControlFlow::Continue(()),
                 Ok(Some(asked)) => u16::try_from(asked).map_or_else(
@@ -54,21 +78,37 @@ fn main() -> glib::ExitCode {
             }
         }
     ));
-    app.connect_startup(|app| {
-        gtk::Window::set_default_icon_name(APP_ID);
-        window::apply_theme();
-        window::set_shortcuts(app);
-    });
+    app.connect_startup(glib::clone!(
+        #[strong]
+        port,
+        move |app| {
+            gtk::Window::set_default_icon_name(APP_ID);
+            window::ensure_text_size();
+            window::apply_theme();
+            window::set_shortcuts(app);
+            let port = Rc::clone(&port);
+            app.add_action_entries([
+                gio::ActionEntry::builder(SEARCH)
+                    .activate(move |app: &gtk::Application, _, _| search::toggle(app, port.get()))
+                    .build(),
+                gio::ActionEntry::builder("quit")
+                    .activate(|app: &gtk::Application, _, _| window::quit(app))
+                    .build(),
+            ]);
+        }
+    ));
     app.connect_activate(move |app| {
-        app.active_window()
-            .unwrap_or_else(|| window::build(app, port.get()))
-            .present();
+        if starts_with_search.take() {
+            search::toggle(app, port.get());
+        } else {
+            window::present(app, port.get());
+        }
     });
     app.run()
 }
 
 fn refuse(reason: &str) -> ControlFlow<glib::ExitCode> {
-    glib::g_warning!(LOG_DOMAIN, "option --port : {reason}");
+    glib::g_warning!(LOG_DOMAIN, "option refusée : {reason}");
     ControlFlow::Break(glib::ExitCode::FAILURE)
 }
 

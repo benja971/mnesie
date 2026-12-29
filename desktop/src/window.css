@@ -19,3 +19,14 @@ headerbar {
 .waiting-detail {
   color: #8a8f98;
 }
+
+/* La recherche dessine elle-même ses bords arrondis. */
+window#search {
+  background: none;
+  box-shadow: none;
+}
+
+window#search > stack {
+  border-radius: 12px;
+  background: #131415;
+}
