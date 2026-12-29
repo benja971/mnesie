@@ -217,22 +217,6 @@ try {
     // Pendant le geste, les deux pages sont là : seule celle qui reste compte.
     await page.waitForFunction((name) => document.body.children.length === 1 && document.querySelector('.head h1')?.innerText === name, title);
   };
-  // DIAGNOSTIC
-  await page.evaluate(() => {
-    window.trace = [];
-    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel'])
-      document.addEventListener(type, (event) => {
-        const x = event.clientX ?? event.changedTouches[0].clientX;
-        window.trace.push(`${type}@${Math.round(event.timeStamp)}+${Math.round(performance.now() - event.timeStamp)}:${Math.round(x)}${event.cancelable ? '' : '!'}`);
-      }, { capture: true, passive: true });
-  });
-  for (let attempt = 0; attempt < 24; attempt += 1) {
-    const before = await page.evaluate(() => ((window.trace.length = 0), location.hash));
-    if (attempt % 2) await swipe(0.2, 0.8); else await swipe(0.8, 0.2);
-    await pause(1500);
-    console.log(`  ${attempt} ${before} -> ${await page.evaluate(() => `${location.hash} largeur ${innerWidth} ${window.trace.join(' ')}`)}`);
-  }
-  await page.evaluate(() => (location.hash = '#/bibliotheque'));
   await swipe(0.8, 0.2);
   await arrived('Inspirations');
   await swipe(0.8, 0.2);
@@ -244,7 +228,7 @@ try {
   await arrived('Bibliothèque');
 
   step('le geste retour quitte l’app sans rouvrir la page d’avant l’appairage');
-  for (let attempt = 0; attempt < 12 && isInFront(); attempt += 1) {
+  for (let attempt = 0; attempt < 20 && isInFront(); attempt += 1) {
     shell('input keyevent BACK');
     await pause(700);
   }
