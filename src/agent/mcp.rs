@@ -17,7 +17,7 @@ const MAX_SEARCH_LIMIT: usize = 20;
 const READ_LENGTH: usize = 20_000;
 
 const INSTRUCTIONS: &str = "\
-Scriptor is the user's local library of saved posts: Instagram reels and carousels, \
+Scriptor is the user's local library of saved posts: Instagram reels, carousels and profiles, \
 LinkedIn posts, web pages, videos and documents. Use it when the user asks to find, recall \
 or compare something they saved, such as a reel about a tool, an interface or a method.
 

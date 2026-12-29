@@ -24,7 +24,7 @@ const server = createServer(async (request, response) => {
 const url = `http://localhost:${server.address().port}`;
 
 const QUERIES = {
-  'courbe violette': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
+  'courbe jaune': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
   'la recette de crêpes': 'crepe', 'nageur eau turquoise': 'mer', 'trouver un bug avec git': 'terminal', 'photo des étoiles': 'etoiles',
   'prix d’un logo': 'tarifs', 'réunion imprimeur': 'carnet', 'réparer mon vélo': 'velo', 'mal dormir': 'lune', 'plante dans un verre': 'bouture',
   'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'planche en bois': 'bois', 'trois jours à lisbonne': 'lisbonne',
@@ -87,16 +87,29 @@ const checks = {
       assert.deepEqual(seen, [name]);
     }
   },
+  'le menu Partager s’ouvre dans l’écran du téléphone': async () => {
+    for (const viewport of [{ width: 1440, height: 810 }, { width: 390, height: 844 }]) {
+      const page = await open({ viewport });
+      const fitsIn = (share) => page.evaluate(async (at) => {
+        scrollTo(0, (document.querySelector('.story').offsetHeight - innerHeight) * at);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const [phone, sheet] = ['.phone', '.sheet'].map((name) => document.querySelector(name).getBoundingClientRect());
+        return sheet.bottom <= phone.bottom && sheet.left >= phone.left && sheet.right <= phone.right;
+      }, share);
+      assert.equal(await fitsIn(0.28), true);
+      assert.equal(await fitsIn(0.37), false);
+    }
+  },
   'animations réduites : tout est visible sans défilement lié': async () => {
     const page = await open({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
-    const hidden = await page.evaluate(() => [...document.querySelectorAll('.caption, .record, .phone, .pieces > div')].filter((node) => getComputedStyle(node).opacity !== '1').length);
+    const hidden = await page.evaluate(() => [...document.querySelectorAll('.caption, .record, .phone, .sheet, .pieces > div')].filter((node) => getComputedStyle(node).opacity !== '1').length);
     assert.equal(hidden, 0);
     await page.fill('input', 'tram jaune');
     await page.waitForFunction(() => document.querySelector('.lit').getAttribute('src').includes('tram'));
   },
   'sans JavaScript, la page se lit': async () => {
     const page = await open({ javaScriptEnabled: false });
-    assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Retrouve les tiens/);
+    assert.match(await page.locator('main').innerText(), /Celui avec la courbe jaune[\s\S]*Il t’en garde une fiche[\s\S]*Retrouve les tiens/);
     await page.close();
   },
   'le souvenir trouvé continue dans Fonctionnement': async () => {

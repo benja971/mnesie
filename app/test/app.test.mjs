@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { open, seal } from '../relay.js';
-import { REELS, drawScreens, writeLibrary, writeSends } from './demo.mjs';
+import { PROFILE, REELS, drawScreens, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
 import { startRelay } from './relay.mjs';
 
@@ -342,6 +342,140 @@ test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', as
   await context.close();
 });
 
+// De vrais touchers : Chromium y applique `touch-action` et ses propres défilements.
+const fingerOn = async (page) => {
+  const session = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const finger = {
+    down: (x, y) => send('touchStart', [{ x, y }]),
+    move: async ([fromX, fromY], [x, y], steps = 12) => {
+      for (let step = 1; step <= steps; step += 1) {
+        await send('touchMove', [{ x: fromX + ((x - fromX) * step) / steps, y: fromY + ((y - fromY) * step) / steps }]);
+        await page.waitForTimeout(12);
+      }
+    },
+    up: () => send('touchEnd', []),
+    cancel: () => send('touchCancel', []),
+    swipe: async (from, to, steps) => {
+      await finger.down(...from);
+      await finger.move(from, to, steps);
+      await finger.up();
+    },
+  };
+  return finger;
+};
+
+test('le téléphone : glisser de côté change de page', async () => {
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    const page = await openPage(context, `${PC}/#/bibliotheque`);
+    await page.locator('.row').first().waitFor();
+    const finger = await fingerOn(page);
+    const { width } = page.viewportSize();
+    const [left, middle, right] = [width * 0.15, width * 0.5, width * 0.85];
+    const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving') && !document.getAnimations().length);
+    const isOn = async (hash, title) => {
+      await still();
+      assert.equal(await page.evaluate(() => location.hash), hash);
+      assert.equal(await page.locator('.head h1').innerText(), title);
+      assert.equal(await page.locator('.tabs [aria-current]').getAttribute('href'), hash);
+      assert.equal((await page.locator('main').boundingBox()).x, 0);
+    };
+
+    // La page suit le doigt, sa voisine arrive à côté, et la barre reste en place.
+    await finger.down(right, 400);
+    await finger.move([right, 400], [middle, 400]);
+    const [current, next] = await page.locator('main').all();
+    const moved = (await current.boundingBox()).x;
+    assert.ok(moved < -80, `La page a suivi le doigt (${moved})`);
+    assert.ok(Math.abs((await next.boundingBox()).x - moved - width) < 1, 'La voisine est juste à droite');
+    assert.equal((await page.locator('.shell:not(.leaving) .tabs').boundingBox()).x, 16);
+    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
+    await finger.move([middle, 400], [left, 400]);
+    await finger.up();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Deux gestes à la suite : le second n'attend pas la fin du premier.
+    await finger.swipe([left, 600], [right, 600], 5);
+    await finger.swipe([right, 600], [left, 600], 5);
+    await isOn('#/inspirations', 'Inspirations');
+    await finger.swipe([right, 600], [left, 600], 5);
+    await isOn('#/envois', 'Envois');
+
+    // Au bout, la page résiste puis revient. Le retour refait le chemin.
+    await finger.swipe([right, 600], [left, 600]);
+    await isOn('#/envois', 'Envois');
+    await page.goBack();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Un petit geste, ou un geste repris par Android, ne change rien.
+    await finger.down(right, 600);
+    await finger.move([right, 600], [right - 60, 600]);
+    await page.waitForTimeout(150);
+    await finger.up();
+    await isOn('#/inspirations', 'Inspirations');
+    await finger.down(right, 600);
+    await finger.move([right, 600], [left, 600]);
+    await finger.cancel();
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Un téléphone lent regroupe tout le geste en un seul mouvement : la page change quand même.
+    await finger.swipe([right, 600], [left, 600], 1);
+    await isOn('#/envois', 'Envois');
+    await finger.swipe([left, 600], [right, 600], 1);
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Les bords sont au geste retour d'Android, les puces défilent, la liste aussi.
+    await finger.swipe([5, 600], [right, 600]);
+    await isOn('#/inspirations', 'Inspirations');
+    await page.setViewportSize({ width: 340, height: 500 });
+    const chips = page.locator('[data-strip="categories"]');
+    const { y, height } = await chips.boundingBox();
+    await finger.swipe([280, y + height / 2], [60, y + height / 2]);
+    await page.waitForFunction(() => document.querySelector('[data-strip="categories"]').scrollLeft > 20);
+    await isOn('#/inspirations', 'Inspirations');
+    const board = page.locator('[data-scroll="board"]');
+    await finger.swipe([170, 400], [185, 200]);
+    await page.waitForFunction(() => document.querySelector('[data-scroll="board"]').scrollTop > 50);
+    await isOn('#/inspirations', 'Inspirations');
+
+    // Une page retrouvée d'un geste est là où on l'a laissée.
+    await page.waitForTimeout(500);
+    const top = await board.evaluate((node) => node.scrollTop);
+    await finger.swipe([290, 400], [50, 400], 5);
+    await isOn('#/envois', 'Envois');
+    await finger.swipe([50, 400], [290, 400], 5);
+    await isOn('#/inspirations', 'Inspirations');
+    assert.equal(await board.evaluate((node) => node.scrollTop), top);
+
+    // Le menu ouvert et une fiche ne glissent pas. Un simple toucher ouvre toujours une fiche.
+    await page.goto(`${PC}/#/bibliotheque`);
+    await isOn('#/bibliotheque', 'Bibliothèque');
+    await page.locator('.menu summary').tap();
+    await page.locator('details[open]').waitFor();
+    await finger.swipe([290, 400], [50, 400], 5);
+    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
+    await page.locator('.menu summary').tap();
+    await page.locator('details:not([open])').waitFor();
+    await page.locator('.row').first().tap();
+    await page.locator('.detail .card').waitFor();
+    const opened = await page.evaluate(() => location.hash);
+    await finger.swipe([290, 400], [50, 400], 5);
+    assert.equal(await page.evaluate(() => location.hash), opened);
+    assert.deepEqual(page.problems, []);
+
+    // Sans animations, la page change quand même.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${PC}/#/bibliotheque`);
+    await still();
+    await finger.swipe([290, 400], [50, 400], 5);
+    await isOn('#/inspirations', 'Inspirations');
+  } finally {
+    await context.close();
+  }
+});
+
 // Une vidéo du QR code, dessiné par `qrencode`, pour la fausse caméra de Chromium.
 const filmQrCode = async (link, video) => {
   const picture = join(home, 'qr.png');
@@ -356,6 +490,85 @@ const shareFromAndroid = (page, text) =>
     document.body.append(form);
     form.submit();
   }, text);
+
+// Un PC qui a gardé un profil, dont l'un des derniers posts.
+const serveProfile = async (name, port) => {
+  mkdirSync(join(home, name));
+  writeLibrary(join(home, name), images);
+  writeProfile(join(home, name), images);
+  const child = await serve(name, port);
+  const origin = `http://localhost:${port}`;
+  const { entries } = await (await fetch(`${origin}/api/library`)).json();
+  return { child, origin, entries, profile: entries.find(({ posts }) => posts) };
+};
+
+test('le PC : un profil montre ses derniers posts, à garder un par un', async (t) => {
+  const { child, origin, profile } = await serveProfile('profile', PORT + 5);
+  t.after(() => child.kill());
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  t.after(() => context.close());
+  const page = await openPage(context, origin);
+  await page.locator('summary', { hasText: 'Filtrer' }).click();
+  await page.getByRole('button', { name: 'Profils', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 1);
+  await page.locator('.row', { hasText: PROFILE.title }).click();
+  await page.locator('.card h2', { hasText: PROFILE.title }).waitFor();
+  const posts = page.locator('.posts li');
+  assert.equal(await posts.count(), PROFILE.posts.length);
+  await page.waitForFunction(() => [...document.querySelectorAll('.posts img')].every((image) => image.naturalWidth > 0));
+  assert.match(await posts.nth(1).innerText(), /Une carte, un chiffre/);
+  assert.match(await posts.nth(2).innerText(), /Photo sans légende/);
+  // Garder envoie ce post seul. La capture n'est pas le sujet de ce test.
+  const sent = [];
+  await page.route('**/api/sends', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await posts.nth(1).getByRole('button', { name: 'Garder' }).click();
+  await page.locator('.toast', { hasText: 'Post envoyé' }).waitFor();
+  assert.deepEqual(sent.map((body) => Object.values(body)), [['https://www.instagram.com/p/NEUF1/']]);
+  assert.deepEqual(page.problems, []);
+
+  // Le post déjà gardé mène à sa fiche, et sa fiche au profil.
+  await posts.first().getByRole('link', { name: 'Gardé' }).click();
+  await page.locator('.card h2', { hasText: REELS.find(({ post }) => post === 'DEMO6').title }).waitFor();
+  await page.goto(`${origin}/#/inspirations`);
+  await page.locator('.tiles .tile').first().waitFor();
+  assert.equal(await page.locator('.tiles .tile', { hasText: PROFILE.title }).count(), 0);
+  assert.equal(profile.kind, 'reel');
+});
+
+test('le téléphone : un profil garde ses couvertures hors ligne', async (t) => {
+  const { child, origin, entries, profile } = await serveProfile('profile-phone', PORT + 6);
+  t.after(() => child.kill());
+  const relay = await startRelay();
+  t.after(relay.down);
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  t.after(() => context.close());
+  const page = await openPage(context, await relay.pair('phone-1'));
+  await page.getByText('En attente de ton PC').waitFor();
+  const updated = () => new Date().toISOString();
+  const read = async (path) => Buffer.from(await (await fetch(`${origin}${path}`)).arrayBuffer()).toString('base64');
+  for (const entry of entries) await relay.send('phone-1', { type: 'record', record_id: entry.id, updated_at: updated(), record: entry });
+  const covers = {};
+  for (const { cover } of profile.posts) covers[cover] = await read(`/api/media/${profile.capture_id}/${cover}`);
+  await relay.send('phone-1', { type: 'thumbnail', record_id: profile.id, updated_at: updated(), mime: 'image/jpeg', data: await read(`/api/thumbnails/${profile.capture_id}`), covers });
+  await page.locator('.row', { hasText: PROFILE.title }).click();
+  await page.waitForFunction((count) => [...document.querySelectorAll('.posts img')].filter((image) => image.naturalWidth > 0).length === count, PROFILE.posts.length);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
+
+  const posts = page.locator('.posts li');
+  await posts.nth(1).getByRole('button', { name: 'Garder' }).click();
+  await posts.nth(1).getByText('En cours').waitFor();
+  const share = await relay.next();
+  assert.deepEqual([share.type, share.text], ['share', profile.posts[1].url]);
+  await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error: 'x', updated_at: updated() });
+  await posts.nth(1).getByRole('button', { name: 'Relancer' }).waitFor();
+  assert.deepEqual(page.problems, []);
+});
 
 test('le téléphone : copie hors ligne, partage et note, chiffrés par le relais', async (t) => {
   const { entries } = await (await fetch(`${PC}/api/library`)).json();

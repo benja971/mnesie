@@ -1,13 +1,14 @@
 import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, isVideo, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeSearch, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
+import { closeSearch, drag, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
+import { listenToSwipes } from './swipe.js';
 
 const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
 const VIEWS = {
@@ -23,6 +24,7 @@ const FILTERS = {
   Vidéos: isVideo,
   Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
   'Pages web': (entry) => kindOf(entry) === 'page',
+  Profils: (entry) => kindOf(entry) === 'profile',
   Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described,
@@ -256,19 +258,16 @@ const showSheet = (subject) =>
 
 /* Navigation */
 
-const sideLink = (name, label, picture, extra) =>
+const sideLink = (screen, name, label, picture, extra) =>
   h(
     'a',
-    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(name) && 'page' },
+    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(screen, name) && 'page' },
     icon(picture),
     h('span', { class: 'grow' }, label),
     extra && h('small', {}, extra),
   );
 
-const isCurrent = (name) => {
-  const current = route().name;
-  return name === current || (name === 'bibliotheque' && current === 'reel');
-};
+const isCurrent = (screen, name) => name === screen || (name === 'bibliotheque' && screen === 'reel');
 
 // Filtre ou trie la liste affichée, qui repart du haut.
 const refine = (change) => {
@@ -289,7 +288,7 @@ const showTheme = (theme) => {
   }
 };
 
-const side = () => {
+const side = (screen) => {
   const waiting = inProgress().length + failed().length;
   const themes = Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
   return h(
@@ -303,9 +302,9 @@ const side = () => {
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
     h('button', { class: 'nav', type: 'button', onclick: openFinder }, icon('search'), h('span', { class: 'grow' }, 'Rechercher'), keys('Ctrl K')),
-    sideLink('bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
-    sideLink('inspirations', 'Inspirations', 'grid'),
-    sideLink('envois', 'Envois', 'send', waiting || null),
+    sideLink(screen, 'bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
+    sideLink(screen, 'inspirations', 'Inspirations', 'grid'),
+    sideLink(screen, 'envois', 'Envois', 'send', waiting || null),
     themes.length > 0 && h('h2', {}, 'Vues'),
     themes.map((theme) =>
       h(
@@ -324,9 +323,9 @@ const side = () => {
   );
 };
 
-const tabs = () => {
+const tabs = (screen) => {
   const tab = (name, label, picture) =>
-    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(name) && 'page' }, isCurrent(name) && h('span', { class: 'marker' }), icon(picture, 21));
+    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(screen, name) && 'page' }, isCurrent(screen, name) && h('span', { class: 'marker' }), icon(picture, 21));
   return h(
     'nav',
     { class: 'tabs', 'aria-label': 'Navigation' },
@@ -412,8 +411,8 @@ const strip = (name, attributes, chips) => {
   return frame;
 };
 
-const showPressedChip = (behavior) => {
-  for (const row of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
+const showPressedChip = (behavior, within = document) => {
+  for (const row of within.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
     const chip = row.querySelector('[aria-pressed="true"]');
     if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
   }
@@ -564,12 +563,14 @@ const themeField = (entry) => {
 };
 
 const cover = (entry) => {
-  const media = source.media(entry);
+  const isProfile = kindOf(entry) === 'profile';
+  // L'image d'un compte ne s'agrandit pas : elle mène à son profil.
+  const media = isProfile ? [] : source.media(entry);
   const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
   const content = [
     thumbnail(entry, 28),
     video && h('span', { class: 'play' }, compact.matches ? icon('play', 22) : icon(media.length ? 'play' : 'external', 14)),
-    entry.media.length > 1 && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
+    entry.media.length > 1 && !isProfile && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
   ];
   if (media.length) {
     return h('button', { class: 'cover', type: 'button', 'aria-label': video ? 'Lire la vidéo' : "Agrandir l'image", onclick: () => view(entry, media) }, content);
@@ -580,8 +581,79 @@ const cover = (entry) => {
     : h('div', { class: 'cover' }, content);
 };
 
+/* Profil : ses derniers posts, à garder un par un */
+
+const POST_KINDS = { reel: 'Reel', carousel: 'Carrousel', image: 'Photo' };
+
+const keepButton = (post) => {
+  const send = source.state.sends.find(({ entry_id: id }) => id === post.id);
+  if (SEND_STATES[send?.state]) return h('span', { class: 'pill', role: 'status' }, progress(SEND_STATES[send.state][1]), 'En cours');
+  const again = send?.state === 'failed';
+  const button = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      'data-id': `keep-${post.id}`,
+      onclick: async () => {
+        button.disabled = true;
+        try {
+          await (again ? source.retry(send) : source.send(post.url));
+          toast('Post envoyé, sa fiche arrive');
+        } catch (error) {
+          button.disabled = false;
+          toast(`Pas envoyé : ${error.message}`, { failed: true });
+        }
+      },
+    },
+    icon(again ? 'retry' : 'plus', 13),
+    again ? 'Relancer' : 'Garder',
+  );
+  return button;
+};
+
+const postTile = (profile, post) => {
+  const kept = source.state.entries.find(({ id }) => id === post.id);
+  const name = postName(post) ?? `${POST_KINDS[post.kind] ?? 'Post'} sans légende`;
+  const picture = post.cover ? h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'thumb missing' }, icon('image', 20));
+  if (post.cover) source.cover(profile, post).then((url) => url && picture.setAttribute('src', url));
+  return h(
+    'li',
+    {},
+    h(
+      'a',
+      { href: webLink(post.url), target: '_blank', rel: 'noreferrer', title: name },
+      picture,
+      post.kind === 'reel' && h('span', { class: 'play' }, icon('play', 12)),
+      h('span', { class: 'said' }, name),
+      h('span', { class: 'meta' }, joined(POST_KINDS[post.kind], post.published_at && day.format(post.published_at * 1000))),
+    ),
+    kept ? h('a', { class: 'pill on', href: entryLink(kept) }, icon('check', 13), 'Gardé') : keepButton(post),
+  );
+};
+
+const samePerson = (left, right) => left.handle && left.handle.replace(/^@/, '').toLowerCase() === right.handle?.replace(/^@/, '').toLowerCase();
+
+const profilePosts = (profile) => {
+  if (kindOf(profile) !== 'profile') return null;
+  const shown = new Set(profile.posts.map(({ id }) => id));
+  const others = source.state.entries.filter((entry) => entry.platform === 'instagram' && kindOf(entry) === 'reel' && samePerson(entry, profile) && !shown.has(entry.id));
+  return [
+    profile.posts.length > 0 && block(`Derniers posts au ${day.format(profile.captured_at * 1000)}`, h('ul', { class: 'posts' }, profile.posts.map((post) => postTile(profile, post)))),
+    others.length > 0 &&
+      block('Ses autres posts dans ta bibliothèque', h('ul', { class: 'kept' }, others.map((entry) => h('li', {}, h('a', { href: entryLink(entry) }, thumbnail(entry), h('span', {}, entry.title)))))),
+  ];
+};
+
+// Sous un post, le nom du compte mène à son profil s'il est gardé.
+const byline = (entry) => {
+  const profile = kindOf(entry) === 'reel' && entry.platform === 'instagram' && source.state.entries.find((other) => kindOf(other) === 'profile' && samePerson(entry, other));
+  return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`);
+};
+
 const card = (entry) => {
   const link = webLink(entry.url);
+  const names = headings(entry);
   return h(
     'article',
     { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
@@ -593,19 +665,20 @@ const card = (entry) => {
         'div',
         {},
         h('h2', {}, entry.title),
-        h('p', { class: 'muted' }, joined(author(entry), length(entry.duration_secs))),
+        byline(entry),
         themeField(entry),
         link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
       ),
     ),
     h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link'])),
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
-    entry.points.length > 0 && block('À retenir', h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
-    entry.visual && block("À l'écran", h('p', {}, entry.visual)),
+    entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
+    entry.visual && block(names.visual, h('p', {}, entry.visual)),
+    profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
     longText(transcriptTitle(entry), entry.transcript),
-    longText('Légende', entry.caption),
+    longText(names.caption, entry.caption),
     longText('Texte', entry.text),
     longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
     noteField(entry),
@@ -859,7 +932,7 @@ const aloneFinder = () => {
 /* Inspirations */
 
 const inspirations = () => {
-  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail);
+  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail && kindOf(entry) !== 'profile');
   const categories = ['Tout', ...INSPIRING.filter((theme) => inspiring.some((entry) => entry.theme === theme))];
   if (!categories.includes(ui.category)) ui.category = 'Tout';
   const shown = inspiring.filter((entry) => ui.category === 'Tout' || entry.theme === ui.category);
@@ -1187,35 +1260,47 @@ const takeRequest = () => {
   return null;
 };
 
+const keepScrolls = () => {
+  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
+  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
+};
+
+const restoreScrolls = (shell) => {
+  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
+  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+};
+
+const makeShell = (screen, id) => {
+  const waits = !source.state.loaded && screen !== 'partage-lecture' && !screen.startsWith('recherche') && screen !== 'reel';
+  return h(
+    'div',
+    { class: `shell ${screen === 'recherche-rapide' ? 'alone' : ''}` },
+    screen !== 'recherche-rapide' && side(screen),
+    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id), !compact.matches && screen !== 'recherche-rapide' && pickBar()),
+    compact.matches && !PLAIN.has(screen) && tabs(screen),
+  );
+};
+
 const render = () => {
   const request = takeRequest();
   const { screen, id, key } = place();
   const leaving = document.querySelector('.shell:not(.leaving)');
   const move = motionTo(screen, leaving);
   const scale = settle();
-  const waits = !source.state.loaded && screen !== 'partage-lecture' && !screen.startsWith('recherche') && screen !== 'reel';
   refreshResults = null;
   leaveMenu();
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
-  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
+  keepScrolls();
   // Une puce touchée du doigt n'a pas à montrer le contour du clavier.
-  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
   const focused = document.activeElement?.closest?.('[data-id]:not(.chip), .chip[data-id]:focus-visible')?.dataset.id;
-  const shell = h(
-    'div',
-    { class: `shell ${screen === 'recherche-rapide' ? 'alone' : ''}` },
-    screen !== 'recherche-rapide' && side(),
-    h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id), !compact.matches && screen !== 'recherche-rapide' && pickBar()),
-    compact.matches && !PLAIN.has(screen) && tabs(),
-  );
+  const shell = makeShell(screen, id);
   // L'écran quitté reste dans la page sans en sortir : il perdrait sa position.
   // Une confirmation et une recherche qui s'efface finissent sur l'écran suivant.
   for (const node of [...document.body.children]) if (!(move && node === leaving) && !node.matches('.toast, .flying, .over')) node.remove();
   shell.querySelector('.many')?.classList.add('still');
   document.body.append(shell);
-  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
-  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+  restoreScrolls(shell);
   if (key !== shown) showPressedChip('auto');
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
@@ -1240,6 +1325,33 @@ const render = () => {
     ended: () => pending && !isBusy() && render(),
   });
   request?.();
+};
+
+const canSwipe = () => compact.matches && TABS.includes(place().screen) && !document.querySelector('dialog[open], details[open]');
+
+// La page voisine est dessinée dès que le doigt part de côté. L'adresse ne change que s'il va au bout.
+const swipe = (step) => {
+  settle();
+  const page = document.querySelector('.shell');
+  const name = TABS[TABS.indexOf(place().screen) + step];
+  let neighbor = null;
+  if (name) {
+    keepScrolls();
+    neighbor = makeShell(name, '');
+    document.body.append(neighbor);
+    restoreScrolls(neighbor);
+    showPressedChip('auto', neighbor);
+  }
+  const { move, release } = drag(page, neighbor, step);
+  return {
+    move,
+    release: (speed) => {
+      const turned = release(speed, () => pending && !isBusy() && render());
+      if (!turned) return;
+      shown = `${name}/`;
+      location.hash = `#/${name}`;
+    },
+  };
 };
 
 const showRoute = () => {
@@ -1454,6 +1566,7 @@ const start = async () => {
     return;
   }
   listenToKeys();
+  listenToSwipes(canSwipe, swipe);
   compact.addEventListener('change', render);
   // La petite fenêtre de recherche garde sa page entre deux ouvertures.
   document.addEventListener('visibilitychange', () => {

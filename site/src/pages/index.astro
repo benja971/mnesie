@@ -31,7 +31,7 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
           </div>
         </div>
         <div class="copy">
-          <h1 data-title>« Celui avec la courbe violette »</h1>
+          <h1 data-title>« Celui avec la courbe jaune »</h1>
           <p data-answer aria-live="polite">Reel, page ou document : décris-le comme tu t’en souviens. Scriptor le retrouve.</p>
           <form role="search">
             <label class="ask"><span class="sr">Décris un souvenir</span><input type="search" placeholder="Chercher un souvenir" autocomplete="off" enterkeyhint="search" maxlength="60" /></label>
@@ -44,26 +44,38 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
         <div class="step one">
           <div class="visual">
             <div class="phone"><img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" /></div>
+            <div class="share" aria-hidden="true">
+              <div class="sheet">
+                <b>Partager</b>
+                <ul>
+                  <li class="ours"><img src="/icon.svg" alt="" />Scriptor</li>
+                  <li><svg viewBox="0 0 24 24"><path d="M5 5h14v10H11l-4 4v-4H5z" /></svg>Messages</li>
+                  <li><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>E-mail</li>
+                </ul>
+              </div>
+            </div>
             <div class="sent"><i></i><b>Envoyé à Scriptor</b></div>
           </div>
-          <div class="caption"><h2>Tu l’envoies.</h2><p>Un reel, une page, un PDF, une note : depuis le menu Partager de ton téléphone.</p></div>
+          <div class="caption"><h2>Tu l’envoies.</h2><p>Un reel, une page, un PDF, une note : depuis le menu Partager de ton téléphone, il part vers ton PC.</p></div>
         </div>
         <div class="step two">
           <div class="visual">
+            <div class="pc" aria-hidden="true"></div>
             <img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" />
             <dl class="pieces">{first.pieces.map(([label, text]) => <div><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
           </div>
-          <div class="caption"><h2>Ton PC le regarde, l’écoute, le lit.</h2><p>Les paroles, les images, le texte : chaque détail pourra servir à le retrouver.</p></div>
+          <div class="caption"><h2>Ton PC le regarde, l’écoute, le lit.</h2><p>Pourquoi ton PC ? Il a la place et la puissance qu’il faut, et les vidéos restent chez toi.</p></div>
         </div>
         <div class="step three">
           <div class="visual">
             <article class="record">
+              <div class="query"><span data-asked>courbe jaune</span></div>
               <div class="top"><img class="echo" src={`/cards/${first.id}.webp`} alt="" loading="lazy" /><div><h3 data-name>{first.title}</h3><small data-source>{first.source}</small></div></div>
               <h4>Résumé</h4><p data-summary>{first.summary}</p>
               <h4>À retenir</h4><ul data-points>{first.points.map((point) => <li>{point}</li>)}</ul>
             </article>
           </div>
-          <div class="caption"><h2>Il t’en garde une fiche.</h2><p>Courte, claire, et prête à revenir quand tu n’as plus qu’un détail en tête.</p></div>
+          <div class="caption"><h2>Il t’en garde une fiche.</h2><p>Elle revient sur ton téléphone, prête pour le jour où tu n’auras plus qu’un détail en tête.</p></div>
         </div>
       </div>
     </div>

@@ -15,10 +15,10 @@ use url::Url;
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
-    is_metadata_only_statement, is_not_found, knowledge_card_records, knowledge_source_identity,
-    knowledge_statement_content, knowledge_tokens, library, list_manifests, now_secs, read_json,
-    rebuild_knowledge_index, record_knowledge_degradation, repository_dir, sha256_bytes, unique_id,
-    write_json,
+    instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
+    knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
+    list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
+    repository_dir, sha256_bytes, unique_id, write_json,
 };
 use crate::remote_derive::THEMES;
 
@@ -32,6 +32,8 @@ const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
 const PLAIN_FRAME_RATIO: u64 = 4;
 const THUMBNAIL_WIDTH: u32 = 480;
+/// Les douze couvertures d'un profil partent au téléphone dans un seul message.
+const COVER_WIDTH: u32 = 240;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Entry {
@@ -73,9 +75,35 @@ pub(super) struct Entry {
     /// Les Énoncés comparés par la recherche, dans l'ordre de l'Index.
     statements: Vec<Statement>,
     search_terms: Vec<String>,
+    /// Derniers posts d'un profil, au jour de sa Capture.
+    /// `None` pour toute autre Source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    posts: Option<Vec<ProfilePost>>,
+}
+
+/// Un post vu sur un profil. Il n'a sa propre Entrée que si la personne le garde.
+#[derive(Debug, Serialize)]
+struct ProfilePost {
+    /// Identifiant de l'Entrée de ce post, gardé ou non.
+    id: String,
+    url: String,
+    kind: instagram_profile::PostKind,
+    caption: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published_at: Option<u64>,
+    /// Artefact de sa couverture. `None` si elle n'a pas pu être lue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover: Option<String>,
 }
 
 impl Entry {
+    pub(super) fn cover_ids(&self) -> impl Iterator<Item = &str> {
+        self.posts
+            .iter()
+            .flatten()
+            .filter_map(|post| post.cover.as_deref())
+    }
+
     /// Ce que la recherche compare. `texts` de `app/search.js` rend les mêmes textes
     /// dans le même ordre.
     pub(super) fn texts(&self) -> Vec<(Origin, String)> {
@@ -94,8 +122,7 @@ impl Entry {
     }
 }
 
-/// Nature de la Source. L'app traite une valeur inconnue comme un reel : une
-/// nouvelle nature s'ajoute sans casser les appareils déjà installés.
+/// Nature de la Source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
@@ -103,10 +130,17 @@ enum Kind {
     Page,
     Pdf,
     Text,
+    /// Une app installée avant les profils ne s'affiche plus si elle reçoit une nature
+    /// inconnue. Elle le montre donc comme un post ; une app à jour le reconnaît à `posts`.
+    #[serde(rename = "reel")]
+    Profile,
 }
 
 impl Kind {
     fn of(manifest: &Manifest) -> Self {
+        if instagram_profile::is_profile(manifest) {
+            return Self::Profile;
+        }
         if let Some(remote) = &manifest.remote_provenance {
             return if remote.platform.is_some() {
                 Self::Reel
@@ -355,7 +389,37 @@ fn entry(
             })
             .collect(),
         search_terms,
+        posts: (kind == Kind::Profile)
+            .then(|| profile_posts(&directory, manifest))
+            .transpose()?,
     })
+}
+
+fn profile_posts(directory: &Path, manifest: &Manifest) -> Result<Vec<ProfilePost>> {
+    let path = derive::artifact_path(directory, &artifact_from_proof(&manifest.proof))?;
+    let has = |id: &String| {
+        manifest
+            .artifacts
+            .iter()
+            .any(|cover| cover.artifact_id == *id)
+    };
+    Ok(instagram_profile::posts(&read_json(&path)?)
+        .into_iter()
+        .enumerate()
+        .map(|(rank, post)| ProfilePost {
+            id: post_entry_id(&post.code),
+            url: post.url(),
+            kind: post.kind,
+            published_at: post.published_at,
+            cover: Some(instagram_profile::cover_id(rank)).filter(has),
+            caption: post.caption,
+        })
+        .collect())
+}
+
+/// Identifiant de l'Entrée d'une publication Instagram, ou d'un profil.
+fn post_entry_id(post: &str) -> String {
+    entry_id(&format!("social:instagram:{post}"))
 }
 
 pub(super) fn entry_id(identity: &str) -> String {
@@ -369,7 +433,7 @@ pub(super) fn entry_id(identity: &str) -> String {
 /// dont seule la Capture lit l'identité.
 pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     match shared_source(url).ok()? {
-        SharedSource::Instagram { post, .. } => Some(entry_id(&format!("social:instagram:{post}"))),
+        SharedSource::Instagram { post, .. } => Some(post_entry_id(&post)),
         SharedSource::LinkedIn { .. } => None,
         SharedSource::Page { url } => Some(entry_id(&format!(
             "source:{}",
@@ -389,9 +453,17 @@ pub(super) fn entry_id_for_send(url: &str, capture_id: Option<&str>) -> Option<S
 /// Ce qu'un lien partagé désigne. Une nouvelle sorte de lien s'ajoute ici.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SharedSource {
-    Instagram { url: String, post: String },
-    LinkedIn { url: String },
-    Page { url: String },
+    /// Un post, ou un profil d'après `instagram_profile::post_id`.
+    Instagram {
+        url: String,
+        post: String,
+    },
+    LinkedIn {
+        url: String,
+    },
+    Page {
+        url: String,
+    },
 }
 
 impl SharedSource {
@@ -426,7 +498,9 @@ pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'s
         let mut segments = url.path_segments().into_iter().flatten();
         let post = match (segments.next(), segments.next()) {
             (Some("p" | "reel" | "tv"), Some(post)) if !post.is_empty() => post.to_string(),
-            _ => return Err("Sur Instagram, seuls les posts et les reels sont acceptés."),
+            _ => instagram_profile::username_of(&canonical)
+                .map(|username| instagram_profile::post_id(&username))
+                .ok_or("Sur Instagram, seuls les posts, les reels et les profils sont acceptés.")?,
         };
         return Ok(SharedSource::Instagram {
             url: canonical,
@@ -495,7 +569,10 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
         .and_then(|anchor| anchor.pointer("/reference/artifact_id"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if artifact_id == "extraction-caption" {
+    if matches!(
+        artifact_id,
+        "extraction-caption" | crate::profile_derive::POSTS
+    ) {
         Origin::Caption
     } else if artifact_id.ends_with("-uncertain-transcription") {
         Origin::UncertainTranscript
@@ -703,16 +780,28 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     let Some(source) = thumbnail_source(&manifest) else {
         return Ok(None);
     };
+    resized(&directory, &source, THUMBNAIL_WIDTH).map(Some)
+}
+
+/// Couverture d'un post d'un profil, réduite pour le téléphone.
+pub(super) fn cover(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
+    let (directory, manifest) = capture(capture_id)?;
+    let source = super::artifact_for(&manifest, artifact_id).context("unknown cover")?;
+    resized(&directory, &source, COVER_WIDTH)
+}
+
+/// Image JPEG d'un artefact, à cette largeur au plus, produite une fois.
+fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<PathBuf> {
     let cache = cache_dir("thumbnails")?;
-    let path = cache.join(format!("{}-{THUMBNAIL_WIDTH}.jpg", source.sha256));
+    let path = cache.join(format!("{}-{width}.jpg", source.sha256));
     if path
         .try_exists()
         .with_context(|| format!("checking thumbnail {}", path.display()))?
     {
-        return Ok(Some(path));
+        return Ok(path);
     }
     let temporary = cache.join(format!(".{}.jpg", unique_id()));
-    let original = derive::artifact_path(&directory, &source)?;
+    let original = derive::artifact_path(directory, source)?;
     let output = if source.mime == "application/pdf" {
         // `pdftoppm` ajoute lui-même `.jpg`.
         Command::new("pdftoppm")
@@ -726,7 +815,7 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
                 "-scale-to-y",
                 "-1",
             ])
-            .args(["-scale-to-x", &THUMBNAIL_WIDTH.to_string()])
+            .args(["-scale-to-x", &width.to_string()])
             .arg(&original)
             .arg(temporary.with_extension(""))
             .stdin(Stdio::null())
@@ -736,7 +825,7 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
         Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-i"])
             .arg(&original)
-            .args(["-vf", &format!("scale='min({THUMBNAIL_WIDTH},iw)':-2")])
+            .args(["-vf", &format!("scale='min({width},iw)':-2")])
             .args(["-frames:v", "1", "-q:v", "4"])
             .arg(&temporary)
             .stdin(Stdio::null())
@@ -752,7 +841,7 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     }
     fs::rename(&temporary, &path)
         .with_context(|| format!("publishing thumbnail {}", path.display()))?;
-    Ok(Some(path))
+    Ok(path)
 }
 
 /// Chemin et type d'une image ou d'une vidéo conservée comme preuve.
@@ -861,7 +950,13 @@ mod tests {
         ] {
             assert_eq!(entry_id_for_url(link), expected, "{link}");
         }
-        assert_eq!(entry_id_for_url("https://www.instagram.com/someone/"), None);
+        let profile = Some(entry_id("social:instagram:@someone"));
+        for link in [
+            "https://www.instagram.com/Someone?cnvx=abc",
+            "https://instagram.com/someone/",
+        ] {
+            assert_eq!(entry_id_for_url(link), profile, "{link}");
+        }
         assert_eq!(
             entry_id_for_url("https://www.instagram.com/reels/audio/123/"),
             None
@@ -906,7 +1001,7 @@ mod tests {
             ("http://localhost:8420/", "publique"),
             ("http://192.168.1.1/", "publique"),
             ("http://[::ffff:10.0.0.1]/", "publique"),
-            ("https://www.instagram.com/someone/", "Instagram"),
+            ("https://www.instagram.com/explore/", "Instagram"),
             ("https://youtu.be/abc", "YouTube"),
             ("https://m.youtube.com/watch?v=abc", "YouTube"),
         ] {

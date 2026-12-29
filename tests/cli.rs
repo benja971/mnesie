@@ -1097,7 +1097,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.5.0\n")
+        .stdout("scriptor 0.6.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -7458,4 +7458,170 @@ fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
     sync_once(&env);
     let remote = Some("scriptor-remote-derive");
     assert_eq!(count_jobs(&env, "derive", remote), 1);
+}
+
+/// Donne `profile.html` à l'ouverture d'une page, et `cover.jpg` pour toute autre adresse.
+const FAKE_PROFILE_ACQUIRER: &str = r#"#!/bin/sh
+set -eu
+here="${0%/*}"
+file="$here/cover.jpg"
+mime="image/jpeg"
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --url) url="$2"; shift 2 ;;
+    --output-dir) out="$2"; shift 2 ;;
+    --as-page) file="$here/profile.html"; mime="text/html"; shift ;;
+    *) shift ;;
+  esac
+done
+printf '%s\n' "$url" >> "$here/acquired"
+case "$url" in *missing*) echo 'image unavailable' >&2; exit 1 ;; esac
+read -r content < "$file"
+read -r identity < "$file.identity"
+printf '%s\n' "$content" > "$out/payload"
+printf '{"requested_url":"%s","final_url":"%s","mime":"%s",%s,"redirect_chain":["%s"]}' "$url" "$url" "$mime" "$identity" "$url" > "$out/metadata.json"
+"#;
+
+const PROFILE: &str = "https://www.instagram.com/kopp/";
+
+/// La page d'un profil, comme Instagram la donne : deux blocs de données.
+fn install_profile(env: &TestEnv, is_private: bool) {
+    let block = |user: Value| {
+        let data = json!({"require": [{"result": {"data": {"xig_user_by_username": user}}}]});
+        format!("<script type=\"application/json\" data-sjs>{data}</script>")
+    };
+    let user = block(json!({
+        "username": "kopp", "full_name": "Kopp", "biography": "Webdesigner à Hambourg",
+        "is_private": is_private, "profile_pic_url": "https://www.instagram.com/cdn/picture.jpg",
+    }));
+    let node = |code: &str, kind: u8, caption: &str, cover: &str| {
+        json!({"node": {
+            "code": code, "pk": "4061696615431583871", "media_type": kind,
+            "caption": {"text": caption}, "display_uri": format!("https://www.instagram.com/cdn/{cover}"),
+        }})
+    };
+    let posts = block(json!({"polaris_ordered_timeline_connection": {"edges": [
+        node("post-1", 8, "Un menu qui se déplie", "one.jpg"),
+        node("reel-2", 2, "Une grille en perspective", "missing.jpg"),
+    ]}}));
+    let page = format!("<html>{user}{posts}</html>\n");
+    for (name, content) in [("profile.html", page.as_str()), ("cover.jpg", "photo\n")] {
+        let identity = format!(
+            "\"sha256\":\"{:x}\",\"size_bytes\":{}\n",
+            Sha256::digest(content),
+            content.len()
+        );
+        fs::write(env.bin_dir.join(name), content).expect("fichier du profil");
+        fs::write(env.bin_dir.join(format!("{name}.identity")), identity).expect("identité");
+    }
+    env.install_binary("scriptor-binary-acquirer", FAKE_PROFILE_ACQUIRER);
+}
+
+fn profile_response() -> String {
+    let description = json!({
+        "titre": "Kopp : animations d'interface",
+        "theme": "Interface",
+        "resume": "Ce compte montre des animations de sites.",
+        "sujets": ["Des menus animés."],
+        "style": "Des écrans violets.",
+        "termes_fr": ["webdesigner"],
+        "termes_en": ["motion design"],
+    });
+    json!({"choices": [{"finish_reason": "stop", "message": {"content": description.to_string()}}]})
+        .to_string()
+}
+
+#[test]
+fn knowledge_batch_describes_a_profile_without_capturing_its_posts() {
+    let env = instagram_env("batch-profile");
+    install_profile(&env, false);
+    configure_remote_derive(&env, "0", &profile_response());
+    let finished = run_described_batch(
+        &env,
+        "https://www.instagram.com/Kopp?cnvx=abc",
+        "safe-web@1",
+    );
+
+    let items = finished["batch_items"].as_array().expect("bilan");
+    assert_eq!(items.len(), 1, "{finished}");
+    assert_eq!(items[0]["source"], PROFILE);
+    assert_eq!(items[0]["description"], "published", "{finished}");
+    assert_eq!(count_jobs(&env, "capture", None), 1);
+    // Une page, l'image du compte et deux couvertures : rien de plus chez Instagram.
+    let acquired = fs::read_to_string(env.bin_dir.join("acquired")).expect("requêtes");
+    assert_eq!(
+        acquired.lines().collect::<Vec<_>>(),
+        [
+            PROFILE,
+            "https://www.instagram.com/cdn/picture.jpg",
+            "https://www.instagram.com/cdn/one.jpg",
+            "https://www.instagram.com/cdn/missing.jpg",
+        ]
+    );
+    for query in ["animations de sites", "Hambourg", "grille en perspective"] {
+        let found = search_knowledge(&env, query);
+        assert_eq!(found.len(), 1, "{query} : {found:?}");
+        assert_eq!(found[0]["reference"], items[0]["reference"]);
+    }
+}
+
+#[test]
+fn a_shared_profile_comes_back_with_its_latest_posts_to_keep() {
+    let (env, _relay, phone) = described_sync_env("sync-profile", "0");
+    install_profile(&env, false);
+    fs::write(env.bin_dir.join("curl-response"), profile_response()).expect("réponse du modèle");
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/kopp?cnvx=abc"}),
+    );
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    sync_once(&env);
+    received.extend(phone.receive());
+
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche")["record"];
+    // Une app installée avant les profils ne connaît pas d'autre nature.
+    assert_eq!(record["kind"], "reel");
+    assert_eq!(record["title"], "Kopp : animations d'interface");
+    let posts = record["posts"].as_array().expect("derniers posts");
+    assert_eq!(posts.len(), 2, "{posts:#?}");
+    assert_eq!(posts[0]["url"], REEL);
+    assert_eq!(posts[0]["kind"], "carousel");
+    assert_eq!(posts[0]["cover"], "media-0");
+    assert_eq!(posts[0]["published_at"], 1_798_411_989);
+    assert_eq!(posts[1]["kind"], "reel");
+    assert!(posts[1].get("cover").is_none(), "{posts:#?}");
+    let thumbnails = of_type(&received, "thumbnail");
+    let covers = thumbnails.last().expect("miniature")["covers"]
+        .as_object()
+        .expect("couvertures");
+    assert_eq!(covers.keys().collect::<Vec<_>>(), ["media-0"]);
+
+    // Garder un post est un Envoi ordinaire, relié à la vignette du profil.
+    share_reel(&env, &phone, "envoi-2");
+    let received = sync_until(&env, &phone, "envoi-2", "done");
+    let status = of_type(&received, "share_status");
+    let status = status.last().expect("état");
+    assert_eq!(status["record_id"], posts[0]["id"], "{status}");
+}
+
+#[test]
+fn a_private_profile_fails_with_its_reason() {
+    let env = instagram_env("sync-private-profile");
+    install_profile(&env, true);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": PROFILE}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    let error = received.last().expect("état")["error"]
+        .as_str()
+        .expect("raison")
+        .to_string();
+    assert!(error.contains("privé"), "{error}");
 }

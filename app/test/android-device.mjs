@@ -207,6 +207,25 @@ try {
   await page.waitForFunction(() => document.body.children.length === 1);
   await screenshot('9-retour-de-recherche');
 
+  step('glisser de côté change de page, et le toucher suivant répond');
+  const swipe = async (from, to) => {
+    const [y, ...points] = await page.evaluate((shares) => [innerHeight / 2, ...shares.map((share) => innerWidth * share)].map((value) => Math.round(value * devicePixelRatio)), [from, to]);
+    shell(`input swipe ${points[0]} ${y} ${points[1]} ${y} 200`);
+  };
+  const arrived = async (title) => {
+    await page.locator('.head h1', { hasText: title }).waitFor();
+    await page.waitForFunction(() => document.body.children.length === 1);
+  };
+  await swipe(0.8, 0.2);
+  await arrived('Inspirations');
+  await swipe(0.8, 0.2);
+  await arrived('Envois');
+  await swipe(0.2, 0.8);
+  await arrived('Inspirations');
+  await screenshot('10-glissement');
+  await tap(page.getByRole('link', { name: 'Bibliothèque' }).last());
+  await arrived('Bibliothèque');
+
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();
   shell('input keyevent HOME');
@@ -270,6 +289,7 @@ try {
   await page.locator('.row').first().click();
   await screenshot('7-fiche-hors-ligne');
   await relay.up();
+  assert.doesNotMatch(shell('logcat -d chromium:I *:S'), /Refused to load/, "l'app a le droit de charger toutes ses images");
   console.log('Tout passe.');
 } catch (error) {
   await screenshot('echec');

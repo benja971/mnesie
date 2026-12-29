@@ -46,12 +46,51 @@ pub struct BinaryAcquisition {
     pub path: PathBuf,
 }
 
+/// Ce que la requête demande : un fichier, ou une page comme l'ouvre un navigateur.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    File,
+    Page,
+}
+
 pub fn acquire_binary<F>(
     url: &str,
     staging: &Path,
     deadline: SystemTime,
     disk_byte_limit: u64,
     download_byte_limit: u64,
+    is_cancelled: F,
+) -> Result<BinaryAcquisition>
+where
+    F: Fn() -> Result<bool>,
+{
+    let limits = (disk_byte_limit, download_byte_limit);
+    acquire(Request::File, url, staging, deadline, limits, is_cancelled)
+}
+
+/// Lit le HTML d'une page sans l'afficher. Instagram ne met les données d'un profil
+/// que dans la réponse à une ouverture de page.
+pub fn acquire_page<F>(
+    url: &str,
+    staging: &Path,
+    deadline: SystemTime,
+    disk_byte_limit: u64,
+    download_byte_limit: u64,
+    is_cancelled: F,
+) -> Result<BinaryAcquisition>
+where
+    F: Fn() -> Result<bool>,
+{
+    let limits = (disk_byte_limit, download_byte_limit);
+    acquire(Request::Page, url, staging, deadline, limits, is_cancelled)
+}
+
+fn acquire<F>(
+    request: Request,
+    url: &str,
+    staging: &Path,
+    deadline: SystemTime,
+    (disk_byte_limit, download_byte_limit): (u64, u64),
     is_cancelled: F,
 ) -> Result<BinaryAcquisition>
 where
@@ -71,6 +110,7 @@ where
         .args(["--url", url, "--output-dir"])
         .arg(&output_dir)
         .args(["--max-download-bytes", &download_byte_limit.to_string()])
+        .args((request == Request::Page).then_some("--as-page"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().context("launching binary acquirer")?;
