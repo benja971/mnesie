@@ -16,9 +16,14 @@ pas à chaque PR.
 
 - **`check`** : sur chaque push/PR vers `main`/`develop`. `cargo fmt --check`, `cargo clippy
   --all-targets -- -D warnings`, `cargo build`, `cargo test`. Doit passer avant tout merge.
-- **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe `check`. Build en `--release`
-  et publie le binaire (`scriptor-linux-x86_64`) comme asset d'une **release GitHub**. Aucune
-  release n'est créée par un simple push ou merge de PR.
+- **`appimage`** puis **`appimage-test`** : construit l'AppImage avec Nix, puis l'essaie sans Nix
+  sur Ubuntu et dans d'autres distributions en conteneur.
+- **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe les autres jobs. Joint
+  `scriptor-x86_64.AppImage`, `scriptor.apk` et `SHA256SUMS` à une **release GitHub**. Le site
+  vitrine pointe vers ces noms dans `/releases/latest` : ne pas les changer. GitHub y ignore les
+  préversions, donc un tag avec un tiret (`v1.0.0-beta`) n'y apparaît pas. Aucune release n'est
+  créée par un simple push ou merge de PR. Un lancement à la main du workflow prépare les mêmes
+  fichiers, dans l'artefact `release-preview`, sans rien publier.
 
 ### Convention de commit
 
@@ -32,6 +37,10 @@ changelog vit uniquement dans le corps de chaque release GitHub.
 
 ### Conventions de code
 
+- `CODING_STANDARDS.md` : règles de jugement pour la review. Les dépendances passent `cargo deny`
+  (`deny.toml`) et `cargo machete`.
+- `desktop/` est une crate à part, avec le shell `nix develop .#desktop`. Ses lints complètent ceux
+  du CLI ; les reprendre dans toute nouvelle crate.
 - Lints clippy stricts dans `Cargo.toml` (`[lints.clippy]`) : `pedantic`/`nursery` en `deny`, plus
   anti-panic explicite (`unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, etc.).
   `anyhow` + `.context(...)` à chaque point d'échec, jamais de raccourci qui paniquerait.

@@ -1,0 +1,43 @@
+# Un relais Scriptor chez soi, derrière Caddy qui obtient le certificat HTTPS.
+# Mode d'emploi : relay/host/README.md
+name: scriptor
+
+services:
+  relay:
+    image: ghcr.io/benja971/scriptor-relay:latest
+    # Utilisé si l'image ne peut pas être téléchargée.
+    build:
+      context: ../..
+      dockerfile: relay/Dockerfile
+    restart: unless-stopped
+    environment:
+      SCRIPTOR_RELAY_SIGNUP: code
+      SCRIPTOR_RELAY_SIGNUP_CODE: ${SIGNUP_CODE:?copie .env.example dans .env et remplis-le}
+      SCRIPTOR_RELAY_PROXIED: "true"
+    volumes:
+      - relay:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    logging: &logging
+      driver: json-file
+      options: { max-size: 1m, max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [relay]
+    ports: ["80:80", "443:443"]
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?copie .env.example dans .env et remplis-le}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    logging: *logging
+
+volumes:
+  relay:
+  caddy:

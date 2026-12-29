@@ -1,0 +1,1143 @@
+//! Échanges avec les téléphones : reçoit les liens partagés, lance leur Capture,
+//! puis envoie les Entrées, les miniatures et l'état des Envois.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use clap::{Args, Subcommand};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use url::Url;
+
+use super::entries::{self, Entry, SharedSource};
+use super::sends::{self, Send, SendState};
+use super::shared_file::{self, Assembly, SharedFile};
+use super::{StructuredError, now_secs, print_json, repository_dir, sha256_bytes};
+use crate::relay::{
+    self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
+};
+
+const IDLE_WAIT: Duration = Duration::from_secs(25);
+/// Pendant une Capture, l'état avance sans nouveau message du téléphone.
+const BUSY_WAIT: Duration = Duration::from_secs(3);
+const ERROR_DELAY: Duration = Duration::from_secs(15);
+/// Un message laissé au Relais est relu après ce délai.
+const REREAD_DELAY: Duration = Duration::from_mins(1);
+/// Délais avant de relancer une Capture qui échoue ou que l'arrêt du PC a coupée.
+const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
+/// Entrées envoyées en même temps à un appareil.
+const PARALLEL_DELIVERIES: usize = 8;
+/// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
+const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
+
+#[derive(Args)]
+pub(super) struct SyncCommand {
+    /// Fait un seul échange, sans attendre de nouveau message.
+    #[arg(long)]
+    once: bool,
+}
+
+#[derive(Args)]
+pub(super) struct DeviceCommand {
+    #[command(subcommand)]
+    command: DeviceSubcommand,
+}
+
+#[derive(Subcommand)]
+enum DeviceSubcommand {
+    /// Appaire un téléphone ou un navigateur : affiche un QR code à scanner et un
+    /// lien à ouvrir. Ils contiennent sa clé.
+    Pair { name: String },
+    /// Liste les appareils appairés.
+    List,
+    /// Coupe l'accès d'un appareil.
+    Revoke { name: String },
+}
+
+pub(super) fn run_device(command: &DeviceCommand) -> Result<()> {
+    match &command.command {
+        DeviceSubcommand::Pair { name } => {
+            let link = Client::connect()?.pair(name)?;
+            let code = qrcode::QrCode::new(&link)
+                .map_err(|error| anyhow!("preparing the QR code: {error}"))?;
+            println!(
+                "{}\n\n{link}\n\nScanne le code avec un téléphone, ou ouvre le lien dans le navigateur à relier.\nCe lien donne accès à ta bibliothèque : ne le partage pas.",
+                code.render::<qrcode::render::unicode::Dense1x2>().build()
+            );
+            Ok(())
+        }
+        DeviceSubcommand::List => {
+            let names = relay::phones()?
+                .into_iter()
+                .map(|phone| phone.name)
+                .collect::<Vec<_>>();
+            print_json(&json!({"devices": names}))
+        }
+        DeviceSubcommand::Revoke { name } => {
+            Client::connect()?.revoke(name)?;
+            print_json(&json!({"revoked": name}))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum FromPhone {
+    Share {
+        text: String,
+    },
+    SharePart {
+        share_id: String,
+        index: usize,
+        data: String,
+    },
+    ShareFile(SharedFile),
+    Retry {
+        share_id: String,
+    },
+    Annotate {
+        #[serde(default)]
+        share_id: Option<String>,
+        #[serde(default)]
+        record_id: Option<String>,
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(default)]
+        theme: Option<String>,
+    },
+    Resync,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ShareState {
+    Queued,
+    Running,
+    Done,
+    Failed,
+}
+
+/// Un Envoi reçu d'un téléphone, gardé sur le disque avant son accusé de réception.
+#[derive(Debug, Serialize, Deserialize)]
+struct Share {
+    phone: String,
+    /// Vide pour un fichier ou un lien refusé.
+    url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<SharedFile>,
+    /// Lien refusé, gardé sur ce PC pour comprendre pourquoi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused_link: Option<String>,
+    record_id: Option<String>,
+    /// Note et thème reçus avant que l'Entrée soit connue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
+    received_at: u64,
+    state: ShareState,
+    error: Option<String>,
+    /// Lancements déjà faits, le premier compris.
+    attempts: usize,
+    /// Pas de lancement avant cette date.
+    not_before: u64,
+    started_at: u64,
+}
+
+impl Share {
+    fn new(phone: &Phone) -> Self {
+        Self {
+            phone: phone.name.clone(),
+            url: String::new(),
+            file: None,
+            refused_link: None,
+            record_id: None,
+            note: None,
+            theme: None,
+            received_at: now_secs(),
+            state: ShareState::Queued,
+            error: None,
+            attempts: 0,
+            not_before: 0,
+            started_at: 0,
+        }
+    }
+
+    /// Ce que la Capture doit lire. `None` pour un refus, ou un fichier incomplet.
+    fn source(&self) -> Option<&str> {
+        self.file.as_ref().map_or_else(
+            || Some(self.url.as_str()).filter(|url| !url.is_empty()),
+            |file| file.path.as_deref(),
+        )
+    }
+
+    /// Un lien refusé ne concerne que l'appareil qui l'a envoyé.
+    const fn is_shown_everywhere(&self) -> bool {
+        self.file.is_some() || !self.url.is_empty()
+    }
+
+    fn refuse(&mut self, reason: &str) {
+        self.state = ShareState::Failed;
+        self.error = Some(reason.to_string());
+    }
+
+    fn status(&self, id: &str) -> Value {
+        json!({
+            "share_id": id,
+            "state": self.state,
+            "record_id": self.record_id,
+            "error": self.error,
+            "url": self.url,
+            "title": self.file.as_ref().map(|file| &file.name),
+            "sent_at": self.received_at,
+        })
+    }
+
+    fn fail(&mut self, error: String, now: u64) {
+        self.error = Some(error);
+        let delay = self
+            .attempts
+            .checked_sub(1)
+            .and_then(|index| RETRY_DELAYS_SECS.get(index));
+        if let Some(delay) = delay {
+            self.state = ShareState::Queued;
+            self.not_before = now.saturating_add(*delay);
+        } else {
+            self.state = ShareState::Failed;
+        }
+    }
+
+    /// Reprend l'avancement du lot lancé pour ce lien. Rend `true` si la note
+    /// gardée vient d'être posée.
+    fn follow(&mut self, send: &Send, now: u64) -> bool {
+        match send.state {
+            SendState::Queued | SendState::Capturing | SendState::Describing => {
+                self.state = ShareState::Running;
+            }
+            SendState::Done => {
+                self.state = ShareState::Done;
+                self.error = None;
+                self.record_id.clone_from(&send.entry_id);
+                return self.annotate();
+            }
+            SendState::Failed if self.state == ShareState::Running => {
+                let failure = send.error.as_ref().map_or_else(
+                    || Failure::temporary("La capture a échoué."),
+                    Failure::from_error,
+                );
+                if failure.is_final {
+                    self.attempts = usize::MAX;
+                }
+                self.fail(failure.message, now);
+            }
+            SendState::Failed => {}
+        }
+        false
+    }
+}
+
+impl Share {
+    /// Pose la note et le thème gardés, une fois l'Entrée connue.
+    fn annotate(&mut self) -> bool {
+        let Some(record_id) = &self.record_id else {
+            return false;
+        };
+        let (note, theme) = (self.note.take(), self.theme.take());
+        if note.is_none() && theme.is_none() {
+            return false;
+        }
+        if let Err(error) = entries::annotate(record_id, note.as_deref(), theme.as_deref()) {
+            eprintln!("note de {} ignorée : {error:#}", self.phone);
+        }
+        true
+    }
+}
+
+/// Échec d'une Capture, tel que la personne le lit sur son téléphone.
+#[derive(Debug, PartialEq, Eq)]
+struct Failure {
+    message: String,
+    /// Une nouvelle tentative échouerait de la même façon.
+    is_final: bool,
+}
+
+impl Failure {
+    fn temporary(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            is_final: false,
+        }
+    }
+
+    fn last(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            is_final: true,
+        }
+    }
+
+    fn from_error(error: &StructuredError) -> Self {
+        match error.code.as_str() {
+            "web_private_target_refused" => Self::last(entries::PRIVATE_ADDRESS),
+            "web_not_a_page" => Self::last("Cette adresse mène à un fichier, pas à une page web."),
+            "web_dns_resolution_failed" => Self::temporary("Le site est introuvable."),
+            "web_navigation_failed" => {
+                let status = error
+                    .message
+                    .rsplit(": ")
+                    .next()
+                    .and_then(|status| status.trim().parse::<u16>().ok());
+                match status {
+                    Some(status @ (404 | 410)) => {
+                        Self::last(&format!("Cette page n'existe pas ou plus ({status})."))
+                    }
+                    Some(status @ (401 | 402 | 403 | 451)) => {
+                        Self::last(&format!("Le site a refusé la lecture ({status})."))
+                    }
+                    Some(status) => {
+                        Self::temporary(&format!("Le site a répondu par une erreur ({status})."))
+                    }
+                    None => Self::temporary("Le site ne répond pas."),
+                }
+            }
+            _ => Self::temporary(&error.message),
+        }
+    }
+}
+
+type Shares = BTreeMap<String, Share>;
+
+/// Ce que le téléphone a déjà reçu.
+#[derive(Default, Serialize, Deserialize)]
+struct Sent {
+    /// Empreinte de la dernière version envoyée, par Entrée.
+    records: BTreeMap<String, String>,
+    /// Capture dont vient la miniature, par Entrée.
+    thumbnails: BTreeMap<String, String>,
+    statuses: BTreeMap<String, String>,
+    /// La liste complète a été annoncée après le premier envoi.
+    complete: bool,
+}
+
+enum Outcome {
+    Handled,
+    /// Le message reste au Relais et sera relu.
+    Later,
+}
+
+struct Sync {
+    client: Client,
+    shares_path: PathBuf,
+    shares: Shares,
+    after: u64,
+    reread_at: Instant,
+    /// Messages illisibles déjà signalés.
+    reported: HashSet<u64>,
+    /// État du disque au dernier envoi complet. `None` impose une relecture.
+    published: Option<Stamp>,
+}
+
+/// Dates de modification de ce que les téléphones doivent recevoir.
+type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
+
+/// `None` si `scriptor sync` tourne déjà.
+pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
+    let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
+    Ok(lock.try_lock_exclusive().is_ok().then_some(lock))
+}
+
+pub(super) fn run(command: &SyncCommand) -> Result<()> {
+    let directory = relay::directory()?;
+    let _lock = lock(&directory)?.context("another scriptor sync is already running")?;
+    let shares_path = directory.join("shares.json");
+    let mut sync = Sync {
+        client: Client::connect()?,
+        shares: read_private(&shares_path)?,
+        shares_path,
+        after: 0,
+        reread_at: Instant::now(),
+        reported: HashSet::new(),
+        published: None,
+    };
+    remove_stale_temporaries(&directory)?;
+    shared_file::remove_stale()?;
+    // Un arrêt a pu tomber entre le dernier morceau et la réunion du fichier.
+    let ids = sync.shares.keys().cloned().collect::<Vec<_>>();
+    for id in &ids {
+        sync.assemble(id)?;
+    }
+    if command.once {
+        return sync.exchange(Duration::ZERO);
+    }
+    let mut failing = false;
+    loop {
+        let wait = if sync.is_busy() { BUSY_WAIT } else { IDLE_WAIT };
+        match sync.exchange(wait) {
+            Ok(()) if failing => {
+                eprintln!("synchronisation rétablie");
+                failing = false;
+            }
+            Ok(()) => {}
+            Err(error) => {
+                // Un PC hors ligne échoue en boucle : une seule ligne suffit.
+                if !failing {
+                    eprintln!("synchronisation interrompue : {error:#}");
+                }
+                failing = true;
+                thread::sleep(ERROR_DELAY);
+            }
+        }
+    }
+}
+
+impl Sync {
+    fn is_busy(&self) -> bool {
+        self.shares.values().any(|share| {
+            share.state == ShareState::Running
+                || (share.state == ShareState::Queued
+                    && share.source().is_some()
+                    && share.not_before <= now_secs())
+        })
+    }
+
+    fn exchange(&mut self, wait: Duration) -> Result<()> {
+        // Publie d'abord : un changement fait sur le PC n'attend pas le téléphone.
+        self.publish()?;
+        if self.receive(wait)? {
+            self.publish()?;
+        }
+        Ok(())
+    }
+
+    fn publish(&mut self) -> Result<()> {
+        // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
+        // tour suivant.
+        let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
+        // Relire toute la bibliothèque à chaque tour userait la batterie.
+        if !self.is_busy() && self.published.as_ref() == Some(&stamp) {
+            return Ok(());
+        }
+        self.published = None;
+        let mut entries = entries::entries()?;
+        if self.advance(&entries)? {
+            entries = entries::entries()?;
+        }
+        let mut complete = true;
+        for phone in relay::phones()? {
+            complete &= self.update_phone(&phone, &entries)? == Delivery::Delivered;
+        }
+        if complete {
+            self.published = Some(stamp);
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, wait: Duration) -> Result<bool> {
+        if self.reread_at.elapsed() >= REREAD_DELAY {
+            self.after = 0;
+            self.reread_at = Instant::now();
+        }
+        let mut handled = false;
+        let mut wait = wait;
+        loop {
+            let messages = self.client.pending(self.after, wait)?;
+            if messages.is_empty() {
+                return Ok(handled);
+            }
+            let phones = relay::phones()?;
+            for message in &messages {
+                if matches!(self.handle(message, &phones)?, Outcome::Handled) {
+                    // Avant l'accusé de réception, qui peut échouer.
+                    self.published = None;
+                    self.client.acknowledge(message.seq)?;
+                    handled = true;
+                }
+                self.after = message.seq;
+            }
+            wait = Duration::ZERO;
+        }
+    }
+
+    fn handle(&mut self, message: &Pending, phones: &[Phone]) -> Result<Outcome> {
+        let Some(phone) = phones.iter().find(|phone| phone.name == message.sender) else {
+            // Téléphone révoqué : sa clé n'existe plus.
+            return Ok(Outcome::Handled);
+        };
+        let envelope = self.client.read(message.seq)?;
+        let address = Address {
+            sender: &phone.name,
+            recipient: LAPTOP,
+            message_id: &message.message_id,
+        };
+        let clear = match phone.key.open(address, &envelope) {
+            Ok(clear) => clear,
+            Err(error) => {
+                if self.reported.insert(message.seq) {
+                    eprintln!("message {} de {} : {error:#}", message.seq, phone.name);
+                }
+                return Ok(Outcome::Later);
+            }
+        };
+        let content = match serde_json::from_slice(&clear) {
+            Ok(content) => content,
+            Err(error) => {
+                eprintln!("message {} de {} ignoré : {error}", message.seq, phone.name);
+                return Ok(Outcome::Handled);
+            }
+        };
+        match content {
+            FromPhone::Share { text } => self.receive_share(phone, &message.message_id, &text),
+            FromPhone::SharePart {
+                share_id,
+                index,
+                data,
+            } => {
+                if !self.shares.contains_key(&share_id) || self.awaits_parts(&share_id) {
+                    if shared_file::keep_part(&share_id, index, &data)? {
+                        self.assemble(&share_id)?;
+                    } else {
+                        eprintln!("morceau {} de {} ignoré", message.seq, phone.name);
+                    }
+                }
+                Ok(Outcome::Handled)
+            }
+            FromPhone::ShareFile(file) => self.receive_file(phone, &message.message_id, file),
+            FromPhone::Retry { share_id } => {
+                if let Some(share) = self
+                    .shares
+                    .get_mut(&share_id)
+                    .filter(|share| share.state == ShareState::Failed && share.source().is_some())
+                {
+                    share.state = ShareState::Queued;
+                    share.error = None;
+                    share.attempts = 0;
+                    share.not_before = 0;
+                    self.save_shares()?;
+                }
+                Ok(Outcome::Handled)
+            }
+            FromPhone::Annotate {
+                share_id,
+                record_id,
+                note,
+                theme,
+            } => {
+                let entry_id = match (record_id, share_id) {
+                    (Some(record_id), _) => Some(record_id),
+                    (None, Some(share_id)) => match self.shares.get_mut(&share_id) {
+                        Some(share) if share.record_id.is_none() => {
+                            share.note = note.or_else(|| share.note.take());
+                            share.theme = theme.or_else(|| share.theme.take());
+                            self.save_shares()?;
+                            return Ok(Outcome::Handled);
+                        }
+                        Some(share) => share.record_id.clone(),
+                        // Son partage n'est pas encore arrivé.
+                        None => return Ok(Outcome::Later),
+                    },
+                    (None, None) => None,
+                };
+                if let Some(entry_id) = entry_id
+                    && let Err(error) =
+                        entries::annotate(&entry_id, note.as_deref(), theme.as_deref())
+                {
+                    eprintln!("note de {} ignorée : {error:#}", phone.name);
+                }
+                Ok(Outcome::Handled)
+            }
+            FromPhone::Resync => {
+                write_private(&relay::phone_state_path(&phone.name)?, &Sent::default())?;
+                Ok(Outcome::Handled)
+            }
+            FromPhone::Unknown => Ok(Outcome::Handled),
+        }
+    }
+
+    fn receive_share(&mut self, phone: &Phone, id: &str, text: &str) -> Result<Outcome> {
+        if self.shares.contains_key(id) {
+            return Ok(Outcome::Handled);
+        }
+        let link = text
+            .split_whitespace()
+            .find(|word| is_web_link(word))
+            .map(|link| link.trim_end_matches(['.', ',', '>', '"']));
+        let source = match link {
+            Some(link) => shared_url(link)?,
+            None => Err("Ce partage ne contient pas de lien."),
+        };
+        let supported = source.is_ok();
+        let error = source.as_ref().err().map(ToString::to_string);
+        let url = source.unwrap_or_default();
+        self.shares.insert(
+            id.to_string(),
+            Share {
+                record_id: entries::entry_id_for_url(&url),
+                url,
+                refused_link: link.filter(|_| !supported).map(ToString::to_string),
+                state: if supported {
+                    ShareState::Queued
+                } else {
+                    ShareState::Failed
+                },
+                error,
+                ..Share::new(phone)
+            },
+        );
+        self.save_shares()?;
+        Ok(Outcome::Handled)
+    }
+
+    fn receive_file(&mut self, phone: &Phone, id: &str, mut file: SharedFile) -> Result<Outcome> {
+        if self.shares.contains_key(id) || !shared_file::is_valid_id(id) {
+            return Ok(Outcome::Handled);
+        }
+        let mut share = Share::new(phone);
+        let refusal = file.refusal();
+        // Le chemin vient de ce PC, jamais d'un appareil.
+        file.path = None;
+        share.file = Some(file);
+        if let Some(reason) = refusal {
+            share.refuse(reason);
+            shared_file::remove(id)?;
+        }
+        self.shares.insert(id.to_string(), share);
+        self.save_shares()?;
+        self.assemble(id)?;
+        Ok(Outcome::Handled)
+    }
+
+    fn awaits_parts(&self, id: &str) -> bool {
+        self.shares.get(id).is_some_and(|share| {
+            share.state == ShareState::Queued
+                && share.file.as_ref().is_some_and(|file| file.path.is_none())
+        })
+    }
+
+    /// Réunit un fichier dès que son annonce et tous ses morceaux sont là.
+    fn assemble(&mut self, id: &str) -> Result<()> {
+        if !self.awaits_parts(id) {
+            return Ok(());
+        }
+        let Some(share) = self.shares.get_mut(id) else {
+            return Ok(());
+        };
+        let Some(file) = share.file.as_mut() else {
+            return Ok(());
+        };
+        match file.assemble(id)? {
+            Assembly::Ready(path) => file.path = Some(path),
+            Assembly::Refused(reason) => {
+                share.refuse(reason);
+                shared_file::remove(id)?;
+            }
+            Assembly::Incomplete => {
+                let age = Duration::from_secs(now_secs().saturating_sub(share.received_at));
+                if age < shared_file::MAX_AGE {
+                    return Ok(());
+                }
+                share.refuse("Ce fichier n'est jamais arrivé en entier. Partage-le de nouveau.");
+                shared_file::remove(id)?;
+            }
+        }
+        self.save_shares()
+    }
+
+    fn save_shares(&self) -> Result<()> {
+        write_private(&self.shares_path, &self.shares)
+    }
+
+    /// Suit les Captures en cours, puis lance la prochaine. Une seule à la fois :
+    /// vingt liens reçus d'un coup ne saturent pas le PC. Rend `true` si une Entrée a
+    /// reçu la note gardée avec son Envoi.
+    fn advance(&mut self, entries: &[Entry]) -> Result<bool> {
+        if self
+            .shares
+            .values()
+            .all(|share| share.state == ShareState::Done || share.source().is_none())
+        {
+            return Ok(false);
+        }
+        let now = now_secs();
+        let mut annotated = false;
+        let sends = sends::list()?;
+        for share in self.shares.values_mut() {
+            if share.state != ShareState::Done
+                && share.attempts > 0
+                && let Some(send) = sends
+                    .iter()
+                    .find(|send| Some(send.source.as_str()) == share.source())
+                && share.started_at <= send.sent_at
+            {
+                annotated |= share.follow(send, now);
+            }
+        }
+        // Une Source déjà décrite n'est pas capturée de nouveau.
+        for share in self.shares.values_mut() {
+            let known = entries
+                .iter()
+                .any(|entry| entry.described && Some(&entry.id) == share.record_id.as_ref());
+            if known && share.state == ShareState::Queued {
+                share.state = ShareState::Done;
+                share.error = None;
+            }
+        }
+        if !self
+            .shares
+            .values()
+            .any(|share| share.state == ShareState::Running)
+            && let Some(share) = self
+                .shares
+                .values_mut()
+                .filter(|share| {
+                    share.state == ShareState::Queued
+                        && share.source().is_some()
+                        && share.not_before <= now
+                })
+                .min_by_key(|share| share.received_at)
+        {
+            share.attempts = share.attempts.saturating_add(1);
+            share.started_at = now;
+            share.state = ShareState::Running;
+            let started = match share.file.as_ref().and_then(|file| file.path.as_deref()) {
+                Some(path) => sends::start_file(path),
+                None => sends::start(&share.url),
+            };
+            if let Err(error) = started {
+                share.fail(format!("{error:#}"), now);
+            }
+        }
+        for (id, share) in &mut self.shares {
+            if share.state == ShareState::Done
+                && let Some(file) = share.file.as_mut()
+                && file.path.take().is_some()
+            {
+                shared_file::remove(id)?;
+            }
+        }
+        self.save_shares()?;
+        Ok(annotated)
+    }
+
+    fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
+        let path = relay::phone_state_path(&phone.name)?;
+        let mut outbox = Outbox {
+            client: &self.client,
+            phone,
+            sent: read_private(&path)?,
+            path,
+        };
+        let statuses = |outbox: &mut Outbox<'_>, done: bool| -> Result<Delivery> {
+            for (id, share) in &self.shares {
+                if (share.phone == phone.name || share.is_shown_everywhere())
+                    && (share.state == ShareState::Done) == done
+                    && outbox.status(id, share)? == Delivery::MailboxFull
+                {
+                    return Ok(Delivery::MailboxFull);
+                }
+            }
+            Ok(Delivery::Delivered)
+        };
+        // « Terminé » part après la fiche : le téléphone peut alors l'ouvrir.
+        if statuses(&mut outbox, false)? == Delivery::Delivered
+            && outbox.library(entries)? == Delivery::Delivered
+        {
+            return statuses(&mut outbox, true);
+        }
+        Ok(Delivery::MailboxFull)
+    }
+}
+
+/// Une Capture, une Dérivation ou une note est publiée par un renommage : la date
+/// de son dossier change.
+fn stamp(repository: &Path, relay: &Path) -> Result<Stamp> {
+    let captures = repository.join("captures");
+    let mut paths = vec![
+        relay.join("phones.json"),
+        repository.join("annotations"),
+        captures.clone(),
+    ];
+    match fs::read_dir(&captures) {
+        Ok(directory) => {
+            for capture in directory {
+                let capture = capture.context("reading Capture directory entry")?;
+                paths.push(capture.path().join("derivatives"));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("listing Captures"),
+    }
+    paths.sort_unstable();
+    paths
+        .into_iter()
+        .map(|path| match fs::metadata(&path) {
+            Ok(metadata) => {
+                let modified = metadata
+                    .modified()
+                    .with_context(|| format!("reading the date of {}", path.display()))?;
+                Ok((path, Some(modified)))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((path, None)),
+            Err(error) => Err(error).with_context(|| format!("checking {}", path.display())),
+        })
+        .collect()
+}
+
+fn remove_stale_temporaries(directory: &Path) -> Result<()> {
+    for entry in fs::read_dir(directory).context("listing relay state")? {
+        let entry = entry.context("reading relay state entry")?;
+        let path = entry.path();
+        let stale = path.extension().is_some_and(|extension| extension == "tmp")
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| {
+                    modified
+                        .elapsed()
+                        .is_ok_and(|age| age >= STALE_TEMPORARY_AGE)
+                });
+        if stale {
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+struct Outbox<'a> {
+    client: &'a Client,
+    phone: &'a Phone,
+    sent: Sent,
+    path: PathBuf,
+}
+
+impl Outbox<'_> {
+    fn deliver(&self, kind: &str, mut message: Value) -> Result<Delivery> {
+        if let Some(message) = message.as_object_mut() {
+            message.insert("v".to_string(), json!(1));
+            message.insert("type".to_string(), json!(kind));
+            message.insert(
+                "updated_at".to_string(),
+                json!(format!("{:.3}", jiff::Timestamp::now())),
+            );
+        }
+        self.client.deliver(self.phone, &message)
+    }
+
+    fn save(&self) -> Result<()> {
+        write_private(&self.path, &self.sent)
+    }
+
+    fn status(&mut self, id: &str, share: &Share) -> Result<Delivery> {
+        let status = share.status(id);
+        let digest = sha256_bytes(status.to_string().as_bytes());
+        if self.sent.statuses.get(id) == Some(&digest) {
+            return Ok(Delivery::Delivered);
+        }
+        let delivery = self.deliver("share_status", status)?;
+        if delivery == Delivery::Delivered {
+            self.sent.statuses.insert(id.to_string(), digest);
+            self.save()?;
+        }
+        Ok(delivery)
+    }
+
+    fn library(&mut self, entries: &[Entry]) -> Result<Delivery> {
+        // Un dossier de données absent ne doit pas vider le téléphone.
+        if entries.is_empty() {
+            return Ok(Delivery::Delivered);
+        }
+        let changed = entries
+            .iter()
+            .map(|entry| self.parcel(entry))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        for parcels in changed.chunks(PARALLEL_DELIVERIES) {
+            if self.deliver_together(parcels)? == Delivery::MailboxFull {
+                return Ok(Delivery::MailboxFull);
+            }
+        }
+        let known = entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<HashSet<_>>();
+        let removed = self
+            .sent
+            .records
+            .keys()
+            .filter(|id| !known.contains(id.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        for id in removed {
+            if self.deliver("record_removed", json!({"record_id": id}))? == Delivery::MailboxFull {
+                return Ok(Delivery::MailboxFull);
+            }
+            self.sent.records.remove(&id);
+            self.sent.thumbnails.remove(&id);
+            self.save()?;
+        }
+        if !self.sent.complete {
+            let ids = entries.iter().map(|entry| &entry.id).collect::<Vec<_>>();
+            if self.deliver("library", json!({"record_ids": ids}))? == Delivery::MailboxFull {
+                return Ok(Delivery::MailboxFull);
+            }
+            self.sent.complete = true;
+            self.save()?;
+        }
+        Ok(Delivery::Delivered)
+    }
+
+    /// Ce que l'appareil n'a pas encore de cette Entrée. `None` s'il est à jour.
+    fn parcel<'a>(&self, entry: &'a Entry) -> Result<Option<Parcel<'a>>> {
+        let record = serde_json::to_value(entry).context("serializing Library Entry")?;
+        let digest = sha256_bytes(record.to_string().as_bytes());
+        let record =
+            (self.sent.records.get(&entry.id) != Some(&digest)).then_some((record, digest));
+        let needs_thumbnail = self.sent.thumbnails.get(&entry.id) != Some(&entry.capture_id);
+        Ok((record.is_some() || needs_thumbnail).then_some(Parcel {
+            entry,
+            record,
+            needs_thumbnail,
+        }))
+    }
+
+    /// Envoie plusieurs Entrées à la fois : un premier envoi compte des centaines de
+    /// messages. Ce qui est arrivé est noté même si une autre Entrée échoue.
+    // Sans `collect`, chaque envoi attendrait la fin du précédent.
+    #[allow(clippy::needless_collect)]
+    fn deliver_together(&mut self, parcels: &[Parcel<'_>]) -> Result<Delivery> {
+        let outbox = &*self;
+        let results = thread::scope(|scope| {
+            let workers = parcels
+                .iter()
+                .map(|parcel| scope.spawn(move || outbox.deliver_parcel(parcel)))
+                .collect::<Vec<_>>();
+            workers
+                .into_iter()
+                .map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow!("a delivery stopped unexpectedly")))
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut outcome = Ok(Delivery::Delivered);
+        for (parcel, result) in parcels.iter().zip(results) {
+            match result {
+                Ok(Delivery::Delivered) => {
+                    let id = &parcel.entry.id;
+                    if let Some((_, digest)) = &parcel.record {
+                        self.sent.records.insert(id.clone(), digest.clone());
+                    }
+                    if parcel.needs_thumbnail {
+                        self.sent
+                            .thumbnails
+                            .insert(id.clone(), parcel.entry.capture_id.clone());
+                    }
+                }
+                other => outcome = other,
+            }
+        }
+        self.save()?;
+        outcome
+    }
+
+    fn deliver_parcel(&self, parcel: &Parcel<'_>) -> Result<Delivery> {
+        let entry = parcel.entry;
+        if let Some((record, _)) = &parcel.record {
+            let message = json!({"record_id": entry.id, "record": record});
+            if self.deliver("record", message)? == Delivery::MailboxFull {
+                return Ok(Delivery::MailboxFull);
+            }
+        }
+        if !parcel.needs_thumbnail {
+            return Ok(Delivery::Delivered);
+        }
+        match thumbnail(entry) {
+            Ok(Some(data)) => {
+                let message = json!({"record_id": entry.id, "mime": "image/jpeg", "data": data});
+                return self.deliver("thumbnail", message);
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("miniature de {} absente : {error:#}", entry.id),
+        }
+        Ok(Delivery::Delivered)
+    }
+}
+
+/// Une Entrée à envoyer, en tout ou partie.
+struct Parcel<'a> {
+    entry: &'a Entry,
+    /// La fiche et son empreinte, si elle a changé.
+    record: Option<(Value, String)>,
+    needs_thumbnail: bool,
+}
+
+fn thumbnail(entry: &Entry) -> Result<Option<String>> {
+    entries::thumbnail(&entry.capture_id)?
+        .map(|path| {
+            fs::read(&path)
+                .map(|image| STANDARD.encode(image))
+                .with_context(|| format!("reading thumbnail {}", path.display()))
+        })
+        .transpose()
+}
+
+fn is_web_link(word: &str) -> bool {
+    word.starts_with("https://") || word.starts_with("http://")
+}
+
+/// Adresse à capturer pour un lien partagé, ou la raison de son refus. Une panne
+/// de réseau est une erreur : le lien sera relu.
+fn shared_url(link: &str) -> Result<std::result::Result<String, &'static str>> {
+    let accepted = |link: &str| entries::shared_source(link).map(SharedSource::into_url);
+    let is_share_link = Url::parse(link).is_ok_and(|url| {
+        url.scheme() == "https"
+            && matches!(url.host_str(), Some("instagram.com" | "www.instagram.com"))
+            && url.port().is_none()
+            && url.path().starts_with("/share/")
+    });
+    if !is_share_link {
+        return Ok(accepted(link));
+    }
+    // Instagram redirige un lien `/share/` vers le post. Une seule redirection
+    // est lue, sans la suivre : la requête ne quitte pas Instagram.
+    let output = Command::new("curl")
+        .args(["-q", "--silent", "--show-error", "--proto", "=https"])
+        .args(["--max-time", "20", "--output", "/dev/null"])
+        .args(["--write-out", "%{redirect_url}", "--", link])
+        .stdin(Stdio::null())
+        .output()
+        .context("launching curl")?;
+    if !output.status.success() {
+        bail!(
+            "resolving an Instagram share link: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let target = String::from_utf8_lossy(&output.stdout);
+    let target = target.trim();
+    // Sans redirection, le lien d'origine est refusé avec sa raison.
+    Ok(accepted(if target.is_empty() { link } else { target }))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
+    use assert_fs::TempDir;
+
+    use super::{Failure, StructuredError, remove_stale_temporaries, stamp};
+
+    #[test]
+    fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
+        let repository = TempDir::new().unwrap();
+        let relay = TempDir::new().unwrap();
+        let read = || stamp(repository.path(), relay.path()).unwrap();
+        let old = SystemTime::now() - Duration::from_mins(1);
+        let mut previous = read();
+        assert_eq!(previous, read());
+
+        for created in [
+            "captures/one/derivatives",
+            "captures/one/derivatives/card",
+            "captures/two",
+            "annotations",
+            "annotations/note.json",
+        ] {
+            fs::create_dir_all(repository.path().join(created)).unwrap();
+            assert_ne!(previous, read(), "{created}");
+            for directory in ["captures", "captures/one/derivatives", "annotations"] {
+                if let Ok(directory) = File::open(repository.path().join(directory)) {
+                    directory.set_modified(old).unwrap();
+                }
+            }
+            previous = read();
+        }
+        fs::write(relay.path().join("phones.json"), "[]").unwrap();
+        assert_ne!(previous, read());
+    }
+
+    #[test]
+    fn a_failed_page_is_explained_and_retried_only_when_it_can_help() {
+        for (code, message, expected, is_final) in [
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 403",
+                "(403)",
+                true,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 404",
+                "(404)",
+                true,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: 503",
+                "(503)",
+                false,
+            ),
+            (
+                "web_navigation_failed",
+                "web_navigation_failed: timeout",
+                "ne répond pas",
+                false,
+            ),
+            ("web_private_target_refused", "", "publique", true),
+            (
+                "web_not_a_page",
+                "web_not_a_page: application/pdf",
+                "fichier",
+                true,
+            ),
+            (
+                "web_dns_resolution_failed",
+                "ENOTFOUND",
+                "introuvable",
+                false,
+            ),
+            ("capture_failed", "détail", "détail", false),
+        ] {
+            let failure = Failure::from_error(&StructuredError {
+                code: code.to_string(),
+                message: message.to_string(),
+                capability: None,
+            });
+            assert!(failure.message.contains(expected), "{failure:?}");
+            assert_eq!(failure.is_final, is_final, "{code} {message}");
+        }
+    }
+
+    #[test]
+    fn only_old_temporary_files_are_removed() {
+        let directory = TempDir::new().unwrap();
+        let old = SystemTime::now() - Duration::from_hours(2);
+        for (name, stale) in [("old.tmp", true), ("new.tmp", false), ("phones.json", true)] {
+            let file = File::create(directory.path().join(name)).unwrap();
+            if stale {
+                file.set_modified(old).unwrap();
+            }
+        }
+
+        remove_stale_temporaries(directory.path()).unwrap();
+
+        let left = |name: &str| directory.path().join(name).exists();
+        assert!(!left("old.tmp"));
+        assert!(left("new.tmp"));
+        assert!(left("phones.json"));
+    }
+}

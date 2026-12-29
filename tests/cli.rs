@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use assert_cmd::Command;
 use predicates::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -34,14 +34,19 @@ fn unique_temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+/// La copie finale est faite par un autre processus : un test parallèle qui lance
+/// un binaire au même moment hériterait sinon du fichier ouvert en écriture, et
+/// Linux refuserait de l'exécuter (`ETXTBSY`).
 fn write_executable(dir: &Path, name: &str, script: &str) {
-    let path = dir.join(name);
-    fs::write(&path, script).expect("écriture du faux binaire");
-    let mut perms = fs::metadata(&path)
-        .expect("lecture des métadonnées du faux binaire")
-        .permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod du faux binaire");
+    let source = dir.join(format!("{name}.source"));
+    fs::write(&source, script).expect("écriture du faux binaire");
+    let status = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .arg(&source)
+        .arg(dir.join(name))
+        .status()
+        .expect("lancement d'install");
+    assert!(status.success(), "installation du faux binaire {name}");
 }
 
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
@@ -475,6 +480,7 @@ case "$url" in
     final="$url"
     ;;
   https://93.184.216.34/slow-child)
+    printf '%s' "$$" > "$out/renderer-pid"
     printf 'x' > "$out/renderer-started"
     while :; do :; done
     ;;
@@ -692,6 +698,27 @@ fn wait_for_capture_staging_file(captures: &Path, name: &str, timeout: Duration)
             return true;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn staging_renderer_pid(captures: &Path) -> String {
+    fs::read_dir(captures)
+        .expect("Référentiel de Captures")
+        .filter_map(Result::ok)
+        .find_map(|entry| fs::read_to_string(entry.path().join("renderer-pid")).ok())
+        .expect("PID du renderer")
+}
+
+fn wait_for_process_exit(pid: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(Instant::now);
+    while Instant::now() < deadline {
+        if !Path::new("/proc").join(pid).exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     false
 }
@@ -931,6 +958,22 @@ fn create_instagram_photo_capture(env: &TestEnv, locator: &str) -> String {
         .to_string()
 }
 
+fn search_knowledge(env: &TestEnv, query: &str) -> Vec<Value> {
+    let found: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "search", query])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("résultats JSON valides");
+    found["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("Résultats de connaissance attendus : {found}"))
+        .clone()
+}
+
 fn publish_knowledge_card(env: &TestEnv, capture_id: &str, statements: &[Value]) -> (Value, Value) {
     let capture = inspect_agent_capture(env, capture_id);
     let reference = serde_json::json!({
@@ -1056,7 +1099,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.3.0-alpha.6\n")
+        .stdout("scriptor 0.3.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -2264,36 +2307,59 @@ fn capture_continue_fails_cleanly_when_a_child_acquisition_crashes() {
     );
 }
 
-#[test]
-fn capture_continue_cancellation_stops_a_running_web_child() {
-    let env = TestEnv::new("continue-web-cancellation");
+/// Lance une Capture enfant dont le renderer ne finit jamais.
+fn start_endless_web_child(env: &TestEnv) -> (String, String) {
     env.install_binary(
         "scriptor-page-renderer",
         FAKE_PAGE_RENDERER_RESOLUTION_CASES,
     );
-    let created = create_safe_web_capture(&env, "https://93.184.216.34/slow-root");
-    let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
+    let created = create_safe_web_capture(env, "https://93.184.216.34/slow-root");
+    let root = wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
-    let continued = continue_safe_web_capture(&env, root_capture);
+    let continued = continue_safe_web_capture(env, root_capture);
     let continuation_id = continued["job"]["job_id"]
         .as_str()
         .expect("Job de continuation");
+    let captures = env.xdg_data.join("scriptor/v2/captures");
     assert!(
-        wait_for_capture_staging_file(
-            &env.xdg_data.join("scriptor/v2/captures"),
-            "renderer-started",
-            Duration::from_secs(2)
-        ),
+        wait_for_capture_staging_file(&captures, "renderer-started", Duration::from_secs(2)),
         "le renderer enfant ne démarre pas"
     );
+    (continuation_id.to_string(), staging_renderer_pid(&captures))
+}
+
+#[test]
+fn capture_continue_cancellation_stops_a_running_web_child() {
+    let env = TestEnv::new("continue-web-cancellation");
+    let (continuation_id, renderer) = start_endless_web_child(&env);
     env.command()
-        .args(["job", "cancel", continuation_id])
+        .args(["job", "cancel", &continuation_id])
         .assert()
         .success()
         .stdout(predicate::str::contains("\"state\":\"cancelled\""));
-    let cancelled = wait_for_agent_job(&env, continuation_id);
+    let cancelled = wait_for_agent_job(&env, &continuation_id);
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
     assert_eq!(cancelled["child_capture_ids"], serde_json::json!([]));
+    assert!(
+        wait_for_process_exit(&renderer, Duration::from_secs(5)),
+        "le renderer {renderer} survit à l'annulation"
+    );
+}
+
+#[test]
+fn an_unreadable_job_stops_its_running_web_renderer() {
+    let env = TestEnv::new("web-unreadable-job");
+    let (continuation_id, renderer) = start_endless_web_child(&env);
+    fs::remove_file(
+        env.xdg_data
+            .join("scriptor/v2/jobs")
+            .join(format!("{continuation_id}.json")),
+    )
+    .expect("suppression du Job");
+    assert!(
+        wait_for_process_exit(&renderer, Duration::from_secs(5)),
+        "le renderer {renderer} survit à son Job"
+    );
 }
 
 #[test]
@@ -3635,18 +3701,13 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     let results = found["results"]
         .as_array()
         .expect("Résultats de connaissance");
-    assert_eq!(results.len(), kinds.len());
-    assert_eq!(
-        results
-            .iter()
-            .map(|result| result["kind"].as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
-        kinds
-            .iter()
-            .map(|(_, kind)| Some(*kind))
-            .collect::<std::collections::BTreeSet<_>>()
-    );
+    assert_eq!(results.len(), 1, "une Source ne donne qu'un Résultat");
     assert_eq!(results[0]["statement_id"], "declaration");
+    for (id, kind) in kinds.iter().skip(1) {
+        let typed = search_knowledge(&env, &format!("type {id}"));
+        assert_eq!(typed[0]["statement_id"], *id);
+        assert_eq!(typed[0]["kind"], *kind);
+    }
     for result in results {
         assert!(
             result["text"]
@@ -3684,21 +3745,280 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     assert_eq!(published, expected);
     assert!(published["knowledge_core"]["statements"][0]["anchors"].is_array());
 
-    let all_words: Value = serde_json::from_slice(
-        &env.command()
-            .args(["knowledge", "search", "ecole absente"])
-            .assert()
-            .success()
-            .get_output()
-            .stdout,
-    )
-    .expect("page vide JSON valide");
-    assert!(all_words["results"].as_array().is_some_and(Vec::is_empty));
+    assert!(search_knowledge(&env, "ecole absente introuvable").is_empty());
     env.command()
         .args(["knowledge", "search", "!!!"])
         .assert()
         .success()
         .stdout(predicate::str::contains("\"code\":\"invalid_request\""));
+}
+
+#[test]
+fn knowledge_search_matches_words_across_statements_and_word_forms() {
+    let env = TestEnv::new("knowledge-search-forms");
+    let publish = |name: &str, texts: &[&str]| {
+        let capture_id = create_text_capture_with_content(&env, name, name);
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "proof-source");
+        let statements = texts
+            .iter()
+            .enumerate()
+            .map(|(rank, text)| {
+                knowledge_statement(&format!("s{rank}"), "observation", text, &reference)
+            })
+            .collect::<Vec<_>>();
+        publish_knowledge_card(&env, &capture_id, &statements);
+        capture_id
+    };
+    let charts = publish(
+        "charts.txt",
+        &[
+            "Une bibliothèque nommée Nivo.",
+            "Elle dessine des graphiques animés pour React.",
+        ],
+    );
+    let other = publish("other.txt", &["La Source indique : Des vidéos pour React."]);
+
+    for query in [
+        "nivo graphique",
+        "bibliotheque de graphiques React",
+        "graphique animée",
+        "le graphique",
+    ] {
+        let results = search_knowledge(&env, query);
+        assert_eq!(results[0]["reference"]["capture_id"], *charts, "{query}");
+    }
+    assert_eq!(
+        search_knowledge(&env, "vidéo")[0]["reference"]["capture_id"],
+        *other
+    );
+    // Les mots vides et le préfixe de mise en forme ne font rien correspondre.
+    assert!(search_knowledge(&env, "la source").is_empty());
+    assert!(search_knowledge(&env, "des tomates").is_empty());
+    // La phrase exacte passe devant, même avec un mot vide au milieu.
+    publish("words.txt", &["Le bord du tableau, le tableau du bord."]);
+    let phrase = publish("phrase.txt", &["Un tableau de bord à côté du bord de mer."]);
+    publish("later.txt", &["Le bord du tableau, le tableau du bord."]);
+    assert_eq!(
+        search_knowledge(&env, "tableau de bord")[0]["reference"]["capture_id"],
+        *phrase
+    );
+    // L'Énoncé affiché est celui qui contient le plus de mots cherchés.
+    assert_eq!(
+        search_knowledge(&env, "graphiques React")[0]["statement_id"],
+        "s1"
+    );
+}
+
+const FAKE_REMOTE_CURL: &str = r#"#!/bin/sh
+set -eu
+here="${0%/*}"
+copy() { line=""; read -r line < "$1" || true; printf '%s\n' "$line" > "$2"; }
+printf '%s\n' "$@" > "$here/curl-arguments"
+copy /dev/stdin "$here/curl-stdin"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift 2 ;;
+    --data-binary) copy "${2#@}" "$here/curl-body"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+copy "$here/curl-response" "$output"
+read -r status < "$here/curl-status" || true
+exit "$status"
+"#;
+
+fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
+    env.write_config(&env.work_dir);
+    let key = env.work_dir.join("llm.key");
+    fs::write(&key, "clef-de-test\n").expect("écriture de la clé de test");
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
+    let content = format!(
+        "{base}\n[remote_derive]\nbase_url = \"https://llm.example/v1\"\nmodel = \"vision-test\"\napi_key_file = \"{}\"\n",
+        key.display()
+    );
+    fs::write(&config, content).expect("écriture de la configuration de test");
+    env.install_binary("curl", FAKE_REMOTE_CURL);
+    fs::write(env.bin_dir.join("curl-status"), status).expect("écriture du statut");
+    fs::write(env.bin_dir.join("curl-response"), response).expect("écriture de la réponse");
+}
+
+fn remote_response(finish_reason: &str) -> String {
+    let description = serde_json::json!({
+        "titre": "Bibliothèque de graphiques Nivo",
+        "theme": "Dashboard",
+        "resume": "La Source présente une bibliothèque de graphiques.",
+        "points_cles": ["Elle dessine des courbes."],
+        "outils": ["Nivo"],
+        "visuel": "",
+        "termes_fr": ["librairie de graphiques"],
+        "termes_en": ["react chart library"],
+    });
+    serde_json::json!({
+        "choices": [{
+            "finish_reason": finish_reason,
+            "message": {"content": description.to_string()},
+        }],
+    })
+    .to_string()
+}
+
+fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args([
+                "derive",
+                capture_id,
+                "--recipe",
+                "knowledge-card",
+                "--provider",
+                "scriptor-remote-derive",
+                "--policy",
+                "remote-derive@1",
+                "--whole-capture",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de Derive distant JSON valide");
+    wait_for_agent_job(
+        env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    )
+}
+
+#[test]
+fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() {
+    let env = TestEnv::new("remote-derive");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let capture_id = create_text_capture(&env);
+    let finished = run_remote_derive(&env, &capture_id);
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+
+    let results = search_knowledge(&env, "react chart library");
+    assert_eq!(results[0]["reference"]["capture_id"], *capture_id);
+    assert_eq!(results[0]["statement_id"], "description-resume");
+    assert_eq!(results[0]["kind"], "interpretation");
+
+    let read = |name: &str| fs::read_to_string(env.bin_dir.join(name)).expect("trace de curl");
+    assert!(read("curl-stdin").contains("Authorization: Bearer clef-de-test"));
+    assert!(!read("curl-arguments").contains("clef-de-test"));
+    assert!(read("curl-arguments").contains("https://llm.example/v1/chat/completions"));
+    assert!(read("curl-body").contains("Une preuve locale."));
+
+    let capture_dir = env.xdg_data.join("scriptor/v2/captures").join(&capture_id);
+    let derivative = capture_dir.join("derivatives").join(
+        finished["derive_id"]
+            .as_str()
+            .expect("identifiant de Dérivé"),
+    );
+    let mut files = fs::read_dir(&derivative)
+        .expect("lecture du Dérivé")
+        .map(|entry| {
+            let path = entry.expect("fichier du Dérivé").path();
+            let content = fs::read_to_string(&path).expect("fichier texte du Dérivé");
+            assert!(!content.contains("clef-de-test"), "{}", path.display());
+            path.file_name()
+                .expect("nom de fichier")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    let card: Value = serde_json::from_str(
+        &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+    )
+    .expect("Fiche JSON valide");
+    assert_eq!(
+        card["knowledge_core"]["title"],
+        "Bibliothèque de graphiques Nivo"
+    );
+    assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    let responses = call_mcp(
+        &env,
+        &[
+            (
+                "search",
+                serde_json::json!({"query": "react chart library"}),
+            ),
+            ("get_record", serde_json::json!({"capture_id": capture_id})),
+        ],
+    );
+    for described in [
+        &responses[1]["structuredContent"]["results"][0],
+        &responses[2]["structuredContent"],
+    ] {
+        assert_eq!(described["title"], "Bibliothèque de graphiques Nivo");
+        assert_eq!(described["theme"], "Dashboard");
+    }
+    assert_eq!(
+        files,
+        ["content", "context.json", "manifest.json", "prompt.txt"]
+    );
+}
+
+#[test]
+fn remote_provider_fails_without_publishing_on_refused_or_truncated_calls() {
+    for (label, status, response, expected) in [
+        (
+            "remote-derive-refused",
+            "22",
+            "{\"error\":\"clef-de-test refusee\"}".to_string(),
+            "remote model call failed",
+        ),
+        (
+            "remote-derive-truncated",
+            "0",
+            remote_response("length"),
+            "truncated",
+        ),
+    ] {
+        let env = TestEnv::new(label);
+        configure_remote_derive(&env, status, &response);
+        let capture_id = create_text_capture(&env);
+        let finished = run_remote_derive(&env, &capture_id);
+        assert_eq!(finished["state"], "failed", "{finished}");
+        let message = finished["error"]["message"]
+            .as_str()
+            .expect("erreur du Job");
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("clef-de-test"), "{message}");
+        let capture = inspect_agent_capture(&env, &capture_id);
+        assert_eq!(capture["derivatives"].as_array().map(Vec::len), Some(0));
+    }
+}
+
+#[test]
+fn remote_provider_requires_its_own_policy() {
+    let env = TestEnv::new("remote-derive-policy");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let capture_id = create_text_capture(&env);
+    for (provider, policy) in [
+        ("scriptor-remote-derive", "safe-local@1"),
+        ("scriptor-remote-derive", "safe-web@1"),
+        ("scriptor-local-derive", "remote-derive@1"),
+    ] {
+        env.command()
+            .args([
+                "derive",
+                &capture_id,
+                "--recipe",
+                "knowledge-card",
+                "--provider",
+                provider,
+                "--policy",
+                policy,
+                "--whole-capture",
+            ])
+            .assert()
+            .stdout(predicate::str::contains("not_allowed"));
+    }
+    assert!(!env.bin_dir.join("curl-arguments").exists());
 }
 
 #[test]
@@ -4166,20 +4486,25 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
 #[test]
 fn knowledge_search_paginates_stably_and_rebuilds_its_projection() {
     let env = TestEnv::new("knowledge-search-pagination");
-    let capture_id = create_text_capture_with_content(&env, "pagination.txt", "Source brute.\n");
-    let capture = inspect_agent_capture(&env, &capture_id);
-    let reference = artifact_reference(&capture_id, &capture, "proof-source");
-    let statements: Vec<Value> = (0..21)
-        .map(|number| {
-            knowledge_statement(
+    for number in 0..21 {
+        let capture_id = create_text_capture_with_content(
+            &env,
+            &format!("pagination-{number:02}.txt"),
+            &format!("Source brute {number:02}.\n"),
+        );
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "proof-source");
+        publish_knowledge_card(
+            &env,
+            &capture_id,
+            &[knowledge_statement(
                 &format!("statement-{number:02}"),
                 "observation",
                 &format!("Pagination stable needle {number:02}."),
                 &reference,
-            )
-        })
-        .collect();
-    publish_knowledge_card(&env, &capture_id, &statements);
+            )],
+        );
+    }
 
     let first: Value = serde_json::from_slice(
         &env.command()
@@ -4365,6 +4690,8 @@ fn knowledge_search_social_variants_supersede_only_when_their_proofs_match() {
             &reference,
             &[knowledge_statement("post", "observation", text, &reference)],
         );
+        // Les Fiches sont datées à la seconde.
+        std::thread::sleep(Duration::from_millis(1100));
     }
     let same_state: Value = serde_json::from_slice(
         &env.command()
@@ -4409,7 +4736,16 @@ fn knowledge_search_social_variants_supersede_only_when_their_proofs_match() {
             .stdout,
     )
     .expect("résultats social modifiés JSON valides");
-    assert_eq!(changed_state["results"].as_array().map(Vec::len), Some(2));
+    assert_eq!(changed_state["results"].as_array().map(Vec::len), Some(1));
+    // Les deux États restent retrouvables, dans l'unique Résultat du post.
+    for (query, capture_id) in [
+        ("preuve modifié", &changed_id),
+        ("variante récente", &second_id),
+    ] {
+        let results = search_knowledge(&env, query);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["reference"]["capture_id"], **capture_id);
+    }
 }
 
 #[test]
@@ -5466,4 +5802,920 @@ fn newly_queued_job_is_not_reconciled_before_its_worker_can_register() {
     )
     .expect("Job JSON valide");
     assert_eq!(job["state"], "queued", "{job}");
+}
+
+/// Envoie des appels d'outils au serveur MCP, puis ferme son entrée. Retourne
+/// la réponse d'initialisation suivie d'une réponse par appel.
+fn call_mcp(env: &TestEnv, calls: &[(&str, Value)]) -> Vec<Value> {
+    let mut messages = vec![
+        serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    ];
+    messages.extend((1..).zip(calls).map(|(id, (name, arguments))| {
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": name,
+            "arguments": arguments,
+        }})
+    }));
+    let input = messages
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let output = env
+        .command()
+        .arg("mcp")
+        .write_stdin(format!("{input}\n"))
+        .timeout(Duration::from_secs(20))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let mut responses = String::from_utf8(output)
+        .expect("sortie MCP UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("message MCP JSON"))
+        .collect::<Vec<_>>();
+    responses.sort_by_key(|response| response["id"].as_u64());
+    assert_eq!(
+        responses.iter().skip(1).count(),
+        calls.len(),
+        "{responses:?}"
+    );
+    responses
+        .into_iter()
+        .map(|response| response["result"].clone())
+        .collect()
+}
+
+#[test]
+fn mcp_finds_and_reads_a_record_without_writing_captures() {
+    let env = TestEnv::new("mcp-read");
+    let content = "é".repeat(15_000);
+    let capture_id = create_text_capture_with_content(&env, "charts.txt", &content);
+    let capture = inspect_agent_capture(&env, &capture_id);
+    let reference = artifact_reference(&capture_id, &capture, "proof-source");
+    let repeated = "Aucun texte exploitable.";
+    publish_knowledge_card(
+        &env,
+        &capture_id,
+        &[
+            knowledge_statement("s1", "observation", "Des graphiques React.", &reference),
+            knowledge_statement("s2", "uncertainty", repeated, &reference),
+            knowledge_statement("s3", "uncertainty", repeated, &reference),
+        ],
+    );
+    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let before = fs::read_dir(&captures).expect("Captures").count();
+
+    let id = serde_json::json!(capture_id);
+    let responses = call_mcp(
+        &env,
+        &[
+            ("search", serde_json::json!({"query": "graphique"})),
+            ("get_record", serde_json::json!({"capture_id": id})),
+            (
+                "read_text",
+                serde_json::json!({"capture_id": id, "artifact_id": "proof-source"}),
+            ),
+            (
+                "read_text",
+                serde_json::json!({"capture_id": id, "artifact_id": "proof-source", "offset": 20_000}),
+            ),
+        ],
+    );
+
+    assert_eq!(responses[0]["serverInfo"]["name"], "scriptor");
+    let found = &responses[1]["structuredContent"];
+    assert_eq!(found["total"], 1, "{found}");
+    assert_eq!(found["results"][0]["capture_id"], id);
+    assert_eq!(found["results"][0]["text"], "Des graphiques React.");
+    assert!(found.get("next_offset").is_none());
+    let record = &responses[2]["structuredContent"];
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert_eq!(
+        statements.len(),
+        2,
+        "un Énoncé répété n'apparaît qu'une fois"
+    );
+    assert_eq!(record["texts"][0]["artifact_id"], "proof-source");
+    let first = &responses[3]["structuredContent"];
+    let second = &responses[4]["structuredContent"];
+    assert_eq!(first["next_offset"], 20_000);
+    assert!(second.get("next_offset").is_none());
+    let text = format!(
+        "{}{}",
+        first["text"].as_str().expect("début du texte"),
+        second["text"].as_str().expect("fin du texte")
+    );
+    assert_eq!(text, content);
+    assert_eq!(
+        fs::read_dir(&captures).expect("Captures").count(),
+        before,
+        "le serveur MCP ne crée aucune Capture"
+    );
+}
+
+#[test]
+fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
+    let env = TestEnv::new("mcp-recapture");
+    env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    let mut captures = Vec::new();
+    for (caption, url, id, text) in [
+        (
+            "Caption Instagram complete",
+            "https://www.instagram.com/p/post-1/",
+            "s1",
+            "Ancienne Fiche.",
+        ),
+        (
+            "Caption corrigee",
+            "https://www.instagram.com/alice/p/post-1/",
+            "description-resume",
+            "Fiche avec images.",
+        ),
+        (
+            "Caption sans media",
+            "https://www.instagram.com/bob/p/post-1/",
+            "s1",
+            "Recapture sans description.",
+        ),
+    ] {
+        env.install_binary(
+            "yt-dlp",
+            &FAKE_INSTAGRAM_YT_DLP.replace("Caption Instagram complete", caption),
+        );
+        let capture_id = create_instagram_photo_capture(&env, url);
+        let capture = inspect_agent_capture(&env, &capture_id);
+        let reference = artifact_reference(&capture_id, &capture, "extraction-caption");
+        publish_knowledge_card_from_reference(
+            &env,
+            &capture_id,
+            &reference,
+            &[knowledge_statement(id, "observation", text, &reference)],
+        );
+        captures.push(capture_id);
+        // Les Captures sont datées à la seconde.
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+    assert_ne!(captures[0], captures[1]);
+
+    let responses = call_mcp(
+        &env,
+        &[("get_record", serde_json::json!({"capture_id": captures[0]}))],
+    );
+
+    let record = &responses[1]["structuredContent"];
+    assert_eq!(record["capture_id"], *captures[1], "{record}");
+    assert_eq!(record["statements"][0]["text"], "Fiche avec images.");
+    assert_eq!(
+        record["other_capture_ids"],
+        serde_json::json!([captures[2], captures[0]])
+    );
+    assert_eq!(record["account_handle"], "alice_handle");
+}
+
+#[test]
+fn mcp_reports_errors_to_the_model() {
+    let env = TestEnv::new("mcp-errors");
+    let responses = call_mcp(
+        &env,
+        &[
+            ("search", serde_json::json!({"query": "graphique"})),
+            ("search", serde_json::json!({"query": "!!!"})),
+            ("search", serde_json::json!({"query": "a", "limit": 21})),
+            ("get_record", serde_json::json!({"capture_id": "../../etc"})),
+        ],
+    );
+    let messages = responses
+        .iter()
+        .skip(1)
+        .map(|response| {
+            assert_eq!(response["isError"], true, "{response}");
+            response["content"][0]["text"].as_str().expect("erreur")
+        })
+        .collect::<Vec<_>>();
+    assert!(messages[0].starts_with("index_unavailable"));
+    assert!(messages[0].contains("scriptor knowledge index rebuild"));
+    assert!(messages[1].starts_with("invalid_request"));
+    assert!(messages[2].starts_with("invalid_pagination"));
+    assert!(messages[3].starts_with("invalid_identifier"));
+}
+
+const PHONE: &str = "s22";
+
+/// Le vrai Relais, compilé depuis `relay/`, sur un port libre.
+struct RunningRelay {
+    process: std::process::Child,
+    url: String,
+}
+
+impl Drop for RunningRelay {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// Un Relais où ce PC n'est pas inscrit.
+fn launch_relay(env: &TestEnv, settings: &[(&str, &str)]) -> RunningRelay {
+    use std::io::{BufRead, BufReader};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let target = root.join("target/relay");
+    let built = std::process::Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "--locked", "--manifest-path"])
+        .arg(root.join("relay/Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("compilation du Relais");
+    assert!(built.success());
+
+    let mut process = std::process::Command::new(target.join("debug/scriptor-relay"))
+        .env("SCRIPTOR_RELAY_LISTEN", "127.0.0.1:0")
+        .env("SCRIPTOR_RELAY_DATABASE", env.work_dir.join("relay.db"))
+        .envs(settings.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("démarrage du Relais");
+    let mut line = String::new();
+    BufReader::new(process.stdout.take().expect("sortie du Relais"))
+        .read_line(&mut line)
+        .expect("adresse du Relais");
+    let url = format!(
+        "http://{}",
+        line.trim()
+            .strip_prefix("écoute sur ")
+            .expect("adresse annoncée")
+    );
+    let curl = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|directory| directory.join("curl"))
+        .find(|path| path.is_file())
+        .expect("curl est installé");
+    std::os::unix::fs::symlink(&curl, env.bin_dir.join("curl")).expect("lien vers curl");
+    RunningRelay { process, url }
+}
+
+/// Un Relais dont ce PC est propriétaire, par sa configuration.
+fn start_relay(env: &TestEnv) -> RunningRelay {
+    // 32 octets en base64url.
+    let token = "A".repeat(43);
+    let digest = format!("{:x}", Sha256::digest(&token));
+    let relay = launch_relay(env, &[("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256", &digest)]);
+    let token_file = env.work_dir.join("relay.token");
+    fs::write(&token_file, token).expect("jeton du laptop");
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let previous = fs::read_to_string(&config).unwrap_or_default();
+    fs::create_dir_all(config.parent().expect("dossier")).expect("dossier de configuration");
+    fs::write(
+        &config,
+        format!(
+            "{previous}\n[relay]\nurl = \"{}\"\ntoken_file = \"{}\"\n",
+            relay.url,
+            token_file.display()
+        ),
+    )
+    .expect("configuration du Relais");
+    relay
+}
+
+/// Un téléphone appairé, qui parle au Relais comme l'app.
+struct TestPhone {
+    name: String,
+    url: String,
+    token: String,
+    cipher: aes_gcm::Aes256Gcm,
+}
+
+impl TestPhone {
+    fn pair(env: &TestEnv) -> Self {
+        Self::pair_as(env, PHONE)
+    }
+
+    fn pair_as(env: &TestEnv, name: &str) -> Self {
+        use aes_gcm::KeyInit;
+        use base64::Engine;
+
+        let output = env
+            .command()
+            .args(["device", "pair", name])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let output = String::from_utf8(output).expect("sortie UTF-8");
+        let link = output
+            .lines()
+            .find(|line| line.contains("#pair="))
+            .expect("lien d'appairage");
+        let (url, secret) = link.split_once("/#pair=v1.").expect("lien v1");
+        let parts = secret.split('.').collect::<Vec<_>>();
+        assert_eq!(parts[0], name);
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(parts[2])
+            .expect("clé en base64url");
+        Self {
+            name: name.to_string(),
+            url: url.to_string(),
+            token: parts[1].to_string(),
+            cipher: aes_gcm::Aes256Gcm::new_from_slice(&key).expect("clé de 32 octets"),
+        }
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<&Path>) -> Vec<u8> {
+        let mut command = std::process::Command::new("curl");
+        command
+            .args(["-sS", "--fail", "-X", method, "-H"])
+            .arg(format!("Authorization: Bearer {}", self.token));
+        if let Some(body) = body {
+            command
+                .arg("--data-binary")
+                .arg(format!("@{}", body.display()));
+        }
+        let output = command
+            .arg(format!("{}/v1/{path}", self.url))
+            .output()
+            .expect("curl");
+        assert!(output.status.success(), "{method} {path}: {output:?}");
+        output.stdout
+    }
+
+    fn send(&self, env: &TestEnv, id: &str, message: &Value) {
+        use aes_gcm::aead::{Aead, Payload};
+
+        let nonce = [7; 12];
+        let sealed = self
+            .cipher
+            .encrypt(
+                &nonce.into(),
+                Payload {
+                    msg: message.to_string().as_bytes(),
+                    aad: format!("{}\nlaptop\n{id}", self.name).as_bytes(),
+                },
+            )
+            .expect("chiffrement");
+        let path = env.work_dir.join(format!("{id}.envelope"));
+        fs::write(&path, [b"SCR1".as_slice(), &nonce, &sealed].concat()).expect("enveloppe");
+        self.call("PUT", &format!("devices/laptop/messages/{id}"), Some(&path));
+    }
+
+    fn receive(&self) -> Vec<Value> {
+        use aes_gcm::aead::{Aead, Payload};
+
+        let page: Value =
+            serde_json::from_slice(&self.call("GET", "messages", None)).expect("liste");
+        page["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| {
+                let path = format!("messages/{}", message["seq"]);
+                let envelope = self.call("GET", &path, None);
+                let nonce: [u8; 12] = envelope[4..16].try_into().expect("nonce");
+                let id = message["message_id"].as_str().expect("identifiant");
+                let clear = self
+                    .cipher
+                    .decrypt(
+                        &nonce.into(),
+                        Payload {
+                            msg: &envelope[16..],
+                            aad: format!("laptop\n{}\n{id}", self.name).as_bytes(),
+                        },
+                    )
+                    .expect("déchiffrement");
+                self.call("DELETE", &path, None);
+                serde_json::from_slice(&clear).expect("message JSON")
+            })
+            .collect()
+    }
+}
+
+fn sync_once(env: &TestEnv) {
+    env.command().args(["sync", "--once"]).assert().success();
+}
+
+/// Synchronise jusqu'à l'état attendu de l'Envoi, et rend tout ce que le
+/// téléphone a reçu en chemin.
+fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> Vec<Value> {
+    let started = Instant::now();
+    let mut received = Vec::new();
+    loop {
+        sync_once(env);
+        received.extend(phone.receive());
+        if received
+            .iter()
+            .any(|message| message["share_id"] == share_id && message["state"] == state)
+        {
+            return received;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{received:#?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn of_type<'a>(messages: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    messages
+        .iter()
+        .filter(|message| message["type"] == kind)
+        .collect()
+}
+
+fn instagram_env(label: &str) -> TestEnv {
+    let env = TestEnv::new(label);
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_BINARY_ACQUIRER_FAILURE,
+    );
+    env
+}
+
+#[test]
+fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
+    let env = instagram_env("sync-share");
+    let relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    assert_eq!(phone.url, relay.url);
+
+    // Aucun `sync` ne tourne : le partage, puis sa note, attendent au Relais.
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "le tableau", "updated_at": "2026-12-28T05:00:01Z"}),
+    );
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "Regarde https://www.instagram.com/p/post-1/?igsh=abc", "shared_at": "2026-12-28T05:00:00Z"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("dernier message");
+    assert_eq!(
+        status["state"], "done",
+        "la fiche arrive avant l'état final"
+    );
+    let records = of_type(&received, "record");
+    let record = records.last().expect("fiche reçue");
+    assert_eq!(record["record_id"], status["record_id"]);
+    assert_eq!(record["record"]["id"], record["record_id"]);
+    assert_eq!(record["record"]["note"], "le tableau");
+
+    // Rien de nouveau : rien n'est renvoyé.
+    sync_once(&env);
+    assert_eq!(phone.receive().len(), 0);
+
+    phone.send(&env, "tout", &json!({"v": 1, "type": "resync"}));
+    sync_once(&env);
+    let again = phone.receive();
+    assert_eq!(of_type(&again, "record").len(), 1);
+    assert_eq!(
+        of_type(&again, "library")[0]["record_ids"],
+        json!([record["record_id"]])
+    );
+}
+
+#[test]
+fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
+    let env = TestEnv::new("sync-page");
+    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "Un article\nhttps://93.184.216.34/article?utm_source=x#suite"}),
+    );
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "à relire"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("dernier message");
+    assert_eq!(status["url"], "https://93.184.216.34/article");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche reçue")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "page");
+    assert_eq!(record["site"], "93.184.216.34");
+    // L'adresse finale, lue par la Capture.
+    assert_eq!(record["url"], "https://93.184.216.34/");
+    assert_eq!(record["note"], "à relire");
+    assert!(record["text"].as_str().expect("texte").contains("contenu"));
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .all(|statement| statement["origin"] == "text"
+                && !statement["text"].as_str().expect("texte").contains('<')),
+        "seul le texte lisible de la page est cherché : {statements:#?}"
+    );
+}
+
+#[test]
+fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
+    let env = TestEnv::new("sync-page-private");
+    env.install_binary(
+        "scriptor-page-renderer",
+        "#!/bin/sh\necho web_private_target_refused >&2\nexit 1\n",
+    );
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://93.184.216.34/redirige"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Cette adresse n'est pas publique."
+    );
+}
+
+/// Partage un fichier comme l'app : ses morceaux, puis son annonce.
+fn share_file(
+    env: &TestEnv,
+    phone: &TestPhone,
+    id: &str,
+    (name, mime): (&str, &str),
+    parts: &[&[u8]],
+) {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    for (index, part) in parts.iter().enumerate().rev() {
+        phone.send(
+            env,
+            &format!("{id}-{index}"),
+            &json!({"v": 1, "type": "share_part", "share_id": id, "index": index, "data": STANDARD.encode(part)}),
+        );
+    }
+    let content = parts.concat();
+    phone.send(
+        env,
+        id,
+        &json!({
+            "v": 1, "type": "share_file", "name": name, "mime": mime,
+            "size": content.len(), "sha256": format!("{:x}", Sha256::digest(&content)),
+            "parts": parts.len(), "path": "/etc/passwd",
+        }),
+    );
+}
+
+#[test]
+fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
+    let env = TestEnv::new("sync-file");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    // Un modèle distant est configuré, mais un fichier ne lui est jamais confié.
+    let config = env.xdg_config.join("scriptor/config.toml");
+    let previous = fs::read_to_string(&config).expect("configuration");
+    fs::write(
+        &config,
+        format!("[remote_derive]\nbase_url = \"https://127.0.0.1:1\"\nmodel = \"m\"\napi_key_file = \"/absent\"\n{previous}"),
+    )
+    .expect("configuration");
+
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "pour Lille"}),
+    );
+    let filler = "remplissage ".repeat(400);
+    let end = "La clé du garage est sous le pot bleu.";
+    share_file(
+        &env,
+        &phone,
+        "envoi-1",
+        ("Notes ../maison.md", "text/markdown"),
+        &[b"# Maison\n\n", filler.as_bytes(), end.as_bytes()],
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+
+    let status = received.last().expect("état");
+    assert_eq!(status["title"], "Notes ../maison.md");
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche")["record"];
+    assert_eq!(record["id"], status["record_id"]);
+    assert_eq!(record["kind"], "text");
+    assert_eq!(record["url"], Value::Null);
+    assert_eq!(record["file_name"], "maison.md");
+    assert_eq!(record["title"], "maison");
+    assert_eq!(record["note"], "pour Lille");
+    assert_eq!(record["described"], false);
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .any(|statement| statement["origin"] == "text"
+                && statement["text"]
+                    .as_str()
+                    .expect("texte")
+                    .contains("pot bleu")),
+        "la fin du texte se cherche aussi"
+    );
+    assert!(
+        !env.xdg_data.join("scriptor/relay/files/envoi-1").exists(),
+        "les morceaux reçus sont effacés"
+    );
+    assert!(phone.receive().is_empty());
+}
+
+#[test]
+fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
+    let env = TestEnv::new("sync-file-refused");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    share_file(
+        &env,
+        &phone,
+        "faux-pdf",
+        ("faux.pdf", "application/pdf"),
+        &[b"<script>"],
+    );
+    let received = sync_until(&env, &phone, "faux-pdf", "failed");
+    assert_eq!(
+        received.last().expect("état")["error"],
+        "Ce fichier n'est pas un PDF lisible."
+    );
+    share_file(&env, &phone, "zip", ("a.zip", "application/zip"), &[b"PK"]);
+    let received = sync_until(&env, &phone, "zip", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("pas ce type de fichier")
+    );
+
+    // Il manque un morceau : l'Envoi attend, sans rien lancer.
+    phone.send(
+        &env,
+        "partiel",
+        &json!({"v": 1, "type": "share_file", "name": "a.txt", "mime": "text/plain", "size": 9, "sha256": "0", "parts": 1}),
+    );
+    sync_until(&env, &phone, "partiel", "queued");
+    phone.send(
+        &env,
+        "partiel-0",
+        &json!({"v": 1, "type": "share_part", "share_id": "partiel", "index": 0, "data": "YXV0cmU="}),
+    );
+    let received = sync_until(&env, &phone, "partiel", "failed");
+    assert!(
+        received.last().expect("état")["error"]
+            .as_str()
+            .expect("raison")
+            .contains("abîmé")
+    );
+    let files = env.xdg_data.join("scriptor/relay/files");
+    let left = fs::read_dir(files).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "rien ne reste d'un fichier refusé");
+}
+
+#[test]
+fn a_failed_capture_is_retried_before_the_phone_hears_of_a_failure() {
+    let env = instagram_env("sync-failure");
+    env.install_binary(
+        "yt-dlp",
+        "#!/bin/sh\necho 'ERROR: indisponible' >&2\nexit 1\n",
+    );
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/reel/caption-only/"}),
+    );
+    let shares = env.xdg_data.join("scriptor/relay/shares.json");
+    let started = Instant::now();
+    loop {
+        sync_once(&env);
+        let content: Value =
+            serde_json::from_slice(&fs::read(&shares).expect("Envois")).expect("JSON");
+        let share = &content["envoi-1"];
+        if share["error"].is_string() {
+            assert_eq!(share["state"], "queued", "{share}");
+            assert_eq!(share["attempts"], 1, "{share}");
+            assert!(
+                phone
+                    .receive()
+                    .iter()
+                    .all(|message| message["state"] != "failed")
+            );
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{share}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
+    let env = instagram_env("sync-unsupported");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
+    );
+    let received = sync_until(&env, &phone, "envoi-1", "failed");
+    assert!(received.last().expect("état")["error"].is_string());
+
+    for file in ["phones.json", "shares.json"] {
+        let path = env.xdg_data.join("scriptor/relay").join(file);
+        let mode = fs::metadata(path).expect("fichier").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{file}");
+    }
+    env.command()
+        .args(["device", "pair", PHONE])
+        .assert()
+        .stdout(predicate::str::contains("already paired"));
+    env.command()
+        .args(["device", "revoke", PHONE])
+        .assert()
+        .success();
+    let refused = std::process::Command::new("curl")
+        .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H"])
+        .arg(format!("Authorization: Bearer {}", phone.token))
+        .arg(format!("{}/v1/messages", phone.url))
+        .output()
+        .expect("curl");
+    assert_eq!(refused.stdout, b"401");
+}
+
+#[test]
+fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
+    let env = instagram_env("relay-join");
+    let code = "un-code-assez-long";
+    let relay = launch_relay(
+        &env,
+        &[
+            ("SCRIPTOR_RELAY_SIGNUP", "code"),
+            ("SCRIPTOR_RELAY_SIGNUP_CODE", code),
+            (
+                "SCRIPTOR_RELAY_INFORMATION_URL",
+                "https://example.org/relais",
+            ),
+        ],
+    );
+    let fails = |arguments: &[&str], message: &str| {
+        env.command()
+            .args(arguments)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(message));
+    };
+    env.command()
+        .args(["device", "pair", PHONE])
+        .assert()
+        .stdout(predicate::str::contains("scriptor relay join"));
+    fails(&["relay", "status"], "scriptor relay join");
+    fails(&["relay", "join", "http://example.org"], "https://");
+    fails(&["relay", "join", "example.org/chemin"], "nom de domaine");
+    fails(&["relay", "join", &relay.url], "--code");
+    fails(
+        &["relay", "join", &relay.url, "--code", "faux"],
+        "pas le bon",
+    );
+    env.command()
+        .args(["relay", "join", &relay.url, "--code", code])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("https://example.org/relais"));
+    fails(&["relay", "join", &relay.url], "utilise déjà");
+    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let mode = fs::metadata(&registration)
+        .expect("inscription")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    // Le lien d'appairage mène au Relais choisi, et l'échange passe par lui.
+    let phone = TestPhone::pair(&env);
+    assert_eq!(phone.url, relay.url);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
+    );
+    sync_until(&env, &phone, "envoi-1", "failed");
+    env.command()
+        .args(["relay", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"devices\":1"));
+
+    env.command().args(["relay", "leave"]).assert().success();
+    fails(&["sync", "--once"], "scriptor relay join");
+    env.command()
+        .args(["device", "list"])
+        .assert()
+        .stdout(predicate::str::contains("\"devices\":[]"));
+    let database = fs::read(env.work_dir.join("relay.db")).expect("base du Relais");
+    assert!(
+        !database
+            .windows(PHONE.len())
+            .any(|part| part == PHONE.as_bytes())
+    );
+}
+
+#[test]
+fn a_relay_that_forgot_the_pc_says_what_to_do() {
+    let env = instagram_env("relay-forgotten");
+    let relay = launch_relay(&env, &[("SCRIPTOR_RELAY_SIGNUP", "open")]);
+    let join = || {
+        env.command()
+            .args(["relay", "join", &relay.url])
+            .assert()
+            .success();
+    };
+    join();
+    // Ce que fait l'hébergeur, ou une trop longue absence.
+    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let registration: Value =
+        serde_json::from_slice(&fs::read(registration).expect("inscription")).expect("JSON");
+    let erased = std::process::Command::new("curl")
+        .args(["-sS", "--fail", "-X", "DELETE", "-H"])
+        .arg(format!(
+            "Authorization: Bearer {}",
+            registration["token"].as_str().expect("jeton")
+        ))
+        .arg(format!("{}/v1/account", relay.url))
+        .status()
+        .expect("curl");
+    assert!(erased.success());
+    env.command()
+        .args(["sync", "--once"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("scriptor relay leave"));
+    env.command().args(["relay", "leave"]).assert().success();
+    join();
+    env.command().args(["sync", "--once"]).assert().success();
+}
+
+#[test]
+fn a_browser_paired_next_to_the_phone_has_its_own_key_and_mailbox() {
+    let env = instagram_env("sync-two-devices");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let browser = TestPhone::pair_as(&env, "navigateur");
+    assert_ne!(phone.token, browser.token);
+    env.command()
+        .args(["phone", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(PHONE).and(predicate::str::contains("navigateur")));
+
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/"}),
+    );
+    sync_until(&env, &phone, "envoi-1", "done");
+    // Déchiffrés avec la clé du navigateur, qui suit aussi l'Envoi du téléphone.
+    let received = browser.receive();
+    assert!(!of_type(&received, "record").is_empty());
+    let statuses = of_type(&received, "share_status");
+    let status = statuses.last().expect("état de l'Envoi");
+    assert_eq!(status["share_id"], "envoi-1");
+    assert_eq!(status["state"], "done");
+    assert_eq!(status["url"], "https://www.instagram.com/p/post-1/");
+    assert!(status["sent_at"].is_u64());
+
+    let record = of_type(&received, "record")[0]["record_id"].clone();
+    phone.send(
+        &env,
+        "envoi-2",
+        &json!({"v": 1, "type": "share", "text": "http://localhost:8420/"}),
+    );
+    sync_until(&env, &phone, "envoi-2", "failed");
+    assert!(of_type(&browser.receive(), "share_status").is_empty());
+
+    env.command()
+        .args(["device", "revoke", "navigateur"])
+        .assert()
+        .success();
+    phone.send(
+        &env,
+        "note-1",
+        &json!({"v": 1, "type": "annotate", "record_id": record, "note": "encore là"}),
+    );
+    sync_once(&env);
+    let received = phone.receive();
+    assert_eq!(
+        of_type(&received, "record")[0]["record"]["note"],
+        "encore là"
+    );
 }

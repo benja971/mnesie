@@ -29,6 +29,10 @@
         cp ${./scripts/binary-acquirer.mjs} "$out/binary-acquirer.mjs"
         cp ${./scripts/web-safety.mjs} "$out/web-safety.mjs"
       '';
+      appimage = pkgs.callPackage ./packaging/appimage.nix {
+        inherit webScripts mkHelpers scriptor desktop;
+        nixpkgsRevision = nixpkgs.rev;
+      };
       pageRenderer = pkgs.writeShellApplication {
         name = "scriptor-page-renderer";
         runtimeInputs = [ pkgs.nodejs pkgs.curl pkgs.playwright-test playwrightBrowsers lightpanda ];
@@ -49,6 +53,17 @@
           exec node ${./scripts/page-renderer.test.mjs}
         '';
       };
+      # À lancer à la racine du dépôt, après `cargo build`.
+      appTest = pkgs.writeShellApplication {
+        name = "scriptor-app-test";
+        runtimeInputs = [ pkgs.nodejs pkgs.ffmpeg pkgs.qrencode ];
+        text = ''
+          export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
+          export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+          node app/version.mjs --check
+          exec node --test --test-timeout=90000 --test-force-exit app/test/app.test.mjs
+        '';
+      };
       binaryAcquirer = pkgs.writeShellApplication {
         name = "scriptor-binary-acquirer";
         runtimeInputs = [ pkgs.nodejs pkgs.curl ];
@@ -56,24 +71,140 @@
           exec node ${webScripts}/binary-acquirer.mjs "$@"
         '';
       };
-    in {
-      devShells.${system}.default = pkgs.mkShell {
-        buildInputs = [
-          pkgs.cargo
-          pkgs.rustc
-          pkgs.rust-analyzer
-          pkgs.clippy
-          pkgs.rustfmt
-
-          pkgs.ffmpeg
+      mkHelpers = webTools: pkgs.symlinkJoin {
+        name = "scriptor-helpers";
+        paths = webTools ++ [
           pkgs.poppler-utils
-          pkgs.tesseract
-          pkgs.whisper-cpp
-          pkgs.yt-dlp
-          pageRenderer
-          pageRendererTest
-          binaryAcquirer
+          (pkgs.tesseract.override { enableLanguages = [ "eng" "fra" "spa" ]; })
         ];
+      };
+      helpers = mkHelpers [ pageRenderer binaryAcquirer lightpanda ];
+      cargoManifest = (pkgs.lib.importTOML ./Cargo.toml).package;
+      scriptor = pkgs.rustPlatform.buildRustPackage {
+        pname = cargoManifest.name;
+        version = cargoManifest.version;
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./app ./src ./tests ];
+        };
+        cargoLock.lockFile = ./Cargo.lock;
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        # Les tests CLI sont exécutés par la CI dans le devShell, avec les Providers réels.
+        doCheck = false;
+        postInstall = ''
+          wrapProgram "$out/bin/scriptor" --prefix PATH : ${
+            pkgs.lib.makeBinPath [ helpers pkgs.ffmpeg pkgs.whisper-cpp pkgs.yt-dlp pkgs.curl ]
+          }
+        '';
+      };
+      desktopManifest = (pkgs.lib.importTOML ./desktop/Cargo.toml).package;
+      desktopLibraries = [
+        pkgs.gtk4
+        pkgs.webkitgtk_6_0
+        # Lecture des vidéos dans WebKitGTK : MP4 et sortie son, puis les décodeurs de FFmpeg.
+        pkgs.gst_all_1.gstreamer
+        pkgs.gst_all_1.gst-plugins-base
+        pkgs.gst_all_1.gst-plugins-good
+        pkgs.gst_all_1.gst-plugins-bad
+        pkgs.gst_all_1.gst-libav
+      ];
+      desktop = pkgs.rustPlatform.buildRustPackage {
+        pname = desktopManifest.name;
+        version = desktopManifest.version;
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./desktop/Cargo.toml
+            ./desktop/Cargo.lock
+            ./desktop/src
+            ./desktop/data
+            ./app/icons
+          ];
+        };
+        sourceRoot = "source/desktop";
+        cargoLock.lockFile = ./desktop/Cargo.lock;
+        nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 pkgs.desktop-file-utils ];
+        buildInputs = desktopLibraries;
+        # Le pilote du système peut dépendre d'une glibc plus récente que celle du paquet, qui ne
+        # le chargerait pas : voir l'ADR 0013. `src/main.rs` retire ces variables au navigateur.
+        preFixup = ''
+          gappsWrapperArgs+=(
+            --set LIBGL_DRIVERS_PATH "${pkgs.mesa}/lib/dri"
+            --set GBM_BACKENDS_PATH "${pkgs.mesa}/lib/gbm"
+            --set __EGL_VENDOR_LIBRARY_FILENAMES "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+          )
+        '';
+        postInstall = ''
+          install -Dm644 data/dev.niddam.scriptor.desktop -t "$out/share/applications"
+          desktop-file-validate "$out/share/applications/dev.niddam.scriptor.desktop"
+          install -Dm644 ../app/icons/icon.svg "$out/share/icons/hicolor/scalable/apps/dev.niddam.scriptor.svg"
+          install -Dm644 ../app/icons/icon-512.png "$out/share/icons/hicolor/512x512/apps/dev.niddam.scriptor.png"
+        '';
+      };
+      # À lancer à la racine du dépôt, après `cargo build`.
+      desktopTest = pkgs.writeShellApplication {
+        name = "scriptor-desktop-test";
+        runtimeInputs = [
+          pkgs.nodejs
+          pkgs.ffmpeg
+          pkgs.tesseract
+          pkgs.imagemagick
+          pkgs.xdotool
+          pkgs.openbox
+          pkgs.xorg-server
+          pkgs.dbus
+          pkgs.procps
+        ];
+        text = ''
+          export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
+          export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+          export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+          export SCRIPTOR_DESKTOP_BIN="''${SCRIPTOR_DESKTOP_BIN:-${desktop}/bin/scriptor-desktop}"
+          exec dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
+            node --test desktop/test/window.test.mjs
+        '';
+      };
+    in {
+      packages.${system} = {
+        default = scriptor;
+        inherit scriptor desktop helpers appimage;
+      };
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          buildInputs = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.rust-analyzer
+            pkgs.clippy
+            pkgs.rustfmt
+
+            pkgs.ffmpeg
+            pkgs.poppler-utils
+            pkgs.tesseract
+            pkgs.whisper-cpp
+            pkgs.yt-dlp
+            pageRenderer
+            pageRendererTest
+            appTest
+            binaryAcquirer
+            pkgs.cargo-deny
+            pkgs.cargo-machete
+          ];
+        };
+        # Séparé du shell principal : GTK et WebKitGTK n'y sont téléchargés que pour la fenêtre.
+        desktop = pkgs.mkShell {
+          nativeBuildInputs = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.rust-analyzer
+            pkgs.clippy
+            pkgs.rustfmt
+            pkgs.pkg-config
+            pkgs.wrapGAppsHook4
+            desktopTest
+          ];
+          buildInputs = desktopLibraries;
+        };
       };
     };
 }

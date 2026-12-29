@@ -1,4 +1,4 @@
-# Provider local de Dérivés
+# Providers de Dérivés
 
 Le Contrat agent crée un Dérivé avec une sélection explicite :
 
@@ -157,3 +157,39 @@ distant. Il transforme le texte local sélectionné en Déclarations attribuées
 extractives et publie une Incertitude explicite pour une entrée sans texte
 exploitable. Pour préserver le contrat générique des autres Recettes, il
 retourne une liste de claims vide et versionnée.
+
+## Provider distant
+
+`scriptor-remote-derive` est aussi intégré au binaire. Il produit seulement
+`knowledge-card`, avec un modèle distant qui lit les images. Il exige la Policy
+`remote-derive@1` (voir l'[ADR-0008](adr/0008-remote-derive-policy.md)) et cette
+section dans `~/.config/scriptor/config.toml` :
+
+```toml
+[remote_derive]
+base_url = "https://llm.example/v1"
+model = "nom-du-modele"
+api_key_file = "/chemin/absolu/vers/la/cle"
+```
+
+L'API suit le format de chat d'OpenAI et accepte `response_format: json_schema`
+et `chat_template_kwargs`, comme vLLM ou LiteLLM.
+
+```console
+scriptor derive <capture_id> \
+  --recipe knowledge-card \
+  --provider scriptor-remote-derive \
+  --policy remote-derive@1 \
+  --whole-capture
+```
+
+La caption, la transcription et au plus 16 images quittent la machine. Au-delà de
+quatre images, elles sont groupées en mosaïques 2x2. Un appel refusé ou une sortie
+tronquée échoue le Job sans rien publier.
+
+Le `knowledge_core` accepte un champ facultatif `search_terms`, une liste de
+Termes de recherche non vides. Ils servent à la Recherche de connaissance et ne
+sont pas des Énoncés. Il accepte aussi `title` et `theme`, deux textes non vides et
+facultatifs, faits pour l'affichage : la Recherche de connaissance les ignore.
+Le Provider distant choisit `theme` parmi « Dashboard », « Liste », « Interface »,
+« Design avec l'IA », « Conseil SaaS » et « Autre ».

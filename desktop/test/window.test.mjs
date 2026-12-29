@@ -1,0 +1,197 @@
+// Tests de la fenêtre du PC, vue de l'extérieur : souris, clavier et image de l'écran.
+// Lancer avec `scriptor-desktop-test`, après `cargo build`.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, before, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { drawScreens, writeLibrary, writeSends } from '../../app/test/demo.mjs';
+
+const run = promisify(execFile);
+const { chromium } = createRequire(import.meta.url)('playwright');
+const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
+const DESKTOP = resolve(process.env.SCRIPTOR_DESKTOP_BIN);
+const SHOTS = resolve(process.env.SCRIPTOR_SHOTS ?? 'target/desktop');
+const PORT = 8433;
+const DELAY = 30_000;
+const RED = 'srgb(254,0,0)';
+const BLUE = 'srgb(0,0,254)';
+
+const home = mkdtempSync(join(tmpdir(), 'scriptor-desktop-'));
+const opened = join(home, 'opened');
+const env = {
+  ...process.env,
+  HOME: home,
+  XDG_DATA_HOME: join(home, 'data'),
+  XDG_CACHE_HOME: join(home, 'cache'),
+  XDG_CONFIG_HOME: join(home, 'config'),
+  XDG_STATE_HOME: join(home, 'state'),
+  XDG_RUNTIME_DIR: join(home, 'run'),
+  GDK_BACKEND: 'x11',
+  LIBGL_ALWAYS_SOFTWARE: '1',
+  // Pas de carte son dans la CI : le son est décodé, puis jeté.
+  PULSE_SERVER: 'none',
+  GTK_A11Y: 'none',
+};
+const children = [];
+let server;
+
+const start = (command, args, options = {}) => {
+  const child = spawn(command, args, { env, stdio: ['ignore', 'inherit', 'inherit'], ...options });
+  children.push(child);
+  child.ended = new Promise((done) => child.once('exit', done));
+  return child;
+};
+
+const until = async (what, check) => {
+  const limit = Date.now() + DELAY;
+  let last;
+  while (Date.now() < limit) {
+    last = await check();
+    if (last) return last;
+    await sleep(200);
+  }
+  await shot('echec');
+  throw new Error(`Délai dépassé : ${what}`);
+};
+
+const shot = async (name) => {
+  const path = join(SHOTS, `${name}.png`);
+  await run('magick', ['import', '-window', 'root', path], { env });
+  return path;
+};
+
+// Mots lus à l'écran, avec leur centre.
+const words = async () => {
+  const path = await shot('ecran');
+  const big = join(home, 'big.png');
+  // Texte clair sur fond noir : inversé et agrandi, il se lit bien mieux.
+  await run('magick', [path, '-colorspace', 'gray', '-negate', '-resize', '200%', big]);
+  const { stdout } = await run('tesseract', [big, '-', '--psm', '11', '-l', 'eng', 'tsv']);
+  return stdout.split('\n').slice(1).map((line) => line.split('\t')).filter((cells) => cells[11]?.trim()).map((cells) => ({
+    text: cells[11],
+    x: Math.round((Number(cells[6]) + Number(cells[8]) / 2) / 2),
+    y: Math.round((Number(cells[7]) + Number(cells[9]) / 2) / 2),
+  }));
+};
+const see = (pattern) => until(`« ${pattern} » à l'écran`, async () => (await words()).find(({ text }) => pattern.test(text)));
+const xdotool = (...args) => run('xdotool', args.map(String), { env });
+const click = ({ x, y }) => xdotool('mousemove', x, y, 'click', 1);
+const color = async ({ x, y }) => {
+  const { stdout } = await run('magick', [await shot('ecran'), '-format', `%[pixel:p{${x},${y}}]`, 'info:'], { env });
+  return stdout;
+};
+const channels = (value) => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+const near = (value, expected) => channels(value).every((channel, rank) => Math.abs(channel - channels(expected)[rank]) < 40);
+
+const serve = async () => {
+  server = start(SCRIPTOR, ['serve', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready) => server.stdout.once('data', ready));
+};
+const desktop = () => start(DESKTOP, ['--port', String(PORT)]);
+
+// La vidéo d'un vrai reel : H.264 et AAC dans un MP4. Rouge puis bleue, pour la voir avancer.
+const useReelVideo = () => {
+  const captures = join(env.XDG_DATA_HOME, 'scriptor', 'v2', 'captures');
+  const id = `capture-${parseInt(createHash('sha256').update('DEMO1').digest('hex').slice(0, 12), 16)}`;
+  const file = join(captures, id, 'proofs', 'media-0.mp4');
+  const colors = ['red', 'blue'].flatMap((name) => ['-f', 'lavfi', '-i', `color=${name}:s=540x960:r=30:d=4`]);
+  execFileSync('ffmpeg', ['-v', 'error', ...colors, '-f', 'lavfi', '-i', 'sine=440:d=8', '-filter_complex', '[0][1]concat=n=2:v=1[v]', '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+  const content = readFileSync(file);
+  const path = join(captures, id, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(path));
+  Object.assign(manifest.artifacts[0], { path: 'proofs/media-0.mp4', mime: 'video/mp4', size_bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') });
+  writeFileSync(path, JSON.stringify(manifest));
+};
+
+// Un faux navigateur par défaut, qui note l'adresse reçue.
+const useFakeBrowser = () => {
+  const browser = join(home, 'browser');
+  writeFileSync(browser, `#!/bin/sh\nenv > '${opened}.env'\nprintf '%s\\n' "$1" >> '${opened}'\n`);
+  chmodSync(browser, 0o755);
+  mkdirSync(join(env.XDG_DATA_HOME, 'applications'), { recursive: true });
+  writeFileSync(join(env.XDG_DATA_HOME, 'applications', 'browser.desktop'), `[Desktop Entry]\nType=Application\nName=Browser\nExec=${browser} %u\nMimeType=x-scheme-handler/https;x-scheme-handler/http;\n`);
+  mkdirSync(env.XDG_CONFIG_HOME, { recursive: true });
+  writeFileSync(join(env.XDG_CONFIG_HOME, 'mimeapps.list'), '[Default Applications]\nx-scheme-handler/https=browser.desktop\nx-scheme-handler/http=browser.desktop\n');
+};
+
+before(async () => {
+  mkdirSync(SHOTS, { recursive: true });
+  mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
+  const chrome = await chromium.launch();
+  writeLibrary(env.XDG_DATA_HOME, await drawScreens(chrome));
+  await chrome.close();
+  writeSends(env.XDG_DATA_HOME);
+  useReelVideo();
+  useFakeBrowser();
+  const display = start('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x820x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+  env.DISPLAY = `:${String(await new Promise((ready) => display.stdio[3].once('data', ready))).trim()}`;
+  start('openbox', [], { stdio: 'ignore' });
+});
+
+after(async () => {
+  for (const child of children.reverse()) child.kill();
+  await Promise.all(children.map((child) => child.ended));
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+});
+
+test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et se ferme sans reste', async () => {
+  const app = desktop();
+  await see(/joignable/);
+  await shot('1-attente');
+
+  await serve();
+  await see(/Biblioth/);
+  const { stdout } = await xdotool('search', '--class', 'dev.niddam.scriptor');
+  assert.ok(stdout.trim(), 'la fenêtre porte le nom de son entrée dans le lanceur');
+  await see(/^Dashboard/);
+  await sleep(1000);
+  await shot('2-bibliotheque');
+
+  // Une seconde ouverture ramène la même fenêtre.
+  const second = desktop();
+  assert.equal(await second.ended, 0);
+
+  // Le lien d'un reel part dans le navigateur, et la fenêtre reste sur la fiche.
+  await click(await see(/^Instagram$/));
+  await until("l'adresse reçue par le navigateur", () => existsSync(opened));
+  assert.equal(readFileSync(opened, 'utf8'), 'https://www.instagram.com/reel/DEMO1/\n');
+  await see(/^Instagram$/);
+  // Le pilote graphique de la fenêtre n'est pas imposé au navigateur.
+  assert.doesNotMatch(readFileSync(`${opened}.env`, 'utf8'), /^(LIBGL_DRIVERS_PATH|GBM_BACKENDS_PATH|__EGL_VENDOR_LIBRARY_FILENAMES|GSK_RENDERER|GIO_LAUNCH_DESKTOP|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS)=|\/proc\/self\/fd\//m);
+
+  // La vidéo passe du rouge au bleu : elle est décodée et elle avance.
+  const link = await see(/^Instagram$/);
+  await click({ x: link.x - 170, y: link.y - 40 });
+  const middle = { x: 640, y: 400 };
+  await until('la première image de la vidéo', async () => near(await color(middle), RED));
+  await shot('3-video');
+  await until('la suite de la vidéo', async () => near(await color(middle), BLUE));
+  await xdotool('key', 'Escape');
+
+  await xdotool('key', 'ctrl+k');
+  await xdotool('type', '--delay', 40, 'courbe violette');
+  await see(/pointill/);
+  await shot('4-recherche');
+
+  // Le service redémarre : la fenêtre le retrouve seule.
+  server.kill();
+  await server.ended;
+  await xdotool('key', 'F5');
+  await see(/joignable/);
+  await serve();
+  await see(/Biblioth/);
+
+  await xdotool('key', 'ctrl+q');
+  assert.equal(await app.ended, 0);
+  await until('la fin des processus de la fenêtre', async () => {
+    const { stdout: rest } = await run('pgrep', ['-f', 'scriptor-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }));
+    return !rest.trim();
+  });
+  assert.match(readFileSync(join(env.XDG_STATE_HOME, 'scriptor', 'desktop.ini'), 'utf8'), /width=\d+/);
+});

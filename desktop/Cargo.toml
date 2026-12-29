@@ -1,0 +1,73 @@
+[package]
+name = "scriptor-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Fenêtre de Scriptor sur le PC"
+repository = "https://github.com/benja971/scriptor"
+publish = false
+
+# Crate autonome : GTK et WebKitGTK ne pèsent ni sur le CLI, ni sur le relais.
+[workspace]
+
+[dependencies]
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
+# Pour `user_state_dir`.
+glib = { version = "0.22.11", features = ["v2_72"] }
+webkit6 = { version = "0.6.1", features = ["v2_50"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+# Deny panic-prone operations
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+unwrap_in_result = "deny"
+get_unwrap = "deny"
+mem_forget = "deny"
+
+# Already part of `pedantic`, repeated here for documentation
+enum_glob_use = "deny"
+unchecked_time_subtraction = "deny"
+
+# Additional opinionated idiom lints
+clone_on_ref_ptr = "deny"
+clone_on_copy = "deny"
+undocumented_unsafe_blocks = "deny"
+mod_module_files = "deny"
+
+# Une exception s'écrit `#[expect(lint, reason = "...")]` : elle se signale quand elle devient inutile.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+# Une erreur n'est jamais jetée sans trace.
+let_underscore_must_use = "deny"
+unused_result_ok = "deny"
+map_err_ignore = "deny"
+assertions_on_result_states = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+# Chaque variante est traitée : une nouvelle casse la compilation.
+wildcard_enum_match_arm = "deny"
+# Contredit `unreachable_pub` : on garde `pub(crate)`, qui montre la visibilité réelle.
+redundant_pub_crate = "allow"
+missing_assert_message = "deny"
+tests_outside_test_module = "deny"

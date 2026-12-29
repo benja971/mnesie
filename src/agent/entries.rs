@@ -1,0 +1,887 @@
+//! Bibliothèque : une Entrée par Source, assemblée depuis ses Captures et ses
+//! Fiches. L'app du PC, celle du téléphone et leurs échanges lisent ce contrat.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+use super::{
+    ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
+    artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
+    is_metadata_only_statement, is_not_found, knowledge_card_records, knowledge_source_identity,
+    knowledge_statement_content, knowledge_tokens, library, list_manifests, now_secs, read_json,
+    repository_dir, sha256_bytes, unique_id, write_json,
+};
+
+pub(super) const THEMES: &[&str] = &[
+    "Dashboard",
+    "Liste",
+    "Interface",
+    "Design avec l'IA",
+    "Conseil SaaS",
+    "Autre",
+];
+const OTHER_THEME: &str = "Autre";
+pub(super) const PRIVATE_ADDRESS: &str = "Cette adresse n'est pas publique.";
+const MAX_TITLE_CHARS: usize = 90;
+const MAX_TEXT_CHARS: usize = 50_000;
+/// Une fiche doit tenir dans un message du Relais.
+const MAX_STATEMENTS: usize = 400;
+const MAX_NOTE_CHARS: usize = 2_000;
+const ENTRY_ID_CHARS: usize = 32;
+const PLAIN_FRAME_RATIO: u64 = 4;
+const THUMBNAIL_WIDTH: u32 = 480;
+
+#[derive(Debug, Serialize)]
+pub(super) struct Entry {
+    /// Stable d'une recapture à l'autre : vient de l'Identité logique de Source.
+    pub(super) id: String,
+    pub(super) capture_id: String,
+    /// `None` pour un fichier partagé.
+    url: Option<String>,
+    kind: Kind,
+    /// Domaine d'une page web, sans `www.`.
+    site: Option<String>,
+    file_name: Option<String>,
+    page_count: Option<u32>,
+    platform: Option<String>,
+    author: Option<String>,
+    handle: Option<String>,
+    published_at: Option<String>,
+    /// Première Capture de la Source, en secondes Unix.
+    added_at: u64,
+    captured_at: u64,
+    pub(super) title: String,
+    theme: String,
+    /// `false` tant qu'aucun modèle n'a décrit la Source.
+    pub(super) described: bool,
+    summary: Option<String>,
+    points: Vec<String>,
+    tools: Option<String>,
+    visual: Option<String>,
+    caption: Option<String>,
+    transcript: Option<String>,
+    /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
+    text: Option<String>,
+    duration_secs: Option<f64>,
+    media: Vec<Media>,
+    has_thumbnail: bool,
+    note: Option<String>,
+    /// Les Énoncés comparés par la recherche, dans l'ordre de l'Index.
+    statements: Vec<Statement>,
+    search_terms: Vec<String>,
+}
+
+/// Nature de la Source. L'app traite une valeur inconnue comme un reel : une
+/// nouvelle nature s'ajoute sans casser les appareils déjà installés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Reel,
+    Page,
+    Pdf,
+    Text,
+}
+
+impl Kind {
+    fn of(manifest: &Manifest) -> Self {
+        if let Some(remote) = &manifest.remote_provenance {
+            return if remote.platform.is_some() {
+                Self::Reel
+            } else {
+                Self::Page
+            };
+        }
+        match manifest.proof.mime.as_str() {
+            "application/pdf" => Self::Pdf,
+            "text/plain" => Self::Text,
+            _ => Self::Reel,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Media {
+    artifact_id: String,
+    mime: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Statement {
+    id: String,
+    text: String,
+    origin: Origin,
+}
+
+/// Où l'Énoncé a été lu, pour dire à la personne pourquoi un reel correspond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Origin {
+    Summary,
+    Point,
+    Tools,
+    Visual,
+    Caption,
+    Transcript,
+    Screen,
+    Text,
+    Other,
+}
+
+/// Ce que la personne ajoute à une Source. Hors de la Capture, qui est immuable.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(super) struct Annotation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
+    updated_at: u64,
+}
+
+pub(super) fn entries() -> Result<Vec<Entry>> {
+    let mut manifests: BTreeMap<String, Vec<Manifest>> = BTreeMap::new();
+    for manifest in list_manifests()? {
+        manifests
+            .entry(knowledge_source_identity(&manifest))
+            .or_default()
+            .push(manifest);
+    }
+    let mut cards: HashMap<String, Vec<KnowledgeCardRecord>> = HashMap::new();
+    for card in knowledge_card_records()? {
+        cards
+            .entry(card.source_identity.clone())
+            .or_default()
+            .push(card);
+    }
+    let mut entries = manifests
+        .into_iter()
+        .map(|(identity, manifests)| {
+            entry(
+                &identity,
+                &manifests,
+                cards.remove(&identity).unwrap_or_default(),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    entries.sort_by(|left, right| {
+        right
+            .added_at
+            .cmp(&left.added_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    Ok(entries)
+}
+
+#[allow(clippy::too_many_lines)]
+fn entry(
+    identity: &str,
+    manifests: &[Manifest],
+    mut cards: Vec<KnowledgeCardRecord>,
+) -> Result<Entry> {
+    cards.sort_by_key(|card| std::cmp::Reverse(card.derivative.created_at));
+    let latest = manifests
+        .iter()
+        .max_by_key(|manifest| manifest.published_at)
+        .context("Library Entry has no Capture")?;
+    let newest = cards.iter().max_by_key(|card| library::card_priority(card));
+    let manifest = newest
+        .and_then(|card| {
+            manifests
+                .iter()
+                .find(|manifest| manifest.capture_id == card.derivative.reference.capture_id)
+        })
+        .unwrap_or(latest);
+    let directory = captures_dir()?.join(&manifest.capture_id);
+    let id = entry_id(identity);
+    let annotation = read_annotation(&id)?;
+    let remote = manifest.remote_provenance.as_ref();
+    let described = |id: &str| {
+        newest?
+            .statements
+            .iter()
+            .find(|statement| statement.id == id)
+            .map(|statement| knowledge_statement_content(&statement.text).to_string())
+    };
+    let summary = described("description-resume");
+    let visual = described("description-visuel");
+    let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
+    let kind = Kind::of(manifest);
+    let text = if kind == Kind::Text {
+        let path = derive::artifact_path(&directory, &artifact_from_proof(&manifest.proof))?;
+        let content = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        Some(String::from_utf8_lossy(&content).trim().to_string())
+    } else {
+        extraction_text(&directory, manifest, |id| {
+            matches!(id, "extraction-markdown" | "extraction-pdf-text")
+        })?
+    }
+    .map(|text| text.chars().take(MAX_TEXT_CHARS).collect::<String>());
+    let file_name = matches!(kind, Kind::Pdf | Kind::Text)
+        .then(|| Path::new(&manifest.source.locator).file_name())
+        .flatten()
+        .map(|name| name.to_string_lossy().into_owned());
+    let page_count = manifest
+        .extractions
+        .iter()
+        .find_map(|extraction| match extraction.locator {
+            Some(Locator::PdfPages { last_page, .. }) => Some(last_page),
+            _ => None,
+        });
+    let url = file_name.is_none().then(|| {
+        remote
+            .and_then(|remote| remote.canonical_url.clone())
+            .unwrap_or_else(|| manifest.source.locator.clone())
+    });
+    let platform = remote.and_then(|remote| remote.platform.clone());
+    let site = url
+        .as_deref()
+        .filter(|_| kind == Kind::Page)
+        .and_then(|url| Url::parse(url).ok())
+        .and_then(|url| url.host_str().map(ToString::to_string))
+        .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_string());
+    let author = remote.and_then(|remote| remote.author.clone());
+    let handle = remote.and_then(|remote| remote.account_handle.clone());
+    let title = newest
+        .and_then(|card| card.title.clone())
+        .filter(|title| !title.trim().is_empty())
+        .or_else(|| summary.as_deref().and_then(title_from))
+        .or_else(|| caption.as_deref().and_then(title_from))
+        .or_else(|| {
+            let stem = Path::new(file_name.as_deref()?).file_stem()?;
+            Some(stem.to_string_lossy().into_owned())
+        })
+        .or_else(|| title_from(text.as_deref()?.trim_start_matches(['#', ' '])))
+        .or_else(|| author.as_ref().map(|author| format!("Post de {author}")))
+        .unwrap_or_else(|| manifest.source.locator.clone());
+    let search_terms = cards
+        .iter()
+        .flat_map(|card| card.search_terms.iter().cloned())
+        .collect::<Vec<_>>();
+    let theme = annotation
+        .theme
+        .or_else(|| newest.and_then(|card| card.theme.clone()))
+        .filter(|theme| THEMES.contains(&theme.as_str()))
+        .unwrap_or_else(|| {
+            inferred_theme(&[
+                &title,
+                visual.as_deref().unwrap_or_default(),
+                &search_terms.join(" "),
+            ])
+            .to_string()
+        });
+    Ok(Entry {
+        id,
+        capture_id: manifest.capture_id.clone(),
+        url,
+        kind,
+        site,
+        file_name,
+        page_count,
+        platform,
+        author,
+        handle,
+        published_at: remote.and_then(|remote| remote.published_at.clone()),
+        added_at: manifests
+            .iter()
+            .map(|manifest| manifest.published_at)
+            .min()
+            .unwrap_or(manifest.published_at),
+        captured_at: manifest.published_at,
+        title,
+        theme,
+        described: summary.is_some(),
+        summary,
+        points: newest.map_or_else(Vec::new, points),
+        tools: described("description-outils"),
+        visual,
+        caption,
+        transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        text,
+        duration_secs: duration(&directory, manifest),
+        media: media(manifest),
+        has_thumbnail: thumbnail_source(manifest).is_some(),
+        note: annotation.note,
+        statements: cards
+            .iter()
+            .flat_map(|card| &card.statements)
+            .take(MAX_STATEMENTS)
+            .filter(|statement| {
+                !is_metadata_only_statement(&statement.text)
+                    && !knowledge_tokens(&statement.text).is_empty()
+            })
+            .map(|statement| Statement {
+                id: statement.id.clone(),
+                text: knowledge_statement_content(&statement.text).to_string(),
+                origin: origin(statement),
+            })
+            .collect(),
+        search_terms,
+    })
+}
+
+fn entry_id(identity: &str) -> String {
+    sha256_bytes(identity.as_bytes())
+        .chars()
+        .take(ENTRY_ID_CHARS)
+        .collect()
+}
+
+/// Identifiant de l'Entrée d'un lien, connu avant sa Capture. `None` pour un post
+/// dont seule la Capture lit l'identité.
+pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
+    match shared_source(url).ok()? {
+        SharedSource::Instagram { post, .. } => Some(entry_id(&format!("social:instagram:{post}"))),
+        SharedSource::LinkedIn { .. } => None,
+        SharedSource::Page { url } => Some(entry_id(&format!(
+            "source:{}",
+            sha256_bytes(url.as_bytes())
+        ))),
+    }
+}
+
+/// Identifiant de l'Entrée d'un Envoi. Sa Capture fait foi dès qu'elle existe.
+pub(super) fn entry_id_for_send(url: &str, capture_id: Option<&str>) -> Option<String> {
+    capture_id
+        .and_then(|capture_id| capture(capture_id).ok())
+        .map(|(_, manifest)| entry_id(&knowledge_source_identity(&manifest)))
+        .or_else(|| entry_id_for_url(url))
+}
+
+/// Ce qu'un lien partagé désigne. Une nouvelle sorte de lien s'ajoute ici.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SharedSource {
+    Instagram { url: String, post: String },
+    LinkedIn { url: String },
+    Page { url: String },
+}
+
+impl SharedSource {
+    /// Adresse confiée à la Capture, la même pour toutes les formes d'un lien.
+    pub(super) fn into_url(self) -> String {
+        match self {
+            Self::Instagram { url, .. } | Self::LinkedIn { url } | Self::Page { url } => url,
+        }
+    }
+}
+
+/// Reconnaît un lien partagé, ou dit en français pourquoi il est refusé. Ne lit
+/// pas le DNS : la Capture vérifie elle-même où mène l'adresse.
+pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'static str> {
+    let canonical = canonical_batch_source(link.trim().to_string());
+    let mut url = Url::parse(&canonical).map_err(|_| "Ce lien n'est pas une adresse web.")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Ce lien n'est pas une adresse web.");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Ce lien contient un identifiant ou un mot de passe.");
+    }
+    if crate::web::has_private_host(&url) {
+        return Err(PRIVATE_ADDRESS);
+    }
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let belongs_to = |domain: &str| {
+        host.strip_suffix(domain)
+            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+    };
+    if belongs_to("instagram.com") {
+        let mut segments = url.path_segments().into_iter().flatten();
+        let post = match (segments.next(), segments.next()) {
+            (Some("p" | "reel" | "tv"), Some(post)) if !post.is_empty() => post.to_string(),
+            _ => return Err("Sur Instagram, seuls les posts et les reels sont acceptés."),
+        };
+        return Ok(SharedSource::Instagram {
+            url: canonical,
+            post,
+        });
+    }
+    if belongs_to("youtube.com") || belongs_to("youtu.be") {
+        return Err("Les vidéos YouTube ne sont pas encore acceptées.");
+    }
+    let is_linkedin = matches!(host, "linkedin.com" | "www.linkedin.com");
+    // Une fragment `#/` ou `#!` choisit la page dans certaines apps web.
+    if !url
+        .fragment()
+        .is_some_and(|fragment| fragment.starts_with(['/', '!']))
+    {
+        url.set_fragment(None);
+    }
+    remove_tracking(&mut url);
+    let url = url.to_string();
+    Ok(if is_linkedin {
+        SharedSource::LinkedIn { url }
+    } else {
+        SharedSource::Page { url }
+    })
+}
+
+/// Retire les paramètres de suivi, qui changent à chaque partage de la même page.
+/// Les autres sont gardés tels quels, sans être réencodés.
+fn remove_tracking(url: &mut Url) {
+    let Some(query) = url.query() else {
+        return;
+    };
+    let is_tracking = |pair: &str| {
+        let name = pair.split('=').next().unwrap_or_default();
+        name.starts_with("utm_") || matches!(name, "fbclid" | "gclid" | "igsh" | "mc_eid")
+    };
+    let kept = query
+        .split('&')
+        .filter(|pair| !is_tracking(pair))
+        .collect::<Vec<_>>()
+        .join("&");
+    if kept.len() != query.len() {
+        url.set_query((!kept.is_empty()).then_some(kept.as_str()));
+    }
+}
+
+fn points(card: &KnowledgeCardRecord) -> Vec<String> {
+    card.statements
+        .iter()
+        .filter(|statement| statement.id.starts_with("description-point-"))
+        .map(|statement| statement.text.clone())
+        .collect()
+}
+
+fn origin(statement: &KnowledgeStatement) -> Origin {
+    match statement.id.as_str() {
+        "description-resume" => return Origin::Summary,
+        "description-outils" => return Origin::Tools,
+        "description-visuel" => return Origin::Visual,
+        id if id.starts_with("description-point-") => return Origin::Point,
+        _ => {}
+    }
+    let artifact_id = statement
+        .anchors
+        .first()
+        .and_then(|anchor| anchor.pointer("/reference/artifact_id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if artifact_id == "extraction-caption" {
+        Origin::Caption
+    } else if artifact_id.ends_with("-transcription") {
+        Origin::Transcript
+    } else if artifact_id.ends_with("-ocr") {
+        Origin::Screen
+    } else if artifact_id == "extraction-markdown"
+        || artifact_id == "extraction-pdf-text"
+        || artifact_id == "proof-source"
+    {
+        Origin::Text
+    } else {
+        Origin::Other
+    }
+}
+
+fn extraction_text(
+    directory: &Path,
+    manifest: &Manifest,
+    selects: impl Fn(&str) -> bool,
+) -> Result<Option<String>> {
+    let mut texts = Vec::new();
+    for extraction in &manifest.extractions {
+        if !selects(&extraction.artifact_id) {
+            continue;
+        }
+        let path = derive::artifact_path(directory, &artifact_from_extraction(extraction))?;
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("reading Extraction {}", path.display()))?;
+        let text = text.trim();
+        if !text.is_empty() {
+            texts.push(text.to_string());
+        }
+    }
+    Ok((!texts.is_empty()).then(|| texts.join("\n\n")))
+}
+
+/// Première phrase, coupée au dernier mot entier.
+fn title_from(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let sentence = line
+        .split_inclusive(['.', '!', '?'])
+        .next()
+        .unwrap_or(line)
+        .trim_end_matches('.')
+        .trim();
+    if sentence.is_empty() {
+        return None;
+    }
+    if sentence.chars().count() <= MAX_TITLE_CHARS {
+        return Some(sentence.to_string());
+    }
+    let mut title = String::new();
+    for word in sentence.split_whitespace() {
+        let length = title
+            .chars()
+            .count()
+            .saturating_add(word.chars().count())
+            .saturating_add(1);
+        if length > MAX_TITLE_CHARS {
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    Some(format!("{title}…"))
+}
+
+/// Thème de repli pour les Fiches décrites avant que le modèle ne le donne.
+fn inferred_theme(texts: &[&str]) -> &'static str {
+    let tokens = texts
+        .iter()
+        .flat_map(|text| knowledge_tokens(text))
+        .collect::<Vec<_>>();
+    let has = |words: &[&str]| tokens.iter().any(|token| words.contains(&token.as_str()));
+    let design = has(&[
+        "design",
+        "ui",
+        "ux",
+        "interface",
+        "interfaces",
+        "maquette",
+        "maquettes",
+    ]);
+    if design && has(&["ia", "ai", "prompt", "prompts", "claude", "chatgpt", "llm"]) {
+        "Design avec l'IA"
+    } else if has(&["dashboard", "dashboards"]) {
+        "Dashboard"
+    } else if has(&["kanban", "tableau", "tableaux", "table", "tables"]) {
+        "Liste"
+    } else if design {
+        "Interface"
+    } else if has(&["saas", "startup", "mrr"]) {
+        "Conseil SaaS"
+    } else {
+        OTHER_THEME
+    }
+}
+
+fn media(manifest: &Manifest) -> Vec<Media> {
+    std::iter::once(&manifest.proof)
+        .chain(&manifest.artifacts)
+        .filter(|proof| {
+            proof.mime.starts_with("video/")
+                || proof.mime.starts_with("image/")
+                || matches!(Kind::of(manifest), Kind::Pdf | Kind::Text)
+        })
+        .map(|proof| Media {
+            artifact_id: proof.artifact_id.clone(),
+            mime: proof.mime.clone(),
+        })
+        .collect()
+}
+
+/// Durée donnée par la plateforme, sinon lue dans la première vidéo.
+fn duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
+    platform_duration(directory, manifest).or_else(|| {
+        let video = std::iter::once(&manifest.proof)
+            .chain(&manifest.artifacts)
+            .find(|proof| proof.mime.starts_with("video/"))?;
+        let path = derive::artifact_path(directory, &artifact_from_proof(video)).ok()?;
+        video_duration(&path, &video.sha256)
+    })
+}
+
+/// Durée mesurée par `ffprobe` une fois par vidéo, puis gardée en cache. Une vidéo
+/// illisible y laisse un fichier vide, pour ne pas être mesurée à chaque lecture.
+fn video_duration(video: &Path, sha256: &str) -> Option<f64> {
+    let cache = cache_dir("durations").ok()?;
+    let path = cache.join(sha256);
+    let measured = if let Ok(measured) = fs::read_to_string(&path) {
+        measured
+    } else {
+        let output = Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "format=duration"])
+            .args(["-of", "csv=p=0"])
+            .arg(video)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        let measured = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let temporary = cache.join(format!(".{}", unique_id()));
+        fs::write(&temporary, &measured)
+            .and_then(|()| fs::rename(&temporary, &path))
+            .ok()?;
+        measured
+    };
+    measured.parse().ok().filter(|seconds| *seconds > 0.0)
+}
+
+fn cache_dir(name: &str) -> Result<PathBuf> {
+    let path = dirs::cache_dir()
+        .context("resolving cache directory")?
+        .join("scriptor")
+        .join(name);
+    fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+    Ok(path)
+}
+
+fn platform_duration(directory: &Path, manifest: &Manifest) -> Option<f64> {
+    if manifest.proof.mime != "application/json" {
+        return None;
+    }
+    let path = derive::artifact_path(directory, &artifact_from_proof(&manifest.proof)).ok()?;
+    let metadata: Value = read_json(&path).ok()?;
+    metadata
+        .get("duration")
+        .or_else(|| metadata.pointer("/entries/0/duration"))
+        .and_then(Value::as_f64)
+        .filter(|duration| *duration > 0.0)
+}
+
+fn thumbnail_source(manifest: &Manifest) -> Option<ArtifactMetadata> {
+    let image = std::iter::once(&manifest.proof)
+        .chain(&manifest.artifacts)
+        .find(|proof| proof.mime.starts_with("image/") || proof.mime == "application/pdf")
+        .map(artifact_from_proof);
+    image.or_else(|| cover_frame(&manifest.extractions).map(artifact_from_extraction))
+}
+
+/// Première image de la vidéo, sauf si elle est presque unie : son fichier est alors
+/// bien plus léger que celui de l'image la plus détaillée, qui la remplace.
+fn cover_frame(extractions: &[Extraction]) -> Option<&Extraction> {
+    let frames = || {
+        extractions
+            .iter()
+            .filter(|extraction| extraction.mime.starts_with("image/"))
+    };
+    let first = frames().next()?;
+    let detailed = frames().max_by_key(|frame| frame.size_bytes)?;
+    let is_plain = first.size_bytes.saturating_mul(PLAIN_FRAME_RATIO) < detailed.size_bytes;
+    Some(if is_plain { detailed } else { first })
+}
+
+/// Miniature JPEG d'une Entrée, produite une fois puis gardée en cache.
+pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
+    let (directory, manifest) = capture(capture_id)?;
+    let Some(source) = thumbnail_source(&manifest) else {
+        return Ok(None);
+    };
+    let cache = cache_dir("thumbnails")?;
+    let path = cache.join(format!("{}-{THUMBNAIL_WIDTH}.jpg", source.sha256));
+    if path
+        .try_exists()
+        .with_context(|| format!("checking thumbnail {}", path.display()))?
+    {
+        return Ok(Some(path));
+    }
+    let temporary = cache.join(format!(".{}.jpg", unique_id()));
+    let original = derive::artifact_path(&directory, &source)?;
+    let output = if source.mime == "application/pdf" {
+        // `pdftoppm` ajoute lui-même `.jpg`.
+        Command::new("pdftoppm")
+            .args([
+                "-jpeg",
+                "-singlefile",
+                "-f",
+                "1",
+                "-l",
+                "1",
+                "-scale-to-y",
+                "-1",
+            ])
+            .args(["-scale-to-x", &THUMBNAIL_WIDTH.to_string()])
+            .arg(&original)
+            .arg(temporary.with_extension(""))
+            .stdin(Stdio::null())
+            .output()
+            .context("launching pdftoppm")?
+    } else {
+        Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-i"])
+            .arg(&original)
+            .args(["-vf", &format!("scale='min({THUMBNAIL_WIDTH},iw)':-2")])
+            .args(["-frames:v", "1", "-q:v", "4"])
+            .arg(&temporary)
+            .stdin(Stdio::null())
+            .output()
+            .context("launching ffmpeg")?
+    };
+    if !output.status.success() {
+        drop(fs::remove_file(&temporary));
+        bail!(
+            "the thumbnail could not be prepared: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    fs::rename(&temporary, &path)
+        .with_context(|| format!("publishing thumbnail {}", path.display()))?;
+    Ok(Some(path))
+}
+
+/// Chemin et type d'une image ou d'une vidéo conservée comme preuve.
+pub(super) fn media_file(capture_id: &str, artifact_id: &str) -> Result<Option<(PathBuf, String)>> {
+    let (directory, manifest) = capture(capture_id)?;
+    if !media(&manifest)
+        .iter()
+        .any(|media| media.artifact_id == artifact_id)
+    {
+        return Ok(None);
+    }
+    super::artifact_for(&manifest, artifact_id)
+        .map(|artifact| {
+            Ok((
+                derive::artifact_path(&directory, &artifact)?,
+                artifact.mime.clone(),
+            ))
+        })
+        .transpose()
+}
+
+fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
+    super::validate_id(capture_id, "capture")?;
+    let directory = captures_dir()?.join(capture_id);
+    let manifest = read_json(&directory.join("manifest.json"))?;
+    Ok((directory, manifest))
+}
+
+/// Enregistre la note et le thème choisis. Un champ absent garde sa valeur, un
+/// champ vide l'efface.
+pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
+    if let Some(theme) = theme
+        && !theme.is_empty()
+        && !THEMES.contains(&theme)
+    {
+        bail!("unknown theme");
+    }
+    if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS) {
+        bail!("note must not exceed {MAX_NOTE_CHARS} characters");
+    }
+    let path = annotation_path(entry_id)?;
+    let mut annotation = read_annotation(entry_id)?;
+    let value = |value: &str| {
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.to_string())
+    };
+    if let Some(note) = note {
+        annotation.note = value(note);
+    }
+    if let Some(theme) = theme {
+        annotation.theme = value(theme);
+    }
+    annotation.updated_at = now_secs();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    write_json(&path, &annotation)
+}
+
+fn read_annotation(entry_id: &str) -> Result<Annotation> {
+    match read_json(&annotation_path(entry_id)?) {
+        Ok(annotation) => Ok(annotation),
+        Err(error) if is_not_found(&error) => Ok(Annotation::default()),
+        Err(error) => Err(error),
+    }
+}
+
+fn annotation_path(entry_id: &str) -> Result<PathBuf> {
+    if entry_id.len() != ENTRY_ID_CHARS || !entry_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("invalid Library Entry identifier");
+    }
+    Ok(repository_dir()?
+        .join("annotations")
+        .join(format!("{entry_id}.json")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{
+        SharedSource, entry_id, entry_id_for_url, inferred_theme, shared_source, title_from,
+    };
+
+    #[test]
+    fn the_same_post_has_one_identifier_whatever_its_link() {
+        let expected = Some(entry_id("social:instagram:EXAMPLE"));
+
+        for link in [
+            "https://www.instagram.com/reel/EXAMPLE/?igsh=abc",
+            "https://instagram.com/p/EXAMPLE",
+            "https://www.instagram.com/someone/reel/EXAMPLE/",
+            "https://www.instagram.com/reels/EXAMPLE/",
+        ] {
+            assert_eq!(entry_id_for_url(link), expected, "{link}");
+        }
+        assert_eq!(entry_id_for_url("https://www.instagram.com/someone/"), None);
+        assert_eq!(
+            entry_id_for_url("https://www.instagram.com/reels/audio/123/"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_page_has_one_address_whatever_its_tracking_parameters() {
+        for (link, expected) in [
+            (
+                "https://example.com/a?utm_source=x&id=2&fbclid=y#part",
+                "https://example.com/a?id=2",
+            ),
+            (
+                "https://example.com/a?q=a+b%20c",
+                "https://example.com/a?q=a+b%20c",
+            ),
+            ("https://example.com/?igsh=abc", "https://example.com/"),
+            (
+                "https://example.com/app#/page/2",
+                "https://example.com/app#/page/2",
+            ),
+            (
+                "https://notinstagram.com/reel/EXAMPLE/",
+                "https://notinstagram.com/reel/EXAMPLE/",
+            ),
+        ] {
+            let page = SharedSource::Page {
+                url: expected.to_string(),
+            };
+            assert_eq!(shared_source(link).unwrap(), page);
+            assert_eq!(entry_id_for_url(link), entry_id_for_url(expected));
+        }
+        assert_eq!(entry_id_for_url("https://www.linkedin.com/posts/a"), None);
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_captured_is_refused_with_its_reason() {
+        for (link, reason) in [
+            ("ftp://example.com/", "adresse web"),
+            ("https://user:secret@example.com/", "mot de passe"),
+            ("http://localhost:8420/", "publique"),
+            ("http://192.168.1.1/", "publique"),
+            ("http://[::ffff:10.0.0.1]/", "publique"),
+            ("https://www.instagram.com/someone/", "Instagram"),
+            ("https://youtu.be/abc", "YouTube"),
+            ("https://m.youtube.com/watch?v=abc", "YouTube"),
+        ] {
+            assert!(shared_source(link).unwrap_err().contains(reason), "{link}");
+        }
+    }
+
+    #[test]
+    fn a_long_first_sentence_is_cut_between_words() {
+        assert_eq!(
+            title_from("Une métrique en haut. Le reste suit.").unwrap(),
+            "Une métrique en haut"
+        );
+        let title = title_from(&"mot ".repeat(60)).unwrap();
+        assert!(title.ends_with("mot…"));
+        assert!(title.chars().count() <= 91);
+        assert_eq!(title_from(" \n "), None);
+    }
+
+    #[test]
+    fn a_theme_is_inferred_from_what_the_card_says() {
+        assert_eq!(inferred_theme(&["Un dashboard sombre"]), "Dashboard");
+        assert_eq!(
+            inferred_theme(&["Prompts pour créer une interface"]),
+            "Design avec l'IA"
+        );
+        assert_eq!(inferred_theme(&["Un kanban compact"]), "Liste");
+        assert_eq!(inferred_theme(&["Recette de crêpes"]), "Autre");
+    }
+}
