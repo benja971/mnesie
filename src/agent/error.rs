@@ -27,6 +27,8 @@ pub enum AgentErrorCode {
     ProxyTargetRefused,
     DnsResolutionFailed,
     NotAPage,
+    ProfilePrivate,
+    ProfileUnavailable,
 }
 
 impl AgentErrorCode {
@@ -55,6 +57,8 @@ impl AgentErrorCode {
             Self::ProxyTargetRefused => "web_proxy_target_refused",
             Self::DnsResolutionFailed => "web_dns_resolution_failed",
             Self::NotAPage => "web_not_a_page",
+            Self::ProfilePrivate => "instagram_profile_private",
+            Self::ProfileUnavailable => "instagram_profile_unavailable",
         }
     }
 
