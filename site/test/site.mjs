@@ -24,7 +24,7 @@ const server = createServer(async (request, response) => {
 const url = `http://localhost:${server.address().port}`;
 
 const QUERIES = {
-  'courbe violette': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
+  'courbe jaune': 'courbe', 'tram jaune': 'tram', 'zéro grumeau': 'crepe', 'plan bleu': 'plan', 'œuf coulant': 'ramen',
   'la recette de crêpes': 'crepe', 'nageur eau turquoise': 'mer', 'trouver un bug avec git': 'terminal', 'photo des étoiles': 'etoiles',
   'prix d’un logo': 'tarifs', 'réunion imprimeur': 'carnet', 'réparer mon vélo': 'velo', 'mal dormir': 'lune', 'plante dans un verre': 'bouture',
   'jeu d’échecs': 'echecs', 'randonnée à l’aube': 'sentier', 'planche en bois': 'bois', 'trois jours à lisbonne': 'lisbonne',
@@ -109,7 +109,7 @@ const checks = {
   },
   'sans JavaScript, la page se lit': async () => {
     const page = await open({ javaScriptEnabled: false });
-    assert.match(await page.locator('main').innerText(), /Celui avec la courbe violette[\s\S]*Il t’en garde une fiche[\s\S]*Retrouve les tiens/);
+    assert.match(await page.locator('main').innerText(), /Celui avec la courbe jaune[\s\S]*Il t’en garde une fiche[\s\S]*Retrouve les tiens/);
     await page.close();
   },
   'le souvenir trouvé continue dans Fonctionnement': async () => {

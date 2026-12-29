@@ -10,12 +10,12 @@
   --text: #f7f8f8;
   --text-2: #c3c7cf;
   --text-3: #8a8f98;
-  --accent: #9aa3f5;
+  --accent: #f0b84a;
   --smooth: cubic-bezier(0.2, 0, 0, 1);
   --edge: clamp(22px, 3.4vw, 64px);
   color-scheme: dark;
 }
-@property --light { syntax: '<color>'; inherits: true; initial-value: #8790f5; }
+@property --light { syntax: '<color>'; inherits: true; initial-value: #f0b84a; }
 
 * { box-sizing: border-box; }
 html { background: var(--night-sky); }

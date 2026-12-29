@@ -1,6 +1,6 @@
 # Scriptor
 
-[![« Celui avec la courbe violette ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
+[![« Celui avec la courbe jaune ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
 
 **Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens.**
 

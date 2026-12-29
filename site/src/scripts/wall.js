@@ -44,7 +44,7 @@ const ask = () => {
     answer.textContent = START.answer;
     asked.textContent = 'courbe violette';
     show(FIRST);
-    keep(FIRST, 'courbe violette');
+    keep(FIRST, 'courbe jaune');
     return;
   }
   const [found] = search(index, query, 1);
