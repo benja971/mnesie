@@ -438,7 +438,11 @@ impl Sync {
         }
         let mut complete = true;
         for phone in relay::phones()? {
-            complete &= self.update_phone(&phone, &entries)? == Delivery::Delivered;
+            match self.update_phone(&phone, &entries)? {
+                Delivery::Delivered => {}
+                Delivery::MailboxFull => complete = false,
+                Delivery::Gone => eprintln!("{} n'est plus relié au relais", phone.name),
+            }
         }
         if complete {
             self.published = Some(stamp);
@@ -747,20 +751,24 @@ impl Sync {
             for (id, share) in &self.shares {
                 if (share.phone == phone.name || share.is_shown_everywhere())
                     && (share.state == ShareState::Done) == done
-                    && outbox.status(id, share)? == Delivery::MailboxFull
                 {
-                    return Ok(Delivery::MailboxFull);
+                    let delivery = outbox.status(id, share)?;
+                    if delivery != Delivery::Delivered {
+                        return Ok(delivery);
+                    }
                 }
             }
             Ok(Delivery::Delivered)
         };
         // « Terminé » part après la fiche : le téléphone peut alors l'ouvrir.
-        if statuses(&mut outbox, false)? == Delivery::Delivered
-            && outbox.library(entries)? == Delivery::Delivered
-        {
-            return statuses(&mut outbox, true);
+        let mut delivery = statuses(&mut outbox, false)?;
+        if delivery == Delivery::Delivered {
+            delivery = outbox.library(entries)?;
         }
-        Ok(Delivery::MailboxFull)
+        if delivery == Delivery::Delivered {
+            delivery = statuses(&mut outbox, true)?;
+        }
+        Ok(delivery)
     }
 }
 
@@ -836,11 +844,19 @@ impl Outbox<'_> {
                 json!(format!("{:.3}", jiff::Timestamp::now())),
             );
         }
+        // Retiré, ou relié de nouveau avec une autre clé, pendant cet envoi.
+        if !relay::is_paired(self.phone)? {
+            return Ok(Delivery::Gone);
+        }
         self.client.deliver(self.phone, &message)
     }
 
     fn save(&self) -> Result<()> {
-        write_private(&self.path, &self.sent)
+        // Un appareil relié de nouveau sous ce nom n'a encore rien reçu.
+        if relay::is_paired(self.phone)? {
+            write_private(&self.path, &self.sent)?;
+        }
+        Ok(())
     }
 
     fn status(&mut self, id: &str, share: &Share) -> Result<Delivery> {
@@ -870,8 +886,9 @@ impl Outbox<'_> {
             .flatten()
             .collect::<Vec<_>>();
         for parcels in changed.chunks(PARALLEL_DELIVERIES) {
-            if self.deliver_together(parcels)? == Delivery::MailboxFull {
-                return Ok(Delivery::MailboxFull);
+            let delivery = self.deliver_together(parcels)?;
+            if delivery != Delivery::Delivered {
+                return Ok(delivery);
             }
         }
         let known = entries
@@ -886,8 +903,9 @@ impl Outbox<'_> {
             .cloned()
             .collect::<Vec<_>>();
         for id in removed {
-            if self.deliver("record_removed", json!({"record_id": id}))? == Delivery::MailboxFull {
-                return Ok(Delivery::MailboxFull);
+            let delivery = self.deliver("record_removed", json!({"record_id": id}))?;
+            if delivery != Delivery::Delivered {
+                return Ok(delivery);
             }
             self.sent.records.remove(&id);
             self.sent.thumbnails.remove(&id);
@@ -895,8 +913,9 @@ impl Outbox<'_> {
         }
         if !self.sent.complete {
             let ids = entries.iter().map(|entry| &entry.id).collect::<Vec<_>>();
-            if self.deliver("library", json!({"record_ids": ids}))? == Delivery::MailboxFull {
-                return Ok(Delivery::MailboxFull);
+            let delivery = self.deliver("library", json!({"record_ids": ids}))?;
+            if delivery != Delivery::Delivered {
+                return Ok(delivery);
             }
             self.sent.complete = true;
             self.save()?;
@@ -963,8 +982,9 @@ impl Outbox<'_> {
         let entry = parcel.entry;
         if let Some((record, _)) = &parcel.record {
             let message = json!({"record_id": entry.id, "record": record});
-            if self.deliver("record", message)? == Delivery::MailboxFull {
-                return Ok(Delivery::MailboxFull);
+            let delivery = self.deliver("record", message)?;
+            if delivery != Delivery::Delivered {
+                return Ok(delivery);
             }
         }
         if !parcel.needs_thumbnail {
