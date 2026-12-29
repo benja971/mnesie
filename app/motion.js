@@ -9,6 +9,10 @@ const CLOSING = 320;
 const SLIDING = 240;
 const SLIDE = 28;
 const REARRANGING = 300;
+// Part de l'écran à parcourir, ou vitesse du doigt en px/ms, pour changer de page.
+const TURN = 0.4;
+const FLICK = 0.3;
+const RESISTANCE = 0.2;
 const GLIDING = 140;
 const FLYING = 380;
 const HIDDEN = { opacity: 0 };
@@ -43,8 +47,8 @@ export const settle = () => {
 };
 
 const begin = (leaving, arriving, above, added = [], bloom = null) => {
-  leaving.inert = true;
-  leaving.classList.add('leaving');
+  if (leaving) leaving.inert = true;
+  leaving?.classList.add('leaving');
   arriving.classList.add('arriving');
   above.classList.add('above');
   document.body.append(...added);
@@ -153,6 +157,66 @@ export const slide = (leaving, arriving, direction, marker, { ended }) => {
     ],
     ended,
   );
+};
+
+// Un mouvement arrêté, que le doigt fait avancer : `x` va de `-reach` à `reach`.
+const follow = (node, reach, place) => {
+  const animation = node.animate([shift(place(-reach)), shift(place(reach))], { duration: 2 * reach, fill: 'both' });
+  animation.pause();
+  return { animation, to: (x) => (animation.currentTime = x + reach) };
+};
+
+/**
+ * La page suit le doigt, sa voisine à côté d'elle et l'onglet marqué aussi. `step` vaut 1
+ * quand la voisine est à droite. Sans voisine, la page résiste. `release` rend `true` si la
+ * voisine prend la place.
+ */
+export const drag = (page, neighbor, step) => {
+  const width = page.clientWidth;
+  const motion = begin(neighbor, page, page);
+  const nodes = [[page.querySelector('main'), (x) => x]];
+  const mark = page.querySelector('.marker');
+  let gap = 0;
+  if (neighbor) {
+    neighbor.querySelector('.tabs').style.visibility = 'hidden';
+    gap = Math.abs(markerOf(neighbor) - markerOf(page));
+    nodes.push([neighbor.querySelector('main'), (x) => step * width + x], [mark, (x) => (-x / width) * gap]);
+  }
+  const followers = nodes.map(([node, place]) => follow(node, width, place));
+  motion.animations = followers.map(({ animation }) => animation);
+  let offset = 0;
+
+  const move = (x) => {
+    if (current !== motion) return;
+    const isOpening = neighbor && x * step < 0;
+    offset = Math.max(-width, Math.min(width, isOpening ? x : x * RESISTANCE));
+    followers.forEach(({ to }) => to(offset));
+  };
+
+  const release = (speed, ended) => {
+    if (current !== motion) return false;
+    const covered = (-offset * step) / width;
+    const pace = -speed * step;
+    const turns = Boolean(neighbor) && covered > 0 && pace > -FLICK && (covered > TURN || pace > FLICK);
+    const end = turns ? -step * width : 0;
+    const left = Math.abs(end - offset);
+    const duration = wantsMotion() ? Math.min(SLIDING, Math.max(SLIDING / 2, (2 * left) / Math.max(Math.abs(speed), 0.01))) : 0;
+    motion.animations.forEach((animation) => animation.cancel());
+    let next = motion;
+    if (turns) {
+      page.classList.remove('arriving', 'above');
+      page.querySelector('.tabs').style.visibility = 'hidden';
+      neighbor.inert = false;
+      neighbor.classList.remove('leaving');
+      neighbor.querySelector('.tabs').style.visibility = '';
+      nodes[2] = [neighbor.querySelector('.marker'), (x) => (-x / width) * gap - step * gap];
+      next = begin(page, neighbor, neighbor);
+    }
+    run(next, nodes.map(([node, place]) => play(node, shift(place(offset)), shift(place(end)), duration)), ended);
+    return turns;
+  };
+
+  return { move, release };
 };
 
 const LISTS = '[data-scroll="board"], [data-scroll="list"]';
