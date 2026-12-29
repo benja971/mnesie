@@ -111,6 +111,8 @@ const relay = await startRelay();
 adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
 adb('install', '-r', apk);
 shell('settings put secure show_ime_with_hard_keyboard 1');
+// Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Scriptor.
+shell('settings put global hide_error_dialogs 1');
 let device;
 // Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
 const openPage = async () => {

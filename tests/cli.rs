@@ -6283,6 +6283,51 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
     );
 }
 
+/// `scriptor sync` en marche, arrêté à la fin du test.
+struct RunningSync(std::process::Child);
+
+impl Drop for RunningSync {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_device_paired_while_sync_waits_is_served_at_once() {
+    let env = instagram_env("sync-new-device");
+    let _relay = start_relay(&env);
+    let first = TestPhone::pair(&env);
+    first.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
+    );
+    sync_until(&env, &first, "envoi-1", "done");
+    let _sync = RunningSync(
+        std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+            .arg("sync")
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    // Le temps qu'il attende un message, pour 25 secondes.
+    std::thread::sleep(Duration::from_secs(3));
+
+    let second = TestPhone::pair_as(&env, "tablette");
+    let paired = Instant::now();
+    while of_type(&second.receive(), "record").is_empty() {
+        assert!(
+            paired.elapsed() < Duration::from_secs(10),
+            "l'appareil attend encore"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[test]
 fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
     let env = TestEnv::new("sync-page");
