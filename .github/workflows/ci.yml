@@ -176,9 +176,11 @@ jobs:
         run: |
           docker tag scriptor-relay ghcr.io/benja971/scriptor-relay:latest
           printf 'RELAY_DOMAIN=localhost\nSIGNUP_CODE=0123456789abcdef\n' > .env
+          # Le port 443 de la machine de CI est parfois déjà pris.
+          printf 'services:\n  caddy:\n    ports: !override ["18080:80", "18443:443"]\n' > compose.override.yaml
           docker compose pull --quiet caddy
-          docker compose up -d --wait --no-build --pull never
-          curl="curl -sS --fail --insecure --retry 10 --retry-all-errors"
+          docker compose up -d --wait --no-build --pull never || { sudo ss -ltnp; exit 1; }
+          curl="curl -sS --fail --insecure --retry 10 --retry-all-errors --connect-to localhost:443:localhost:18443"
           $curl https://localhost/ | grep '<title>Scriptor</title>'
           $curl https://localhost/v1/accounts -H 'Content-Type: application/json' \
             -H "Authorization: Bearer $(openssl rand -hex 32)" -d '{"code":"0123456789abcdef"}'
