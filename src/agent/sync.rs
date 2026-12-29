@@ -290,6 +290,7 @@ impl Failure {
     fn from_error(error: &StructuredError) -> Self {
         match error.code.as_str() {
             "web_private_target_refused" => Self::last(entries::PRIVATE_ADDRESS),
+            "instagram_profile_private" => Self::last(&error.message),
             "web_not_a_page" => Self::last("Cette adresse mène à un fichier, pas à une page web."),
             "web_dns_resolution_failed" => Self::temporary("Le site est introuvable."),
             "web_navigation_failed" => {
@@ -996,7 +997,12 @@ impl Outbox<'_> {
         }
         match thumbnail(entry) {
             Ok(Some(data)) => {
-                let message = json!({"record_id": entry.id, "mime": "image/jpeg", "data": data});
+                let mut message =
+                    json!({"record_id": entry.id, "mime": "image/jpeg", "data": data});
+                let covers = covers(entry);
+                if let Some(message) = message.as_object_mut().filter(|_| !covers.is_empty()) {
+                    message.insert("covers".to_string(), json!(covers));
+                }
                 return self.deliver("thumbnail", message);
             }
             Ok(None) => {}
@@ -1016,12 +1022,28 @@ struct Parcel<'a> {
 
 fn thumbnail(entry: &Entry) -> Result<Option<String>> {
     entries::thumbnail(&entry.capture_id)?
-        .map(|path| {
-            fs::read(&path)
-                .map(|image| STANDARD.encode(image))
-                .with_context(|| format!("reading thumbnail {}", path.display()))
-        })
+        .map(|path| encoded(&path))
         .transpose()
+}
+
+fn encoded(image: &Path) -> Result<String> {
+    fs::read(image)
+        .map(|image| STANDARD.encode(image))
+        .with_context(|| format!("reading thumbnail {}", image.display()))
+}
+
+/// Couvertures des posts d'un profil, par artefact. Une image illisible manque seule.
+fn covers(entry: &Entry) -> BTreeMap<&str, String> {
+    entry
+        .cover_ids()
+        .filter_map(|id| {
+            let image = entries::cover(&entry.capture_id, id).and_then(|path| encoded(&path));
+            image
+                .map_err(|error| eprintln!("couverture {id} de {} absente : {error:#}", entry.id))
+                .ok()
+                .map(|image| (id, image))
+        })
+        .collect()
 }
 
 fn is_web_link(word: &str) -> bool {

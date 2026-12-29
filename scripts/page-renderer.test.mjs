@@ -110,6 +110,28 @@ try {
   await new Promise((resolve) => binaryRedirectServer.close(resolve));
 }
 
+// Sans ces en-têtes, Instagram répond par une page sans aucune donnée.
+const seen = [];
+const pageServer = createServer((request, response) => {
+  seen.push(request.headers);
+  response.writeHead(200, { "content-type": "text/html" }).end("<html></html>");
+});
+await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+const pageOutput = await mkdtemp(join(tmpdir(), "scriptor-acquirer-page-"));
+try {
+  for (const flags of [["--as-page"], []]) {
+    await acquire(["--url", `http://public.test:${pageServer.address().port}/`, "--output-dir", pageOutput, "--max-download-bytes", "1024", ...flags], {
+      assertPublic: async () => undefined,
+      createPinnedProxy: (limit) => createPinnedProxy(limit, async () => "127.0.0.1"),
+    });
+  }
+  assert.deepEqual(seen.map((headers) => headers["sec-fetch-mode"]), ["navigate", undefined]);
+  assert.match(seen[0]["user-agent"], /^Mozilla/);
+} finally {
+  await rm(pageOutput, { recursive: true, force: true });
+  await new Promise((resolve) => pageServer.close(resolve));
+}
+
 const rebindingOutput = await mkdtemp(join(tmpdir(), "scriptor-acquirer-rebinding-"));
 let preflightChecks = 0;
 try {
