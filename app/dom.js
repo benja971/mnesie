@@ -45,6 +45,10 @@ const PATHS = {
   back: ['M10 3 5 8l5 5'],
   forward: ['m6 3 5 5-5 5'],
   retry: ['M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5'],
+  claude: ['M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3', 'M4.2 4.2l2 2M9.8 9.8l2 2M11.8 4.2l-2 2M6.2 9.8l-2 2'],
+  note: ['M3 13l.7-2.8 6.8-6.8a1.2 1.2 0 0 1 1.7 0l.4.4a1.2 1.2 0 0 1 0 1.7L5.8 12.3Z'],
+  pick: ['M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z', 'm5.5 8.2 1.8 1.8 3.4-4'],
+  more: ['M3.5 8h.01M8 8h.01M12.5 8h.01'],
   clock: ['M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M8 5v3l2 1.5'],
 };
 
@@ -62,3 +66,8 @@ export const progress = (share) => {
   );
   return node;
 };
+
+/** Un raccourci : une touche dessinée par touche du clavier. Lui-même est muet pour un lecteur d'écran. */
+export const keys = (shortcut) => h('kbd', { class: 'keys only-pc', 'aria-hidden': 'true' }, shortcut.split(' ').map((name) => h('kbd', {}, name)));
+/** L'infobulle d'un bouton rond, avec sa touche. */
+export const tip = (label, shortcut) => h('span', { class: 'tip', 'aria-hidden': 'true' }, label, shortcut && keys(shortcut));

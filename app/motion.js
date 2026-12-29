@@ -13,6 +13,8 @@ const REARRANGING = 300;
 const TURN = 0.4;
 const FLICK = 0.3;
 const RESISTANCE = 0.2;
+const GLIDING = 140;
+const FLYING = 380;
 const HIDDEN = { opacity: 0 };
 const VISIBLE = { opacity: 1 };
 
@@ -277,4 +279,44 @@ export const rearrange = () => {
     current = motion;
     run(motion, animations, ended);
   };
+};
+
+let gliding = null;
+/** Le fond de la sélection passe d'une ligne à l'autre. Touche maintenue, il repart d'où il est. */
+export const glide = (from, to) => {
+  const list = to.parentElement;
+  const start = gliding?.list === list ? gliding.box.offsetTop + new DOMMatrix(getComputedStyle(gliding.box).transform).f : from.offsetTop;
+  gliding?.stop();
+  if (!wantsMotion() || from.parentElement !== list) return;
+  const box = h('div', { class: 'glide', 'aria-hidden': 'true' });
+  Object.assign(box.style, { top: `${to.offsetTop}px`, left: `${to.offsetLeft}px`, width: `${to.offsetWidth}px`, height: `${to.offsetHeight}px` });
+  list.prepend(box);
+  list.classList.add('gliding');
+  const motion = {
+    list,
+    box,
+    stop: () => {
+      gliding = null;
+      box.remove();
+      list.classList.remove('gliding');
+    },
+  };
+  gliding = motion;
+  play(box, shift(0, start - to.offsetTop), shift(0), GLIDING).finished.then(() => gliding === motion && motion.stop(), () => {});
+};
+
+/** L'image cliquée part se ranger à sa nouvelle place. `layer` : ce qui est au premier plan. */
+export const fly = (from, target, layer = document.body, duration = FLYING) => {
+  const start = from instanceof Element ? from.getBoundingClientRect() : from;
+  const end = target.getBoundingClientRect();
+  if (!wantsMotion() || !start.width || !end.width) return;
+  const image = h('img', { class: 'flying', src: target.currentSrc || target.src, alt: '' });
+  Object.assign(image.style, { left: `${end.x}px`, top: `${end.y}px`, width: `${end.width}px`, height: `${end.height}px`, borderRadius: getComputedStyle(target).borderRadius });
+  layer.append(image);
+  target.style.visibility = 'hidden';
+  const land = () => {
+    image.remove();
+    target.style.visibility = '';
+  };
+  play(image, { transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${start.width / end.width}, ${start.height / end.height})` }, { transform: 'none' }, duration).finished.then(land, land);
 };

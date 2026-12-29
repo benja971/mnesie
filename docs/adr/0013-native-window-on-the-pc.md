@@ -22,4 +22,6 @@ WebKitGTK lit les vidéos avec GStreamer, dont le paquet doit fournir les greffo
 
 La fenêtre ne sort jamais de `http://localhost:8420`. Un autre site s'ouvre dans le navigateur par défaut, et toute adresse qui n'est ni `http` ni `https` est refusée. Elle ne garde sur le disque que sa taille.
 
+`scriptor-desktop --search` ouvre la recherche seule, dans une petite fenêtre du même programme. Le raccourci global est celui du bureau : une application Wayland ne peut pas en poser un partout de la même façon. Cette fenêtre est cachée, jamais fermée. Elle revient ainsi sans attendre, et ce qui vient d'être copié reste collable : sous Wayland, le presse-papiers disparaît avec le programme qui l'a rempli. En contrepartie, après une première recherche, Scriptor reste en mémoire quand sa fenêtre principale est fermée. `Ctrl Q` l'arrête.
+
 Le paquet embarque son pilote graphique, mesa, et son lanceur l'impose à WebKitGTK. Sur NixOS, le pilote du système peut être lié à une glibc plus récente que celle du paquet : il ne se charge pas et la vue web s'arrête en boucle. En contrepartie, une carte que mesa ne gère pas, comme une NVIDIA avec le pilote propriétaire, est rendue sans accélération. Le navigateur ouvert par un lien ne reçoit pas ces variables. Mesa et LLVM ajoutent environ 850 Mo, sauf s'ils sont déjà sur le PC.

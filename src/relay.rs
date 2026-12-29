@@ -171,6 +171,13 @@ pub fn phones() -> Result<Vec<Phone>> {
     read_private(&phones_path()?)
 }
 
+/// Faux dès que l'appareil est retiré, même s'il est relié de nouveau sous le même nom.
+pub fn is_paired(phone: &Phone) -> Result<bool> {
+    Ok(phones()?
+        .iter()
+        .any(|paired| paired.name == phone.name && paired.key == phone.key))
+}
+
 /// Date du dernier appairage ou retrait. `None` si aucun appareil n'a été relié.
 pub fn phones_modified() -> Result<Option<SystemTime>> {
     let path = phones_path()?;
@@ -197,6 +204,8 @@ pub struct Pending {
 pub enum Delivery {
     Delivered,
     MailboxFull,
+    /// Le Relais ne connaît plus cet appareil.
+    Gone,
 }
 
 pub struct Client {
@@ -496,6 +505,7 @@ impl Client {
         match self.call("PUT", &path, body)?.0 {
             200 | 201 => Ok(Delivery::Delivered),
             507 => Ok(Delivery::MailboxFull),
+            404 => Ok(Delivery::Gone),
             // Un message trop gros le restera : il ne doit pas bloquer les suivants.
             413 => {
                 eprintln!("message trop gros pour {}, ignoré", phone.name);

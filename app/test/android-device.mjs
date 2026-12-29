@@ -69,12 +69,15 @@ const deliveredByAndroid = async () => {
   return message;
 };
 // Un vrai toucher : Android n'ouvre pas toujours le clavier pour un clic simulé dans la page.
-const tap = async (locator) => {
-  const point = await locator.evaluate((node) => {
+const centerOf = (locator) =>
+  locator.evaluate((node) => {
     const { x, y, width, height } = node.getBoundingClientRect();
     return [x + width / 2, y + height / 2].map((value) => Math.round(value * devicePixelRatio)).join(' ');
   });
-  shell(`input tap ${point}`);
+const tap = async (locator) => shell(`input tap ${await centerOf(locator)}`);
+const press = async (locator) => {
+  const point = await centerOf(locator);
+  shell(`input swipe ${point} ${point} 900`);
 };
 const step = (name) => console.log(`- ${name}`);
 
@@ -163,6 +166,10 @@ try {
   await page.locator('.row').first().click();
   await page.locator('.card h2').waitFor();
   await screenshot('3-fiche');
+  // Un vrai toucher : Android n'accepte de copier que pour l'app au premier plan.
+  await tap(page.locator('.deck').getByRole('button', { name: 'Copier pour Claude' }));
+  await page.locator('.deck .tick').waitFor();
+  await screenshot('10-fiche-copiee');
   await page.getByRole('link', { name: 'Voir sur Instagram' }).first().dispatchEvent('click');
   await until('Instagram ou le navigateur est devant', () => !isInFront());
   // Chrome ouvre encore son écran d'accueil et repasserait devant.
@@ -171,6 +178,14 @@ try {
   await until('Scriptor est revenu devant', isInFront);
   await page.waitForFunction(() => document.hasFocus());
   shell('input keyevent BACK');
+  await page.locator('.row').first().waitFor();
+
+  step('un appui long ouvre les actions, et le geste retour les referme');
+  await press(page.locator('.row').first());
+  await page.locator('.choices').waitFor();
+  await screenshot('11-appui-long');
+  shell('input keyevent BACK');
+  await page.locator('.choices').waitFor({ state: 'detached' });
   await page.locator('.row').first().waitFor();
 
   step('la recherche sort de la loupe, et le geste retour l’y ramène');
