@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
+use super::descriptions::Descriptions;
 use super::entries::{self, Entry, SharedSource};
 use super::sends::{self, Send, SendState};
 use super::shared_file::{self, Assembly, SharedFile};
@@ -347,6 +348,7 @@ struct Sync {
     published: Option<Stamp>,
     /// Date des appairages au dernier envoi.
     phones_modified: Option<SystemTime>,
+    descriptions: Descriptions,
 }
 
 /// Dates de modification de ce que les téléphones doivent recevoir.
@@ -371,6 +373,7 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
         reported: HashSet::new(),
         published: None,
         phones_modified: None,
+        descriptions: Descriptions::default(),
     };
     remove_stale_temporaries(&directory)?;
     shared_file::remove_stale()?;
@@ -414,6 +417,7 @@ impl Sync {
     }
 
     fn exchange(&mut self, wait: Duration) -> Result<()> {
+        self.descriptions.resume();
         // Publie d'abord : un changement fait sur le PC n'attend pas le téléphone.
         self.publish()?;
         if self.receive(wait)? {

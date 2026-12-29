@@ -37,6 +37,7 @@ use crate::{audio, frames, transcribe};
 mod account;
 mod admission;
 mod derive;
+mod descriptions;
 mod entries;
 mod error;
 mod library;
@@ -80,6 +81,8 @@ const KNOWLEDGE_STOP_WORDS: &[&str] = &[
 /// Énoncé ajouté par la recherche pour la note de la personne, absente de la Fiche.
 const NOTE_ID: &str = "note";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
+/// Énoncé que seule une Fiche décrite par un modèle contient.
+const DESCRIPTION_ID: &str = "description-resume";
 const LOCAL_DERIVE_PROVIDER: &str = "scriptor-local-derive";
 const REMOTE_DERIVE_PROVIDER: &str = "scriptor-remote-derive";
 const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
@@ -348,8 +351,20 @@ struct BatchItem {
     capture_id: Option<String>,
     derive_job_id: Option<String>,
     derive_id: Option<String>,
+    /// La Fiche disponible : l'extractive d'abord, puis la description.
     reference: Option<Reference>,
+    /// `None` quand le lot ne demande rien à un modèle distant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<DescriptionState>,
     error: Option<StructuredError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DescriptionState {
+    Pending,
+    Published,
+    Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1531,7 +1546,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
         bail!("Knowledge batch Worker received a non-batch Job");
     };
     let mut partial = false;
-    for source in sources {
+    for (position, source) in sources.iter().enumerate() {
         if read_job(&job.id)?.state == "cancelled" {
             return Ok(());
         }
@@ -1542,6 +1557,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             derive_job_id: None,
             derive_id: None,
             reference: None,
+            description: None,
             error: None,
         };
         let capture_source = match admit_batch_source(source, &job.policy) {
@@ -1549,7 +1565,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             Err(error) => {
                 partial = true;
                 item.error = Some(batch_item_error("capture_rejected", &error));
-                append_batch_item(&job.id, item)?;
+                put_batch_item(&job.id, position, item)?;
                 continue;
             }
         };
@@ -1576,7 +1592,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
                 "capture_not_usable",
                 "Capture did not publish a usable result",
             ));
-            append_batch_item(&job.id, item)?;
+            put_batch_item(&job.id, position, item)?;
             continue;
         }
         let Some(capture_id) = capture_job.capture_id else {
@@ -1585,73 +1601,136 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
                 "capture_not_usable",
                 "Capture succeeded without a capture_id",
             ));
-            append_batch_item(&job.id, item)?;
+            put_batch_item(&job.id, position, item)?;
             continue;
         };
-        let target = RecipeTarget::Capture {
-            capture_id: capture_id.clone(),
-        };
-        if let Err(error) = derive::admit(
-            &capture_id,
-            RecipeKind::KnowledgeCard,
-            provider,
-            &target,
-            derive_policy,
-        ) {
-            partial = true;
-            item.error = Some(batch_item_error("derive_rejected", &error));
-            append_batch_item(&job.id, item)?;
-            continue;
+        if provider == REMOTE_DERIVE_PROVIDER {
+            // La Fiche locale rend la Source cherchable sans attendre le modèle, qui
+            // peut être lent ou injoignable.
+            let Some(card) = card_before_description(&job.id, &capture_id)? else {
+                return Ok(());
+            };
+            item.description = Some(DescriptionState::Pending);
+            if let Ok(card) = card {
+                item.derive_job_id = Some(card.job_id);
+                item.derive_id = Some(card.derive_id);
+                item.reference = Some(card.reference);
+                put_batch_item(&job.id, position, item.clone())?;
+            }
         }
-        let derive_job = enqueue_job(
-            capture_id.clone(),
-            derive_policy.clone(),
-            JobOperation::Derive {
-                capture_id: capture_id.clone(),
-                recipe: Recipe {
-                    kind: RecipeKind::KnowledgeCard,
-                    target,
-                },
-                provider: provider.clone(),
-                parameters: Value::Object(serde_json::Map::new()),
-            },
-            None,
-        )?;
-        item.derive_job_id = Some(derive_job.id.clone());
-        let Some(derive_job) = wait_for_batch_child(&job.id, &derive_job.id)? else {
+        let Some(card) = publish_card(&job.id, &capture_id, provider, derive_policy)? else {
             return Ok(());
         };
-        item.derive_id.clone_from(&derive_job.derive_id);
-        if derive_job.state != "succeeded" {
-            partial = true;
-            item.error = Some(batch_child_error(
-                &derive_job,
-                "derive_not_published",
-                "Derive did not publish a knowledge card",
-            ));
-            append_batch_item(&job.id, item)?;
-            continue;
+        match card {
+            Ok(card) => {
+                item.derive_job_id = Some(card.job_id);
+                item.derive_id = Some(card.derive_id);
+                item.reference = Some(card.reference);
+                item.description = item.description.map(|_| DescriptionState::Published);
+            }
+            Err(failure) => {
+                partial = true;
+                // Une Fiche déjà là garde ses propres identifiants.
+                if item.reference.is_none() {
+                    item.derive_job_id = failure.job_id;
+                }
+                item.description = item.description.map(|_| DescriptionState::Failed);
+                item.error = Some(failure.error);
+            }
         }
-        let Some(derive_id) = derive_job.derive_id else {
-            partial = true;
-            item.error = Some(batch_message_error(
-                "derive_not_published",
-                "Derive succeeded without a derive_id",
-            ));
-            append_batch_item(&job.id, item)?;
-            continue;
-        };
-        item.reference = derive::reference_for(&capture_id, &derive_id)?;
-        if item.reference.is_none() {
-            partial = true;
-            item.error = Some(batch_message_error(
-                "derive_not_published",
-                "Derive succeeded without a readable knowledge-card Reference",
-            ));
-        }
-        append_batch_item(&job.id, item)?;
+        put_batch_item(&job.id, position, item)?;
     }
     complete_knowledge_batch_job(&job.id, partial)
+}
+
+/// Une Fiche publiée, avec le Job qui l'a produite.
+struct PublishedCard {
+    job_id: String,
+    derive_id: String,
+    reference: Reference,
+}
+
+struct CardFailure {
+    /// `None` si la demande a été refusée avant son Job.
+    job_id: Option<String>,
+    error: StructuredError,
+}
+
+type CardResult = std::result::Result<PublishedCard, CardFailure>;
+
+/// La Fiche à montrer pendant que le modèle distant travaille : celle qu'il a déjà
+/// décrite pour cette Capture, sinon une Fiche locale. `None` si le lot est annulé.
+fn card_before_description(batch_id: &str, capture_id: &str) -> Result<Option<CardResult>> {
+    if let Some(card) = derive::described_card(capture_id)? {
+        return Ok(Some(Ok(card)));
+    }
+    publish_card(
+        batch_id,
+        capture_id,
+        LOCAL_DERIVE_PROVIDER,
+        &policy_for(POLICY_NAME)?,
+    )
+}
+
+/// Demande une Fiche et attend sa publication. `None` si le lot est annulé.
+fn publish_card(
+    batch_id: &str,
+    capture_id: &str,
+    provider: &str,
+    policy: &Policy,
+) -> Result<Option<CardResult>> {
+    let target = RecipeTarget::Capture {
+        capture_id: capture_id.to_string(),
+    };
+    if let Err(error) = derive::admit(
+        capture_id,
+        RecipeKind::KnowledgeCard,
+        provider,
+        &target,
+        policy,
+    ) {
+        return Ok(Some(Err(CardFailure {
+            job_id: None,
+            error: batch_item_error("derive_rejected", &error),
+        })));
+    }
+    let job = enqueue_job(
+        capture_id.to_string(),
+        policy.clone(),
+        JobOperation::Derive {
+            capture_id: capture_id.to_string(),
+            recipe: Recipe {
+                kind: RecipeKind::KnowledgeCard,
+                target,
+            },
+            provider: provider.to_string(),
+            parameters: Value::Object(serde_json::Map::new()),
+        },
+        None,
+    )?;
+    let Some(job) = wait_for_batch_child(batch_id, &job.id)? else {
+        return Ok(None);
+    };
+    let reference = match (job.state.as_str(), &job.derive_id) {
+        ("succeeded", Some(derive_id)) => derive::reference_for(capture_id, derive_id)?
+            .map(|reference| (derive_id.clone(), reference)),
+        _ => None,
+    };
+    Ok(Some(match reference {
+        Some((derive_id, reference)) => Ok(PublishedCard {
+            job_id: job.id,
+            derive_id,
+            reference,
+        }),
+        None => Err(CardFailure {
+            error: batch_child_error(
+                &job,
+                "derive_not_published",
+                "Derive did not publish a readable knowledge card",
+            ),
+            job_id: Some(job.id),
+        }),
+    }))
 }
 
 fn capture_has_usable_caption(capture_id: Option<&str>) -> Result<bool> {
@@ -1693,14 +1772,23 @@ fn wait_for_batch_child(parent_job_id: &str, child_job_id: &str) -> Result<Optio
     }
 }
 
-fn append_batch_item(job_id: &str, item: BatchItem) -> Result<()> {
+/// Enregistre le bilan d'une Source, ou remplace celui publié avant sa description.
+fn put_batch_item(job_id: &str, position: usize, item: BatchItem) -> Result<()> {
     let lock = lock_job(job_id)?;
     let mut job = read_job(job_id)?;
     if job.state != "cancelled" {
-        job.batch_items.push(item);
+        let event = if item.description == Some(DescriptionState::Pending) {
+            "batch_item_searchable"
+        } else {
+            "batch_item_finished"
+        };
+        match job.batch_items.get_mut(position) {
+            Some(known) => *known = item,
+            None => job.batch_items.push(item),
+        }
         job.updated_at = now_secs();
         write_job(&job)?;
-        append_job_event(job_id, "batch_item_finished")?;
+        append_job_event(job_id, event)?;
     }
     unlock_job(&lock)
 }
@@ -5035,10 +5123,19 @@ fn knowledge_artifact_path(capture_dir: &Path, artifact_path: &str) -> Result<Pa
     Ok(capture_dir.join(relative))
 }
 
+fn is_described(statements: &[KnowledgeStatement]) -> bool {
+    statements
+        .iter()
+        .any(|statement| statement.id == DESCRIPTION_ID)
+}
+
+/// La Fiche la plus récente de chaque État observé. Une Fiche locale, publiée en
+/// attendant le modèle, ne remplace jamais une Fiche décrite.
 fn active_knowledge_cards(mut records: Vec<KnowledgeCardRecord>) -> Vec<KnowledgeCardRecord> {
     records.sort_unstable_by(|left, right| {
         left.supersession_key
             .cmp(&right.supersession_key)
+            .then_with(|| is_described(&left.statements).cmp(&is_described(&right.statements)))
             .then_with(|| left.derivative.created_at.cmp(&right.derivative.created_at))
             .then_with(|| {
                 left.derivative

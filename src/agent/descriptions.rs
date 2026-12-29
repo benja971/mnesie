@@ -1,0 +1,309 @@
+//! Reprise des descriptions : une Source dont le modèle distant n'a pas répondu garde
+//! sa Fiche locale, et seule sa description est redemandée, sans nouvelle Capture.
+//!
+//! Tout se lit dans les Jobs : un arrêt du PC ne perd aucune reprise.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::time::SystemTime;
+
+use anyhow::{Context, Result};
+use fs2::FileExt;
+
+use super::{
+    DescriptionState, Job, JobOperation, Manifest, REMOTE_DERIVE_PROVIDER, captures_dir,
+    is_not_found, is_terminal, jobs_dir, now_secs, read_json, repository_dir, sends,
+};
+use crate::config::Config;
+
+/// Délai après chaque échec, compté depuis la demande de la personne. Ensuite, la
+/// Fiche locale reste, et un nouveau partage relance la description.
+const RETRY_DELAYS_SECS: [u64; 7] = [60, 600, 3_600, 21_600, 86_400, 86_400, 86_400];
+/// Un Worker arrêté sans prévenir ne change pas le dossier des Jobs.
+const RECHECK_SECS: u64 = 60;
+
+/// Évite de relire tous les Jobs tant que rien n'a changé.
+#[derive(Default)]
+pub(super) struct Descriptions {
+    /// Date du dossier des Jobs à la dernière lecture.
+    seen: Option<SystemTime>,
+    /// Prochaine lecture utile. `None` s'il n'y a rien à reprendre.
+    next_at: Option<u64>,
+    /// Captures refusées avant leur Job : les redemander échouerait à chaque passage.
+    refused: HashSet<String>,
+}
+
+impl Descriptions {
+    /// Relance au plus une description. Un échec attend le prochain passage : il ne
+    /// doit arrêter ni les échanges ni l'app.
+    pub(super) fn resume(&mut self) {
+        if let Err(error) = self.try_resume() {
+            eprintln!("reprise des descriptions : {error:#}");
+            self.next_at = Some(now_secs().saturating_add(RECHECK_SECS));
+        }
+    }
+
+    fn try_resume(&mut self) -> Result<()> {
+        let now = now_secs();
+        // Lu avant les Jobs : un changement pendant la lecture sera vu ensuite.
+        let modified = fs::metadata(jobs_dir()?)
+            .and_then(|metadata| metadata.modified())
+            .context("reading the date of the Jobs directory")?;
+        let is_due = self.next_at.is_some_and(|next_at| next_at <= now);
+        if self.seen == Some(modified) && !is_due {
+            return Ok(());
+        }
+        self.seen = Some(modified);
+        self.next_at = None;
+        if Config::load()?.remote_derive.is_none() {
+            return Ok(());
+        }
+        // `sync` et `serve` tournent souvent ensemble : un seul relance à la fois.
+        let lock = File::create(repository_dir()?.join("descriptions.lock"))
+            .context("opening the descriptions lock")?;
+        if lock.try_lock_exclusive().is_err() {
+            self.next_at = Some(now.saturating_add(RECHECK_SECS));
+            return Ok(());
+        }
+        let jobs = sends::jobs()?;
+        if jobs
+            .iter()
+            .any(|job| is_description(job) && !is_terminal(&job.state))
+        {
+            self.next_at = Some(now.saturating_add(RECHECK_SECS));
+            return Ok(());
+        }
+        for attempt in attempts(&jobs) {
+            if self.refused.contains(attempt.capture_id) {
+                continue;
+            }
+            if attempt.due_at > now {
+                self.next_at = Some(attempt.due_at);
+                break;
+            }
+            match describe_again(&attempt) {
+                Ok(true) => {
+                    self.next_at = Some(now.saturating_add(RECHECK_SECS));
+                    break;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("description de {} refusée : {error:#}", attempt.capture_id);
+                    self.refused.insert(attempt.capture_id.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Attempt<'a> {
+    capture_id: &'a str,
+    retry_of: Option<&'a str>,
+    due_at: u64,
+}
+
+fn is_description(job: &Job) -> bool {
+    matches!(&job.operation, JobOperation::Derive { provider, .. } if provider == REMOTE_DERIVE_PROVIDER)
+}
+
+/// Les reprises, de la plus proche à la plus lointaine. `jobs` va du plus récent au plus ancien : le dernier
+/// lot de chaque Capture décide.
+fn attempts(jobs: &[Job]) -> Vec<Attempt<'_>> {
+    let mut seen = HashSet::new();
+    let mut attempts = Vec::new();
+    for batch in jobs {
+        let JobOperation::KnowledgeBatch { provider, .. } = &batch.operation else {
+            continue;
+        };
+        if provider != REMOTE_DERIVE_PROVIDER {
+            continue;
+        }
+        for item in &batch.batch_items {
+            let Some(capture_id) = item.capture_id.as_deref() else {
+                continue;
+            };
+            if !seen.insert(capture_id)
+                || !is_terminal(&batch.state)
+                || batch.state == "cancelled"
+                // Sans Fiche locale, l'Envoi a échoué : il se relance en entier.
+                || item.reference.is_none()
+                || !matches!(
+                    item.description,
+                    Some(DescriptionState::Pending | DescriptionState::Failed)
+                )
+            {
+                continue;
+            }
+            let Some((retry_of, due_at)) = schedule(jobs, capture_id, batch.created_at) else {
+                continue;
+            };
+            attempts.push(Attempt {
+                capture_id,
+                retry_of,
+                due_at,
+            });
+        }
+    }
+    attempts.sort_by_key(|attempt| attempt.due_at);
+    attempts
+}
+
+/// `false` si cette Capture ne doit pas repartir seule vers le modèle distant.
+fn describe_again(attempt: &Attempt<'_>) -> Result<bool> {
+    if !is_remote_source(attempt.capture_id)? {
+        return Ok(false);
+    }
+    sends::describe_again(attempt.capture_id, attempt.retry_of)?;
+    Ok(true)
+}
+
+/// Tentative précédente et date de la suivante. `None` si la description est là, a été
+/// annulée, ou a trop échoué.
+fn schedule<'a>(jobs: &'a [Job], capture_id: &str, since: u64) -> Option<(Option<&'a str>, u64)> {
+    let attempts = jobs
+        .iter()
+        .filter(|job| is_description(job) && job.source == capture_id && job.created_at >= since)
+        .collect::<Vec<_>>();
+    if attempts
+        .iter()
+        .any(|job| matches!(job.state.as_str(), "succeeded" | "cancelled"))
+    {
+        return None;
+    }
+    let Some(last) = attempts.first() else {
+        // Le PC s'est arrêté entre la Fiche locale et la demande au modèle.
+        return Some((None, since));
+    };
+    let delay = RETRY_DELAYS_SECS.get(attempts.len().checked_sub(1)?)?;
+    Some((Some(&last.id), last.updated_at.saturating_add(*delay)))
+}
+
+/// Un fichier peut être personnel : seule une Source venue du web repart seule vers le
+/// modèle distant. Une Capture effacée n'est plus à décrire.
+fn is_remote_source(capture_id: &str) -> Result<bool> {
+    let path = captures_dir()?.join(capture_id).join("manifest.json");
+    match read_json::<Manifest>(&path) {
+        Ok(manifest) => Ok(manifest.remote_provenance.is_some()),
+        Err(error) if is_not_found(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "un test doit échouer bruyamment")]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{Job, RETRY_DELAYS_SECS, attempts};
+
+    const CAPTURE: &str = "capture-1";
+
+    fn job(id: &str, state: &str, created_at: u64, operation: &Value, items: &Value) -> Job {
+        serde_json::from_value(json!({
+            "job_id": id, "state": state, "source": CAPTURE, "operation": operation,
+            "policy": super::super::policy_for("remote-derive@1").unwrap(),
+            "created_at": created_at, "updated_at": created_at, "worker_pid": null,
+            "capture_id": null, "batch_items": items, "error": null,
+        }))
+        .unwrap()
+    }
+
+    fn batch(state: &str, description: &str, created_at: u64) -> Job {
+        let reference = json!({
+            "capture_id": CAPTURE, "artifact_id": "a", "sha256": "0", "locator": null,
+        });
+        job(
+            &format!("lot-{created_at}"),
+            state,
+            created_at,
+            &json!({
+                "kind": "knowledge_batch", "sources": ["https://example.com/"],
+                "derive_policy": super::super::policy_for("remote-derive@1").unwrap(),
+                "provider": "scriptor-remote-derive",
+            }),
+            &json!([{
+                "source": "https://example.com/", "capture_job_id": null, "capture_id": CAPTURE,
+                "derive_job_id": null, "derive_id": null, "reference": reference,
+                "description": description, "error": null,
+            }]),
+        )
+    }
+
+    fn description(state: &str, created_at: u64) -> Job {
+        job(
+            &format!("description-{created_at}"),
+            state,
+            created_at,
+            &json!({
+                "kind": "derive", "capture_id": CAPTURE, "provider": "scriptor-remote-derive",
+                "recipe": {
+                    "kind": "knowledge-card",
+                    "target": {"kind": "capture", "capture_id": CAPTURE},
+                },
+                "parameters": {},
+            }),
+            &json!([]),
+        )
+    }
+
+    /// Date de la prochaine tentative, d'après des Jobs donnés dans l'ordre du temps.
+    fn due_at(jobs: Vec<Job>) -> Option<u64> {
+        let jobs = jobs.into_iter().rev().collect::<Vec<_>>();
+        attempts(&jobs).first().map(|attempt| attempt.due_at)
+    }
+
+    #[test]
+    fn each_failure_waits_longer_until_the_last_attempt() {
+        let failed = |count: u64| {
+            std::iter::once(batch("partial", "failed", 100))
+                .chain((0..count).map(|rank| description("failed", 101 + rank)))
+                .collect::<Vec<_>>()
+        };
+        for (count, delay) in (1..).zip(RETRY_DELAYS_SECS) {
+            assert_eq!(due_at(failed(count)), Some(100 + count + delay), "{count}");
+        }
+        let too_many = u64::try_from(RETRY_DELAYS_SECS.len()).unwrap() + 1;
+        assert_eq!(due_at(failed(too_many)), None);
+
+        // Un nouveau partage redonne toutes les tentatives.
+        let mut shared_again = failed(too_many);
+        shared_again.push(batch("partial", "failed", 200));
+        shared_again.push(description("failed", 201));
+        assert_eq!(due_at(shared_again), Some(201 + RETRY_DELAYS_SECS[0]));
+    }
+
+    #[test]
+    fn a_shutdown_before_or_during_the_description_is_resumed() {
+        assert_eq!(
+            due_at(vec![batch("interrupted", "pending", 100)]),
+            Some(100)
+        );
+        let cut = vec![
+            batch("interrupted", "pending", 100),
+            description("interrupted", 101),
+        ];
+        assert_eq!(due_at(cut), Some(101 + RETRY_DELAYS_SECS[0]));
+    }
+
+    #[test]
+    fn a_finished_running_or_cancelled_description_is_not_resumed() {
+        for (state, item, last) in [
+            ("succeeded", "published", "succeeded"),
+            ("partial", "failed", "succeeded"),
+            ("partial", "failed", "cancelled"),
+            ("running", "pending", "running"),
+            ("cancelled", "pending", "failed"),
+        ] {
+            let jobs = vec![batch(state, item, 100), description(last, 101)];
+            assert_eq!(due_at(jobs), None, "{state} {item} {last}");
+        }
+        // Le dernier lot décide, même si un ancien avait échoué.
+        let jobs = vec![
+            batch("partial", "failed", 100),
+            description("failed", 101),
+            batch("succeeded", "published", 200),
+        ];
+        assert_eq!(due_at(jobs), None);
+    }
+}
