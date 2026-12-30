@@ -169,9 +169,10 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      # Sans dépendre de la dernière release : `deploy.sh`, lui, la demande à GitHub.
       - run: npm run build
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          MNESIE_FILES: mnesie-x86_64.AppImage:180000000,mnesie.apk:240000
       # Le Chrome du runner : Playwright ne fournit pas de navigateur pour cette version d'Ubuntu.
       - run: npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
         env:
