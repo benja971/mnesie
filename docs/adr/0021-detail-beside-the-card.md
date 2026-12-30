@@ -16,4 +16,7 @@ souvenir, un second Job écrit la Partie détaillée. Le bouton « Détailler »
 - **Les lectures sont publiées telles quelles** : le Modèle perd des valeurs quand il rédige. Le
   texte lu reste à côté de son image, qui fait foi. L'ordre des images relie une lecture à la
   sienne, jamais un numéro donné par le Modèle.
+- **L'origine d'un point est calculée** : le Modèle répond « dit » presque partout. Un point est « dit »
+  ou « écrit » seulement si toutes ses valeurs se trouvent dans les paroles et la légende, ou dans le
+  texte lu. Sinon, l'app n'affiche pas d'origine.
 - **Les fichiers partagés n'ont pas de détail** : ils ne partent jamais vers le Modèle distant.

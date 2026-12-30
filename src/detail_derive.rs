@@ -49,7 +49,6 @@ Réponds en JSON :
   - element : une phrase en français, précise et autonome.
   - valeurs : les nombres avec leurs unités, codes couleur, noms, commandes et requêtes de cet élément, recopiés à l'identique. Liste vide si la Source n'en donne pas.
   - raison : pourquoi, seulement si la Source le dit. Sinon chaîne vide.
-  - origine : « dit » par la voix ou la légende, « ecrit » à l'écran ou dans la page, « montre » par l'image sans être écrit.
   - vue : le numéro de la vue qui le montre le mieux, 0 si aucune.
 - silences : ce qu'il faudrait savoir pour l'appliquer et que la Source ne dit pas, en phrases courtes. Liste vide si rien ne manque.";
 
@@ -81,7 +80,6 @@ struct Item {
     element: String,
     valeurs: Vec<String>,
     raison: String,
-    origine: String,
     vue: usize,
 }
 
@@ -147,7 +145,6 @@ fn write(
                     "element": text,
                     "valeurs": {"type": "array", "maxItems": MAX_ITEMS, "items": text},
                     "raison": text,
-                    "origine": {"type": "string", "enum": ["dit", "ecrit", "montre"]},
                     "vue": {"type": "integer"},
                 }))},
             }))},
@@ -156,7 +153,16 @@ fn write(
         scratch,
     )?;
     let detail = serde_json::from_str(&answer).context("parsing remote model detail")?;
-    Ok(published(detail, &readings, images))
+    let mut spoken = String::new();
+    render_texts(
+        &mut spoken,
+        &texts
+            .iter()
+            .copied()
+            .filter(|text| !local_derive::is_page_text(text))
+            .collect::<Vec<_>>(),
+    )?;
+    Ok(published(detail, &comparable(&spoken), &readings, images))
 }
 
 /// Le texte et le contenu de chaque image, lus par paquets en même temps.
@@ -277,7 +283,14 @@ fn view_name(number: usize, image: &Input) -> String {
 }
 
 /// Le détail publié : le numéro d'une vue devient la Référence de son image.
-fn published(detail: Detail, readings: &[Reading], images: &[&Input]) -> Value {
+fn published(detail: Detail, spoken: &str, readings: &[Reading], images: &[&Input]) -> Value {
+    let read = comparable(
+        &readings
+            .iter()
+            .map(|reading| reading.texte.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     let sections = detail
         .sections
         .into_iter()
@@ -288,15 +301,12 @@ fn published(detail: Detail, readings: &[Reading], images: &[&Input]) -> Value {
                 .filter(|item| !item.element.trim().is_empty())
                 .map(|item| {
                     let image = item.vue.checked_sub(1).and_then(|at| images.get(at));
+                    let values = filled(item.valeurs);
                     json!({
                         "text": item.element.trim(),
-                        "values": filled(item.valeurs),
+                        "values": values,
                         "reason": Some(item.raison.trim()).filter(|reason| !reason.is_empty()),
-                        "origin": match item.origine.as_str() {
-                            "ecrit" => "written",
-                            "montre" => "shown",
-                            _ => "said",
-                        },
+                        "origin": origin(&values, spoken, &read),
                         "image": image.map(|image| &image.reference),
                     })
                 })
@@ -321,6 +331,45 @@ fn published(detail: Detail, readings: &[Reading], images: &[&Input]) -> Value {
     json!({"sections": sections, "screens": screens, "unspecified": filled(detail.silences)})
 }
 
+/// D'où viennent les valeurs d'un point. Le modèle répond « dit » presque partout : seul le
+/// texte où elles se trouvent le prouve. `None` si aucun ne les contient toutes.
+fn origin(values: &[String], spoken: &str, read: &str) -> Option<&'static str> {
+    let all_in = |text: &str| {
+        !values.is_empty()
+            && values
+                .iter()
+                .all(|value| contains_words(text, &comparable(value)))
+    };
+    if all_in(spoken) {
+        Some("said")
+    } else if all_in(read) {
+        Some("written")
+    } else {
+        None
+    }
+}
+
+fn comparable(text: &str) -> String {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Vrai si `words` figure dans `text` sans couper un mot ni un nombre : « 20 » n'est pas
+/// dans « 2025 ».
+fn contains_words(text: &str, words: &str) -> bool {
+    let is_free = |neighbor: Option<char>| neighbor.is_none_or(|one| !one.is_alphanumeric());
+    text.match_indices(words).any(|(at, found)| {
+        let before = text.get(..at).and_then(|start| start.chars().next_back());
+        let after = text
+            .get(at.saturating_add(found.len())..)
+            .and_then(|end| end.chars().next());
+        is_free(before) && is_free(after)
+    })
+}
+
 fn filled(texts: Vec<String>) -> Vec<String> {
     texts
         .into_iter()
@@ -336,7 +385,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Detail, Reading, published, view_name};
+    use super::{Detail, Reading, comparable, origin, published, view_name};
     use crate::local_derive::Input;
 
     fn image(id: &str, time: Option<f64>) -> Input {
@@ -351,14 +400,27 @@ mod tests {
     }
 
     #[test]
+    fn the_origin_of_an_item_is_where_its_values_are_found() {
+        let spoken = comparable("En 2025, on laisse  32 pixels. Voilà.");
+        let read = comparable("SELECT *\nFROM avenants | 20 px");
+        let origin_of = |values: &[&str]| {
+            let values = values.iter().map(ToString::to_string).collect::<Vec<_>>();
+            origin(&values, &spoken, &read)
+        };
+        assert_eq!(origin_of(&["32 pixels", "2025"]), Some("said"));
+        assert_eq!(origin_of(&["select * from avenants"]), Some("written"));
+        assert_eq!(origin_of(&["20"]), Some("written"));
+        assert_eq!(origin_of(&["32 pixels", "20 px"]), None);
+        assert_eq!(origin_of(&["64 px"]), None);
+        assert_eq!(origin_of(&[]), None);
+    }
+
+    #[test]
     fn a_view_number_becomes_its_image_and_an_unknown_one_none() {
         let images = [image("frame-1", Some(4.0)), image("frame-2", Some(75.9))];
         let images = images.iter().collect::<Vec<_>>();
         assert_eq!(view_name(2, images.last().expect("image")), "Vue 2, à 1:15");
-        let item = |view: usize| {
-            json!({"element": "Marge de 24 px.", "valeurs": ["24 px", " "], "raison": " ",
-                   "origine": "ecrit", "vue": view})
-        };
+        let item = |view: usize| json!({"element": "Marge de 24 px.", "valeurs": ["24 px", " "], "raison": " ", "vue": view});
         let detail: Detail = serde_json::from_value(json!({
             "sections": [
                 {"nom": "Espacer", "points": [item(2), item(0), item(9)]},
@@ -371,7 +433,7 @@ mod tests {
             texte: text.to_string(),
             montre: "Des cartes.".to_string(),
         });
-        let detail = published(detail, &readings, &images);
+        let detail = published(detail, "", &readings, &images);
         assert_eq!(
             detail
                 .pointer("/sections")

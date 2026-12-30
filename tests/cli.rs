@@ -7527,7 +7527,7 @@ fn detailed_env(label: &str, nature: &str) -> TestEnv {
         "curl-detail",
         &json!({
             "sections": [{"nom": "Espacer", "points": [{
-                "element": "Laisser 24 px entre les cartes.", "origine": "ecrit",
+                "element": "Laisser 24 px entre les cartes.",
                 "raison": "", "valeurs": ["24px"], "vue": 1,
             }]}],
             "silences": ["La largeur des cartes."],

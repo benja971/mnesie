@@ -131,7 +131,8 @@ struct EntryDetailItem {
     values: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
-    origin: DetailOrigin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<DetailOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     artifact_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

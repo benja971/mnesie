@@ -150,7 +150,7 @@ pub(super) struct DetailItem {
     /// Nombres, couleurs, commandes et noms, recopiés de la Source.
     pub(super) values: Vec<String>,
     pub(super) reason: Option<String>,
-    pub(super) origin: DetailOrigin,
+    pub(super) origin: Option<DetailOrigin>,
     /// L'image qui le montre.
     pub(super) image: Option<Reference>,
 }
@@ -160,7 +160,6 @@ pub(super) struct DetailItem {
 pub(super) enum DetailOrigin {
     Said,
     Written,
-    Shown,
 }
 
 #[derive(Deserialize)]
