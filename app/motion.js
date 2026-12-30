@@ -382,6 +382,8 @@ export const resettle = (dialog, change) => {
   const { offsetHeight: height, offsetTop: top } = dialog;
   change();
   if (!wantsMotion()) return;
+  // Un ajustement encore en cours cacherait la taille à atteindre.
+  for (const animation of dialog.getAnimations()) if (animation.effect.getKeyframes().some((frame) => 'height' in frame)) animation.cancel();
   const after = read();
   if (dialog.offsetHeight !== height) spring(dialog, [{ height: `${height}px` }, { height: `${dialog.offsetHeight}px` }], 'land');
   // Une feuille posée en bas grandit vers le haut : ses lignes bougent avec elle.
