@@ -5,6 +5,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -14,7 +15,7 @@ use axum::extract::{Json, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,7 +25,9 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
-use super::{entries, print_json, sends, sha256_bytes};
+use super::{background, entries, pairing, print_json, sends, sha256_bytes, transcriptions};
+use crate::model::Download;
+use crate::relay;
 
 const DEFAULT_PORT: u16 = 8420;
 const RESUME_INTERVAL: Duration = Duration::from_secs(30);
@@ -225,7 +228,11 @@ async fn serve(port: u16) -> Result<()> {
             std::thread::sleep(RESUME_INTERVAL);
         }
     });
-    axum::serve(listener, router(address))
+    let download = Arc::new(Download::default());
+    let watched = Arc::clone(&download);
+    std::thread::spawn(move || transcriptions::keep_up(&watched));
+    std::thread::spawn(background::keep_syncing);
+    axum::serve(listener, router(address, download))
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
         })
@@ -233,7 +240,7 @@ async fn serve(port: u16) -> Result<()> {
         .context("serving the app")
 }
 
-fn router(address: SocketAddr) -> Router {
+fn router(address: SocketAddr, download: Arc<Download>) -> Router {
     let mut router = Router::new();
     for &(path, mime, content) in APP_FILES {
         router = router.route(
@@ -246,6 +253,10 @@ fn router(address: SocketAddr) -> Router {
         .route("/api/entries/{entry_id}", put(annotate))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
+        .route("/api/setup", get(read_setup))
+        .route("/api/devices", post(invite))
+        .route("/api/devices/{name}", delete(revoke))
+        .with_state(download)
         .route("/api/thumbnails/{capture_id}", get(read_thumbnail))
         .route("/api/media/{capture_id}/{artifact_id}", get(read_media))
         .layer(
@@ -356,6 +367,35 @@ async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
     })
     .await?;
     Ok(StatusCode::ACCEPTED.into_response())
+}
+
+/// Ce que l'app prépare toute seule, et les appareils reliés.
+async fn read_setup(State(download): State<Arc<Download>>, headers: HeaderMap) -> ApiResult {
+    let content = blocking(move || {
+        serde_json::to_vec(&json!({"setup": {
+            "model": download.status()?,
+            "relay": relay::current_url()?,
+            "devices": relay::phones()?.into_iter().map(|phone| phone.name).collect::<Vec<_>>(),
+        }}))
+        .context("serializing the setup")
+    })
+    .await?;
+    Ok(cached(&headers, "application/json", content))
+}
+
+async fn invite(Json(request): Json<pairing::Request>) -> ApiResult {
+    let invitation = blocking(move || pairing::invite(&request)).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(invitation),
+    )
+        .into_response())
+}
+
+async fn revoke(Path(name): Path<String>) -> ApiResult {
+    blocking(move || pairing::revoke(&name)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn read_thumbnail(Path(capture_id): Path<String>, request: Request) -> ApiResult {

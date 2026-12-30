@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { open, seal } from '../relay.js';
-import { PROFILE, REELS, drawScreens, writeLibrary, writeProfile, writeSends } from './demo.mjs';
+import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
 import { startRelay } from './relay.mjs';
 
@@ -36,6 +36,7 @@ const serve = async (name, port) => {
 };
 
 before(async () => {
+  ownModel(join(home, 'config'));
   browser = await chromium.launch();
   images = await drawScreens(browser);
   mkdirSync(join(home, 'demo'));
@@ -116,6 +117,85 @@ test('le serveur local ne répond qu’à cet ordinateur', async () => {
   const media = await fetch(`${PC}/api/media/${entries[0].capture_id}/media-0`, { headers: { Range: 'bytes=0-9' } });
   assert.equal(media.status, 206);
   assert.equal((await media.arrayBuffer()).byteLength, 10);
+});
+
+test('le Modèle se télécharge tout seul, et l’app dit où il en est', async () => {
+  const [bin, data, log] = ['fresh-bin', 'fresh', 'fresh-curl'].map((name) => join(home, name));
+  mkdirSync(bin);
+  // Un réseau coupé au premier essai, puis un quart du Modèle.
+  writeFileSync(join(bin, 'curl'), `#!/bin/sh\necho "$@" >> ${log}\n[ -e ${bin}/network ] || exit 6\ntruncate -s 167189280 "$6"\nexec sleep 3\n`);
+  chmodSync(join(bin, 'curl'), 0o755);
+  const start = async () => {
+    const child = spawn(SCRIPTOR, ['serve', '--port', String(PORT + 7)], { env: { ...env('fresh'), XDG_CONFIG_HOME: join(home, 'fresh-config'), PATH: `${bin}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise((ready) => child.stdout.once('data', ready));
+    return child;
+  };
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  let child = await start();
+  try {
+    const page = await openPage(context, `http://localhost:${PORT + 7}`);
+    await page.getByText('Les vidéos attendent leur transcription : le téléchargement a été interrompu').waitFor();
+    // Rien n'est bloqué : l'app s'utilise en attendant.
+    await page.getByRole('link', { name: 'Ajouter un lien' }).last().click();
+    await page.getByLabel('Ajouter un lien').last().waitFor();
+    child.kill();
+    writeFileSync(join(bin, 'network'), '');
+    child = await start();
+    await page.goto(`http://localhost:${PORT + 7}/#/bibliotheque`);
+    await page.reload();
+    await page.getByText('25 % de 669 Mo').waitFor();
+    // Le téléchargement est fini par un autre Scriptor.
+    writeFileSync(join(data, 'scriptor', 'models', 'ggml-parakeet-tdt-0.6b-v3-q8_0.bin'), '');
+    await page.getByText('25 % de 669 Mo').waitFor({ state: 'detached', timeout: 15_000 });
+  } finally {
+    child.kill();
+    await context.close();
+  }
+});
+
+test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
+  const relay = await startRelay();
+  t.after(relay.down);
+  const name = 'pairing-pc';
+  const config = join(home, `${name}-config`);
+  ownModel(config);
+  mkdirSync(join(home, name));
+  writeLibrary(join(home, name), images);
+  const child = spawn(SCRIPTOR, ['serve', '--port', String(PORT + 8)], { env: { ...env(name), XDG_CONFIG_HOME: config }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready) => child.stdout.once('data', ready));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const phone = await browser.newContext({ ...devices['Pixel 7'] });
+  try {
+    const page = await openPage(context, `http://localhost:${PORT + 8}`);
+    await page.getByRole('link', { name: 'Relier un téléphone' }).click();
+    await page.getByText('Utiliser un autre relais').click();
+    await page.getByLabel('Adresse du relais').fill('http://example.org');
+    await page.getByRole('button', { name: 'Afficher le QR code' }).click();
+    await page.getByText("L'adresse du relais doit commencer par https://.").waitFor();
+    await page.getByLabel('Adresse du relais').fill(relay.origin.replace('localhost', '127.0.0.1'));
+    await page.getByRole('button', { name: 'Afficher le QR code' }).click();
+    const code = page.getByAltText("QR code d'appairage");
+    await code.waitFor();
+    assert.ok(await code.evaluate((image) => image.complete && image.naturalWidth >= 240));
+    await page.getByRole('button', { name: 'Copier le lien' }).click();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    // La synchronisation est lancée : les fiches arrivent sans rien faire de plus.
+    const mobile = await openPage(phone, link);
+    await mobile.waitForFunction((count) => document.querySelectorAll('.row').length === count, REELS.length, { timeout: 30_000 });
+
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.getByRole('heading', { name: 'Relier un autre téléphone' }).waitFor();
+    await page.getByRole('button', { name: 'Retirer' }).click();
+    assert.equal(scriptor(name, 'device', 'list').devices.length, 1);
+    await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
+    await page.getByRole('heading', { name: 'Retrouve tes fiches sur ton téléphone' }).waitFor();
+    assert.deepEqual(scriptor(name, 'device', 'list').devices, []);
+    assert.deepEqual(page.problems.filter((problem) => !problem.includes('400')), []);
+  } finally {
+    child.kill();
+    await context.close();
+    await phone.close();
+  }
 });
 
 test('le PC : bibliothèque, recherche, inspirations, envois et note', async () => {

@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use fs2::FileExt;
 use rmcp::schemars::{self, JsonSchema};
@@ -38,6 +38,7 @@ use crate::{audio, frames, transcribe};
 
 mod account;
 mod admission;
+mod background;
 mod derive;
 mod descriptions;
 mod entries;
@@ -45,6 +46,7 @@ mod error;
 mod instagram_profile;
 mod library;
 mod mcp;
+mod pairing;
 mod publication;
 mod reextract;
 mod sends;
@@ -52,6 +54,7 @@ mod serve;
 mod shared_file;
 mod social_capture;
 mod sync;
+mod transcriptions;
 mod web_capture;
 
 use error::CodedError;
@@ -60,6 +63,8 @@ use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
 /// État d'une Capability sans objet pour ce média.
 const NOT_APPLICABLE: &str = "not_applicable";
+/// Une transcription qui attend le Modèle : elle se refait quand il arrive.
+const MODEL_MISSING: &str = "transcription_model_missing";
 /// Une transcription publiée, mais dont une partie est mal lue.
 const UNCERTAIN: &str = "uncertain";
 const REPLACED_TRANSCRIBER: &str = "whisper-cli";
@@ -3474,6 +3479,23 @@ fn capture_transcription_text(
     target: &MediaExtractionTarget<'_>,
 ) -> Result<()> {
     let capability = media_capability_name(target.order, "transcription");
+    let model_path = config.model_path();
+    if !model_path.exists() {
+        let error = anyhow!(
+            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
+            model_path.display()
+        );
+        let mut failure = failed_capability(
+            &capability,
+            unresolved_provider(transcribe::PROVIDER),
+            &error,
+        );
+        if let Some(error) = &mut failure.error {
+            error.code = MODEL_MISSING.to_string();
+        }
+        manifest.capabilities.push(failure);
+        return Ok(());
+    }
     let transcription_provider = match transcription_parameters(config, audio_provider, budget)
         .and_then(|parameters| provider(transcribe::PROVIDER, parameters, &[], budget))
     {
@@ -4044,12 +4066,6 @@ fn transcription_parameters(
     budget: &ResourceBudget<'_>,
 ) -> Result<Value> {
     let model_path = config.model_path();
-    if !model_path.exists() {
-        bail!(
-            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
-            model_path.display()
-        );
-    }
     Ok(json!({
         "threads": config.threads,
         "model": {

@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { drawScreens, writeLibrary, writeSends } from '../../app/test/demo.mjs';
+import { drawScreens, ownModel, writeLibrary, writeSends } from '../../app/test/demo.mjs';
 
 const run = promisify(execFile);
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -122,6 +122,7 @@ const useFakeBrowser = () => {
 };
 
 before(async () => {
+  ownModel(env.XDG_CONFIG_HOME);
   mkdirSync(SHOTS, { recursive: true });
   mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
   const chrome = await chromium.launch();

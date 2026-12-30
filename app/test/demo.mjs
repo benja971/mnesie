@@ -255,3 +255,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   // PID 1 : les Envois en cours le restent après ce programme.
   writeSends(process.argv[2], 1);
 }
+
+/** Un autre Modèle que celui de Scriptor dans la configuration : rien n'est téléchargé pendant un test. */
+export const ownModel = (config) => {
+  mkdirSync(join(config, 'scriptor'), { recursive: true });
+  writeFileSync(join(config, 'scriptor', 'config.toml'), 'model = "essai"\n');
+};

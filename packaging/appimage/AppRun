@@ -1,6 +1,6 @@
 #!/bin/sh
 # Point d'entrée de l'AppImage, lancé par le shell du PC.
-#   sans argument     ouvre la fenêtre, avec le service local
+#   sans argument     installe Scriptor si besoin, puis ouvre la fenêtre avec le service local
 #   --install         ajoute Scriptor au lanceur d'applications et la commande `scriptor`
 #   --uninstall       retire ce que --install a posé, sans toucher à la bibliothèque
 #   autre             commande `scriptor`, dont --download-model
@@ -12,7 +12,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 command=$HOME/.local/bin/scriptor
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-model=$data/scriptor/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$id.sync.desktop
 
 fail() {
   echo "scriptor : $1" >&2
@@ -21,6 +21,27 @@ fail() {
 
 is_appimage() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(dd if="$1" bs=1 skip=8 count=2 2>/dev/null)" = AI ]
+}
+
+version() {
+  "$app/bin/scriptor" --version | cut -d' ' -f2
+}
+
+# Vrai si ce fichier n'est pas encore installé, ou s'il est plus récent. Un programme d'une
+# autre origine, comme un paquet Nix, garde la main.
+should_install() {
+  [ -n "${APPIMAGE:-}" ] || return 1
+  if [ ! -e "$command" ] && [ ! -L "$command" ]; then
+    # Déjà installé autrement : pas de doublon dans le lanceur.
+    ! command -v scriptor >/dev/null 2>&1
+    return
+  fi
+  is_appimage "$command" || return 1
+  [ "$(readlink -f "$APPIMAGE")" != "$(readlink -f "$command")" ] || return 1
+  installed=$(sed -n 's/^X-AppImage-Version=//p' "$entry" 2>/dev/null) || installed=
+  current=$(version)
+  [ "$installed" != "$current" ] &&
+    [ "$(printf '%s\n%s\n' "$installed" "$current" | sort -V | tail -1)" = "$current" ]
 }
 
 open_window() {
@@ -54,7 +75,10 @@ install_app() {
     chmod 755 "$command.new"
     mv "$command.new" "$command"
   fi
-  sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop" >"$entry"
+  {
+    sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop"
+    echo "X-AppImage-Version=$(version)"
+  } >"$entry"
   # Remplace aussi une icône en lecture seule, comme le sont les fichiers de l'AppImage.
   install -m644 "$app/$id.svg" "$icon"
   echo "Scriptor est installé : ouvre-le depuis le lanceur d'applications."
@@ -62,21 +86,24 @@ install_app() {
     *":$HOME/.local/bin:"*) ;;
     *) echo "Pour la commande scriptor, ajoute ~/.local/bin à ton PATH." ;;
   esac
-  [ -e "$model" ] || echo "Pour transcrire les vidéos (669 Mo à télécharger) : $command --download-model"
 }
 
 uninstall_app() {
   if is_appimage "$command"; then
     unlink "$command"
   fi
-  for file in "$entry" "$icon"; do
+  for file in "$entry" "$icon" "$autostart"; do
     [ ! -e "$file" ] || unlink "$file"
   done
   echo "Scriptor est désinstallé. Ta bibliothèque reste dans $data/scriptor."
 }
 
 case ${1:-} in
-  "") open_window ;;
+  "")
+    # Une installation qui échoue n'empêche pas d'ouvrir Scriptor.
+    if should_install; then "$app/AppRun" --install || true; fi
+    open_window
+    ;;
   --install) install_app ;;
   --uninstall) uninstall_app ;;
   *) exec "$app/bin/scriptor" "$@" ;;

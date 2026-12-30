@@ -51,6 +51,63 @@ unlink "$command"
 grep -qx "Exec=\"$command\"" "$HOME/.local/share/applications/dev.niddam.scriptor.desktop"
 "$appimage" --install
 "$command" --version
+"$command" --uninstall
+
+# Sans ce réglage, l'app et chaque conteneur téléchargeraient le Modèle.
+mkdir -p "$work/config/scriptor"
+echo 'model = "essai"' >"$work/config/scriptor/config.toml"
+if [[ ${SCRIPTOR_TEST_MODEL:-} != 1 ]]; then cp -r "$work/config" "$HOME/.config"; fi
+
+Xvfb -displayfd 3 -screen 0 1280x820x24 -nolisten tcp -ac 3>"$work/display" 2>/dev/null &
+started+=($!)
+until_ok "Xvfb ne démarre pas" test -s "$work/display"
+DISPLAY=:$(cat "$work/display")
+export DISPLAY
+# Assez de couleurs différentes : la page est dessinée, pas seulement son fond.
+drawn() {
+  import -window root "$1"
+  (($(identify -format %k "$1") > 100))
+}
+open_window() {
+  "$1" >"$work/window.log" 2>&1 &
+  window=$!
+  started+=("$window")
+  until_ok "le service local ne répond pas" curl -sf http://localhost:8420/api/library
+  until_ok "la fenêtre reste vide" drawn "$work/window.png"
+}
+close_window() {
+  # La fenêtre disparaît dès l'appui : xdotool ne trouve plus à qui dire que la touche est relevée.
+  xdotool search --onlyvisible --class dev.niddam.scriptor windowfocus --sync key ctrl+q 2>/dev/null || true
+  until_ok "la fenêtre ne se ferme pas" not kill -0 "$window"
+  until_ok "le service local tourne encore" not curl -s http://localhost:8420/
+}
+
+step "Premier lancement : Scriptor s'installe et s'ouvre"
+entry=$HOME/.local/share/applications/dev.niddam.scriptor.desktop
+open_window "$appimage"
+[[ -x $command ]] || fail "le premier lancement n'installe pas la commande"
+version=$("$command" --version | cut -d' ' -f2)
+grep -qx "X-AppImage-Version=$version" "$entry" || fail "le lanceur n'a pas la version installée"
+if [[ ${SCRIPTOR_TEST_MODEL:-} == 1 ]]; then
+  for _ in $(seq 600); do
+    if curl -s http://localhost:8420/api/setup | grep -q '"state":"ready"'; then break; fi
+    sleep 0.5
+  done
+  ls -l "$HOME/.local/share/scriptor/models/"*.bin || fail "l'app n'a pas téléchargé le Modèle"
+fi
+close_window
+until_ok "l'AppImage est encore montée" not mounted "$appimage"
+
+step "Une version plus ancienne est remplacée, une plus récente est gardée"
+for other in 0.0.1 999.0.0; do
+  sed -i "s/^X-AppImage-Version=.*/X-AppImage-Version=$other/" "$entry"
+  open_window "$appimage"
+  close_window
+  found=$(sed -n 's/^X-AppImage-Version=//p' "$entry")
+  expected=$version
+  if [[ $other == 999.0.0 ]]; then expected=$other; fi
+  [[ $found == "$expected" ]] || fail "version installée : $found au lieu de $expected"
+done
 
 step "Extraction, pour les conteneurs"
 (cd "$work" && "$appimage" --appimage-extract >/dev/null)
@@ -61,7 +118,6 @@ step "Capture : la commande rend la main, le Worker finit seul"
 "$ffmpeg" -v error -f lavfi -i testsrc=s=640x360:d=4 -f lavfi -i sine=440:d=4 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac "$work/files/video.mp4"
 echo "Bonjour depuis un fichier texte" >"$work/files/note.md"
-if [[ ${SCRIPTOR_TEST_MODEL:-} == 1 ]]; then "$command" --download-model; fi
 cat >"$work/capture.sh" <<'SH'
 # Usage : capture.sh <commande scriptor> <Source> <Policy>
 set -eu
@@ -85,27 +141,9 @@ if [[ ${SCRIPTOR_TEST_WEB:-} == 1 ]]; then
     fail "la page web n'a pas été rendue par Firefox"
 fi
 
-Xvfb -displayfd 3 -screen 0 1280x820x24 -nolisten tcp -ac 3>"$work/display" 2>/dev/null &
-started+=($!)
-until_ok "Xvfb ne démarre pas" test -s "$work/display"
-DISPLAY=:$(cat "$work/display")
-export DISPLAY
-# Assez de couleurs différentes : la page est dessinée, pas seulement son fond.
-drawn() {
-  import -window root "$1"
-  (($(identify -format %k "$1") > 100))
-}
-
-step "Fenêtre et service local"
-"$command" >"$work/window.log" 2>&1 &
-window=$!
-started+=("$window")
-until_ok "le service local ne répond pas" curl -sf http://localhost:8420/api/library
-until_ok "la fenêtre reste vide" drawn "$work/window.png"
-# La fenêtre disparaît dès l'appui : xdotool ne trouve plus à qui dire que la touche est relevée.
-xdotool search --onlyvisible --class dev.niddam.scriptor windowfocus --sync key ctrl+q 2>/dev/null || true
-until_ok "la fenêtre ne se ferme pas" not kill -0 "$window"
-until_ok "le service local tourne encore" not curl -s http://localhost:8420/
+step "Fenêtre ouverte depuis le lanceur"
+open_window "$command"
+close_window
 until_ok "l'AppImage est encore montée" not mounted .mount_scripto
 
 for image in "${images[@]}"; do
@@ -113,6 +151,7 @@ for image in "${images[@]}"; do
   docker run --rm --user 1000:1000 --network "${SCRIPTOR_TEST_NETWORK:-bridge}" \
     -e HOME=/tmp/home -e XDG_RUNTIME_DIR=/tmp/run -e "DISPLAY=$DISPLAY" \
     -v /tmp/.X11-unix:/tmp/.X11-unix -v "$app:/app:ro" -v "$work/files:/files:ro" \
+    -v "$work/config:/config:ro" -e XDG_CONFIG_HOME=/config \
     -v "$work/capture.sh:/capture.sh:ro" --name "scriptor-test-$$" "$image" sh -euc '
       mkdir -p /tmp/home; mkdir -m 700 /tmp/run
       /app/AppRun --version
@@ -134,8 +173,64 @@ if [[ -n ${SCRIPTOR_SHOTS:-} ]]; then
   cp "$work"/*.png "$SCRIPTOR_SHOTS"
 fi
 
+step "Un téléphone relié : la synchronisation continue, fenêtre fermée"
+python3 -I - "$work/relay-port" <<'PY' &
+import http.server, sys, time
+
+class Relay(http.server.BaseHTTPRequestHandler):
+    def answer(self, status=201, body=b"{}"):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_PUT = answer
+
+    def do_GET(self):
+        if self.path == "/v1/relay":
+            return self.answer(200, b'{"signup":"open"}')
+        time.sleep(1)
+        self.answer(200, b'{"messages":[]}')
+
+    def log_message(self, *_):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+with open(sys.argv[1], "w") as port:
+    port.write(str(server.server_port))
+server.serve_forever()
+PY
+started+=($!)
+until_ok "le faux relais ne démarre pas" test -s "$work/relay-port"
+autostart=$HOME/.config/autostart/dev.niddam.scriptor.sync.desktop
+syncing() { pgrep -f -- 'sync --background' >/dev/null; }
+open_window "$command"
+curl -sf http://localhost:8420/api/devices -H 'Origin: http://localhost:8420' \
+  --json "{\"relay\":\"http://127.0.0.1:$(cat "$work/relay-port")\"}" | grep -q '<svg' ||
+  fail "pas de QR code"
+grep -qx "Exec=\"$command\" sync --background" "$autostart" || fail "rien ne relancera la synchronisation"
+until_ok "la synchronisation ne démarre pas" syncing
+close_window
+sleep 3
+syncing || fail "la synchronisation s'arrête avec la fenêtre"
+
+step "Une mise à jour remplace aussi la synchronisation"
+# Chaque lancement monte l'AppImage dans un nouveau dossier.
+mounts() {
+  for pid in $(pgrep -f -- 'sync --background'); do
+    tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep '^APPDIR=' || true
+  done | sort -u
+}
+updated() { [[ -n $(mounts) && $(mounts) != "$first" ]]; }
+first=$(mounts)
+"$appimage" --install
+until_ok "l'ancienne synchronisation tourne encore" updated
+
 step "Désinstallation"
 "$command" --uninstall
+[[ ! -e $autostart ]] || fail "la synchronisation se relancerait à l'ouverture de session"
+until_ok "la synchronisation tourne encore" not syncing
 if [[ -e $command ]]; then fail "la commande est encore là"; fi
 [[ -d $HOME/.local/share/scriptor ]] || fail "la bibliothèque a disparu"
 echo "Tout est bon."

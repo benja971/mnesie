@@ -2022,6 +2022,83 @@ fn reextract_replaces_the_card_of_a_social_video_without_network() {
 }
 
 #[test]
+fn videos_received_before_the_model_are_transcribed_when_it_arrives() {
+    let env = TestEnv::new("late-model");
+    env.write_config(&env.work_dir.join("unused"));
+    let model = env
+        .work_dir
+        .join("models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin");
+    fs::remove_file(&model).expect("retrait du Modèle");
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "scriptor-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    let run = |arguments: &[&str]| -> Value {
+        let output = env.command().args(arguments).assert().success();
+        serde_json::from_slice(&output.get_output().stdout).expect("réponse JSON valide")
+    };
+    let created = run(&[
+        "knowledge",
+        "batch",
+        "--source",
+        "https://www.instagram.com/reel/video-1/",
+        "--capture-policy",
+        "safe-web@1",
+        "--derive-policy",
+        "safe-local@1",
+        "--recipe",
+        "knowledge-card",
+        "--provider",
+        "scriptor-local-derive",
+    ]);
+    let job = wait_for_agent_job(
+        &env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    );
+    let first_id = job["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("la vidéo a sa Fiche sans attendre le Modèle")
+        .to_string();
+    assert!(job["batch_items"][0]["reference"].is_object(), "{job}");
+    let first = inspect_agent_capture(&env, &first_id);
+    assert!(
+        first["manifest"]["capabilities"]
+            .to_string()
+            .contains("transcription_model_missing")
+    );
+
+    env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
+    fs::write(&model, b"fake model").expect("arrivée du Modèle");
+    let _serve = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+            .args(["serve", "--port", "0"])
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("démarrage du service"),
+    );
+    let started = Instant::now();
+    loop {
+        let results = search_knowledge(&env, "faux contenu transcrit");
+        if let Some(card) = results.first() {
+            assert_ne!(card["reference"]["capture_id"], first_id);
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_mins(1),
+            "la Fiche n'a jamais reçu les paroles"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[test]
 fn reextract_refuses_a_capture_that_is_not_social() {
     let env = TestEnv::new("reextract-text");
     let capture_id = create_text_capture(&env);
@@ -6604,10 +6681,10 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
     );
 }
 
-/// `scriptor sync` en marche, arrêté à la fin du test.
-struct RunningSync(std::process::Child);
+/// `scriptor sync` ou `scriptor serve` en marche, arrêté à la fin du test.
+struct RunningService(std::process::Child);
 
-impl Drop for RunningSync {
+impl Drop for RunningService {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -6617,6 +6694,7 @@ impl Drop for RunningSync {
 #[test]
 fn a_device_paired_while_sync_waits_is_served_at_once() {
     let env = instagram_env("sync-new-device");
+    env.write_config(&env.work_dir.join("unused"));
     let _relay = start_relay(&env);
     let first = TestPhone::pair(&env);
     first.send(
@@ -6625,7 +6703,7 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
     );
     sync_until(&env, &first, "envoi-1", "done");
-    let _sync = RunningSync(
+    let _sync = RunningService(
         std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
             .arg("sync")
             .env("PATH", &env.bin_dir)

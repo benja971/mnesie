@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { buildIndex, search } from '../search.js';
-import { REELS, writeLibrary } from './demo.mjs';
+import { REELS, ownModel, writeLibrary } from './demo.mjs';
 
 const run = promisify(execFile);
 const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
@@ -34,6 +34,7 @@ const library = async () => (await (await fetch(`http://localhost:${PORT}/api/li
 const ask = async (query) => JSON.parse((await run(SCRIPTOR, ['knowledge', 'search', query, '--limit', '20'], { env })).stdout).results;
 
 before(async () => {
+  ownModel(env.XDG_CONFIG_HOME);
   const reels = Array.from({ length: 60 }, (_, rank) => ({
     ...REELS[0], post: `RANDOM${rank}`, video: false, ago: rank, title: text(5), caption: text(40), transcript: text(300), summary: text(20), points: [text(8), text(8)], visual: text(20), tools: [], terms: [text(2), text(2)],
     handle: `${pick()}.${pick()}`, ocr: rank % 3 ? undefined : text(30),

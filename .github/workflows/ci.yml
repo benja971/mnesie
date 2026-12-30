@@ -104,7 +104,7 @@ jobs:
       - run: packaging/appimage/test.sh scriptor-x86_64.AppImage
         env:
           SCRIPTOR_TEST_WEB: 1
-          # 488 Mo : seulement avant une version, ou à la demande.
+          # 669 Mo : seulement avant une version, ou à la demande.
           SCRIPTOR_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
           SCRIPTOR_SHOTS: target/appimage
       - uses: actions/upload-artifact@v4

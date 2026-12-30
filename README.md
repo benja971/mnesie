@@ -30,21 +30,24 @@ Commence par le PC : sans lui, le téléphone et l'app web restent vides.
 un seul fichier de 544 Mo, pour les PC x86-64, avec la commande `scriptor`, l'app dans sa fenêtre
 et les outils dont ils ont besoin. Il n'y a rien d'autre à installer, ni droit administrateur.
 
-```bash
-chmod +x scriptor-x86_64.AppImage
-./scriptor-x86_64.AppImage --install
-```
+1. Autorise le fichier à s'exécuter : clic droit, « Propriétés », puis « Exécutable comme un
+   programme ». Linux le demande pour tout programme téléchargé. En ligne de commande :
+   `chmod +x scriptor-x86_64.AppImage`.
+2. Ouvre-le d'un double clic.
 
-Scriptor apparaît alors dans le lanceur d'applications, et la commande `scriptor` dans
-`~/.local/bin`. Le fichier téléchargé peut être supprimé. Sans `--install`, un double clic
-suffit pour ouvrir la fenêtre.
+Scriptor s'ouvre, et s'ajoute au lanceur d'applications. Le fichier téléchargé peut être supprimé.
+Le Modèle de transcription, 669 Mo, se télécharge depuis Hugging Face pendant que tu te sers déjà
+de l'app. Les vidéos reçues entre-temps sont transcrites dès qu'il est là. Voir
+l'[ADR 0019](docs/adr/0019-install-without-a-command.md).
 
 | Commande | Effet |
 | --- | --- |
 | `scriptor` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
-| `scriptor --download-model` | Télécharge le Modèle de transcription, 669 Mo, depuis Hugging Face |
-| `<nouvelle AppImage> --install` | Met à jour |
+| `<AppImage> --install` | Installe ou met à jour, sans ouvrir la fenêtre |
 | `scriptor --uninstall` | Retire l'app, sans toucher à la bibliothèque |
+
+Pour mettre à jour, ouvre la nouvelle AppImage d'un double clic. La commande `scriptor` est dans
+`~/.local/bin`.
 
 L'AppImage se monte avec FUSE, présent sur la plupart des bureaux Linux. Si `fusermount3`
 manque, installe le paquet `fuse3`, ou lance le fichier avec `--appimage-extract-and-run`.
@@ -76,9 +79,9 @@ pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-t
 | --- | --- | --- |
 | Capturer un reel public, une page web, un PDF, un texte | oui | |
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
-| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | non | Le Modèle : `scriptor --download-model` |
+| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | oui, une fois le Modèle téléchargé par l'app | Sans l'app : `scriptor --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
-| Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
+| Retrouver les fiches sur le téléphone, partager depuis Android | non | [« Relier un téléphone »](#relier-un-téléphone) dans l'app |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
@@ -139,7 +142,11 @@ enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 ## Relier un téléphone
 
 L'[app Android](android/README.md) reçoit les partages et garde une copie des fiches, reçue par
-un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC :
+un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC,
+clique sur « Relier un téléphone » : l'app affiche le QR code à scanner. Avec l'AppImage, la
+synchronisation continue ensuite fenêtre fermée, et reprend à chaque ouverture de session.
+
+Sans l'app, ou avec Nix, où un service utilisateur doit garder `scriptor sync` actif :
 
 ```bash
 scriptor relay join                # ou : scriptor relay join <ton relais> --code <code>

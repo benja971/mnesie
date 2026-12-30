@@ -114,6 +114,8 @@ const sendSummary = () =>
     .filter(Boolean)
     .join(', ');
 
+const phones = () => source.state.setup?.devices ?? [];
+
 const laptopStatus = () => {
   const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
   if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
@@ -121,6 +123,17 @@ const laptopStatus = () => {
   if (receiving) return `Réception : ${plural(entries.length, 'fiche')}`;
   const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
   return online ? heard : `Hors ligne. ${heard}`;
+};
+
+// Ce que Scriptor prépare tout seul après l'installation, sans rien bloquer.
+const modelNotice = () => {
+  const model = source.state.setup?.model;
+  if (!model || model.state === 'ready') return null;
+  const [picture, text] =
+    model.state === 'failed'
+      ? [icon('clock'), `Les vidéos attendent leur transcription : ${model.message}. Scriptor réessaie tout seul.`]
+      : [progress(model.percent / 100), `Scriptor télécharge de quoi transcrire les vidéos : ${model.percent} % de ${Math.round(model.total_bytes / 1e6)} Mo. Tu peux déjà t'en servir, leurs paroles arriveront ensuite.`];
+  return h('p', { class: 'banner', role: 'status' }, picture, h('span', {}, text));
 };
 
 /* Actions rapides */
@@ -314,6 +327,8 @@ const side = (screen) => {
         VIEWS[theme],
       ),
     ),
+    source.state.setup &&
+      h('a', { class: 'nav device', href: '#/telephones', 'aria-current': screen === 'telephones' && 'page' }, icon('phone'), h('span', { class: 'grow' }, phones().length ? 'Téléphones' : 'Relier un téléphone'), phones().length > 0 && h('small', {}, phones().length)),
     h(
       'div',
       { class: 'status', role: 'status' },
@@ -478,6 +493,8 @@ const library = (selected) => {
     { class: 'scroll list', 'aria-label': 'Fiches', 'data-scroll': 'list' },
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
+    modelNotice(),
+    source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/telephones' }, icon('phone'), h('span', {}, 'Relier un téléphone')),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
     [...groups].map(([name, rows]) => [h('h2', { class: 'day', 'data-move': name }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
@@ -1093,6 +1110,7 @@ const sends = () => {
         'div',
         { class: 'sends' },
         adder(),
+        modelNotice(),
         unreadable > 0 && h('p', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
         ['En cours', 'Pas ajoutés', 'Ajoutés']
           .filter((name) => groups.has(name))
@@ -1143,6 +1161,131 @@ const shareSheet = (id) => {
   );
 };
 
+/* Téléphones, sur le PC */
+
+let invitation = null;
+let inviteError = '';
+
+const phoneName = (name) => name.replace(/^telephone(-|$)/, 'Téléphone ').replace(/^./, (first) => first.toUpperCase()).trim();
+const sentence = (text) => `${text.replace(/^./, (first) => first.toUpperCase()).replace(/\.$/, '')}.`;
+
+const invited = () =>
+  h(
+    'section',
+    { class: 'invitation' },
+    h('img', { class: 'code', src: `data:image/svg+xml,${encodeURIComponent(invitation.qr_code)}`, alt: "QR code d'appairage" }),
+    h(
+      'div',
+      {},
+      h('h2', {}, 'Scanne ce code'),
+      h('p', {}, "Sur le téléphone, ouvre Scriptor et touche « Scanner le QR code ». Tes fiches arrivent dès qu'il est relié."),
+      h('p', {}, 'Dans un navigateur, ouvre plutôt le lien.'),
+      h(
+        'div',
+        { class: 'invitation-acts' },
+        h(
+          'button',
+          {
+            class: 'pill',
+            type: 'button',
+            onclick: async () => {
+              try {
+                await copyText(invitation.link);
+                toast('Lien copié');
+              } catch (error) {
+                toast(`Le lien n'est pas copié : ${error.message}`, { failed: true });
+              }
+            },
+          },
+          icon('link', 13),
+          'Copier le lien',
+        ),
+        h('button', { class: 'pill', type: 'button', onclick: () => ((invitation = null), render()) }, 'Terminé'),
+      ),
+      h('p', { class: 'muted' }, 'Ce code ouvre ta bibliothèque à qui le scanne. Ne le partage pas.'),
+    ),
+  );
+
+const inviter = () => {
+  const { relay } = source.state.setup;
+  const output = h('output', { class: 'failed' }, inviteError);
+  const field = (label, name) => h('label', {}, h('span', {}, label), h('input', { class: 'field', name, autocomplete: 'off', spellcheck: 'false' }));
+  const button = h('button', { class: 'pill primary large', type: 'submit' }, 'Afficher le QR code');
+  const submit = async (event) => {
+    event.preventDefault();
+    const typed = Object.fromEntries([...new FormData(event.target)].map(([name, value]) => [name, value.trim() || null]));
+    output.textContent = '';
+    button.disabled = true;
+    button.textContent = 'Un instant…';
+    try {
+      invitation = await source.invite(typed);
+      inviteError = '';
+      render();
+    } catch (error) {
+      inviteError = sentence(error.message);
+      output.textContent = inviteError;
+      button.disabled = false;
+      button.textContent = 'Afficher le QR code';
+    }
+  };
+  return h(
+    'form',
+    { class: 'inviter', onsubmit: submit },
+    h('h2', {}, phones().length ? 'Relier un autre téléphone' : 'Retrouve tes fiches sur ton téléphone'),
+    h('p', {}, 'Et envoie à Scriptor ce que tu croises, depuis le menu Partager.'),
+    h('p', {}, "Il te faut l'app sur le téléphone : ", h('a', { href: 'https://github.com/benja971/scriptor/releases/latest/download/scriptor.apk' }, 'télécharger pour Android'), '.'),
+    button,
+    output,
+    h('p', { class: 'muted' }, `Les fiches passent, chiffrées, par ${relay ? new URL(relay).host : 'le relais du projet'}, qui ne peut pas les lire.`),
+    !relay && h('details', {}, h('summary', {}, 'Utiliser un autre relais'), field('Adresse du relais', 'relay'), field("Code d'inscription, s'il en demande un", 'code')),
+  );
+};
+
+const phoneRow = (name) => {
+  const remove = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      onclick: async () => {
+        if (!remove.dataset.sure) {
+          remove.dataset.sure = 'true';
+          remove.textContent = 'Confirmer le retrait';
+          return;
+        }
+        remove.disabled = true;
+        try {
+          await source.revoke(name);
+          if (invitation?.name === name) invitation = null;
+          toast(`${phoneName(name)} retiré`);
+          render();
+        } catch (error) {
+          remove.disabled = false;
+          toast(sentence(error.message), { failed: true });
+        }
+      },
+    },
+    'Retirer',
+  );
+  return h('li', {}, icon('phone'), h('span', { class: 'grow' }, phoneName(name)), remove);
+};
+
+const phonesScreen = () =>
+  panel(
+    'Téléphones',
+    null,
+    h(
+      'div',
+      { class: 'scroll', 'data-scroll': 'phones' },
+      h(
+        'div',
+        { class: 'phones' },
+        source.state.setup && (invitation ? invited() : inviter()),
+        phones().length > 0 && h('section', {}, h('h2', {}, 'Déjà reliés'), h('ul', {}, phones().map(phoneRow))),
+      ),
+    ),
+  );
+
 /* Appairage, dans l'app Android */
 
 const pairScreen = () => {
@@ -1179,21 +1322,6 @@ const pairScreen = () => {
   const connect = (input) => {
     output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Scriptor.";
   };
-  const command = `scriptor device pair ${DEVICE.name}`;
-  const copy = h(
-    'button',
-    {
-      class: 'pill',
-      type: 'button',
-      onclick: async () => {
-        await navigator.clipboard.writeText(command);
-        copy.replaceChildren(icon('check', 13), 'Copié');
-        setTimeout(() => copy.replaceChildren(icon('copy', 13), 'Copier'), 2000);
-      },
-    },
-    icon('copy', 13),
-    'Copier',
-  );
   const link = entryBar({ id: 'pairing', label: DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien', placeholder: DEVICE.isBrowser ? 'Colle le lien affiché' : 'Ou colle le lien', picture: 'link', action: 'Relier', onsubmit: connect, oninput: () => (output.textContent = '') });
   return h(
     'div',
@@ -1203,8 +1331,8 @@ const pairScreen = () => {
     h(
       'ol',
       {},
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance cette commande.' : 'Sur ton PC, lance cette commande.'), h('div', { class: 'command' }, h('code', {}, command), DEVICE.isBrowser && copy)),
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? "Colle ici le lien qu'elle affiche." : "Scanne le QR code qu'elle affiche."), !DEVICE.isBrowser && [camera, start], link, output),
+      h('li', {}, h('p', {}, h('span', {}, 'Sur ton PC, ouvre Scriptor et clique sur « Relier un téléphone ». Sans la fenêtre : ', h('code', {}, `scriptor device pair ${DEVICE.name}`)))),
+      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Copie le lien, et colle-le ici.' : 'Scanne le QR code affiché.'), !DEVICE.isBrowser && [camera, start], link, output),
     ),
     DEVICE.isBrowser && h('p', { class: 'aside' }, 'Tu es sur ce PC ? ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche sans connexion, et lit les vidéos.'),
   );
@@ -1219,6 +1347,7 @@ const SCREENS = {
   'recherche-rapide': aloneFinder,
   inspirations,
   envois: sends,
+  telephones: phonesScreen,
   appairer: pairScreen,
   partage: shareSheet,
   'partage-lecture': () => empty('Lecture du fichier…', 'Scriptor le copie sur ce téléphone.'),
@@ -1421,7 +1550,7 @@ const goBack = () => {
 };
 
 const escape = () => {
-  const menu = document.querySelector('details[open]');
+  const menu = document.querySelector('.menu[open]');
   if (menu) menu.open = false;
   else if (document.activeElement?.matches('#note, #link, select')) {
     document.activeElement.blur();
@@ -1473,7 +1602,7 @@ const listenToKeys = () => {
     act(action.id, subject, { all: isAll, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
-    const menu = document.querySelector('details[open]');
+    const menu = document.querySelector('.menu[open]');
     if (menu && !menu.contains(event.target)) menu.open = false;
     const button = event.target.closest('[data-act]');
     if (button && !button.closest('.seek')) {
