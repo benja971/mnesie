@@ -34,8 +34,12 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
           <h1 data-title>« Celui avec la courbe jaune »</h1>
           <p data-answer aria-live="polite">Reel, page ou document : décris-le comme tu t’en souviens. Scriptor le retrouve.</p>
           <form role="search">
-            <label class="ask"><span class="sr">Décris un souvenir</span><input type="search" placeholder="Chercher un souvenir" autocomplete="off" enterkeyhint="search" maxlength="60" /></label>
-            <div class="hints"><button type="button">tram jaune</button><button type="button">zéro grumeau</button><button type="button">plan bleu</button></div>
+            <label class="ask">
+              <span class="sr">Décris un souvenir</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.3 15.3 20 20" /></svg>
+              <input type="search" placeholder="une couleur, un mot, un lieu…" autocomplete="off" enterkeyhint="search" maxlength="60" />
+            </label>
+            <div class="hints"><span>Essaie</span><button type="button">tram jaune</button><button type="button">zéro grumeau</button><button type="button">plan bleu</button></div>
           </form>
         </div>
       </div>
@@ -93,7 +97,7 @@ const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.
     </div>
     <h2>Retrouve les tiens.</h2>
     <p>Un projet personnel, au code ouvert, à installer soi-même sur Linux.</p>
-    <a class="button" href="/telecharger.html">Installer Scriptor</a>
+    <a class="button main" href="/telecharger.html">Installer Scriptor</a>
   </section>
   <script type="application/json" id="souvenirs" set:html={JSON.stringify(wall)} />
   <script>
