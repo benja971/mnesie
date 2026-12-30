@@ -30,7 +30,7 @@ pub(super) fn enable() -> Result<()> {
             &path,
             format!(
                 "[Desktop Entry]\nType=Application\nName=Mnésie, synchronisation\n\
-                 Comment=Envoie les fiches aux téléphones reliés\nIcon=dev.niddam.mnesie\n\
+                 Comment=Envoie les fiches aux appareils reliés\nIcon=dev.niddam.mnesie\n\
                  Exec=\"{}\" sync --background\n",
                 command()?.display()
             ),
@@ -98,6 +98,11 @@ pub(super) fn installed_file() -> Option<Installed> {
         path,
         inode: (metadata.dev(), metadata.ino()),
     })
+}
+
+/// Une désinstallation peut tomber pendant le démarrage, avant la première lecture.
+pub(super) fn is_uninstalled() -> bool {
+    appimage().is_some_and(|path| !path.exists())
 }
 
 /// Continue avec la nouvelle version, ou s'arrête si Mnésie a été désinstallée.
