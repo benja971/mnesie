@@ -1,0 +1,192 @@
+// Ajouter un lien : une fenêtre sur le PC, une feuille qui sort du bouton + sur le téléphone.
+// Elle montre ce qui est en cours et ce qui a échoué, jamais d'historique.
+import { closeOnBack } from './actions.js';
+import { h, icon, keys, progress } from './dom.js';
+import { webLink } from './entry.js';
+import { fold, resettle, swellFrom, unroll, wantsMotion } from './motion.js';
+import { android } from './phone.js';
+
+const CLOSING = 110;
+
+export const SEND_STATES = {
+  waiting_network: ['En attente du réseau', 0.05],
+  waiting_laptop: ['En attente du PC', 0.1],
+  queued: ["Dans la file d'attente", 0.1],
+  capturing: ['Capture en cours', 0.35],
+  describing: ['Description des images', 0.75],
+};
+
+const CAPTURE_FAILURES = {
+  web_private_target_refused: "Cette adresse n'est pas publique.",
+  web_not_a_page: 'Cette adresse mène à un fichier, pas à une page web.',
+  web_dns_resolution_failed: 'Le site est introuvable.',
+  web_navigation_failed: "Le site n'a pas donné la page.",
+};
+// Le PC envoie déjà une phrase en français quand il connaît la cause.
+const failureText = ({ error }) => {
+  const message = error?.message ?? '';
+  if (/^(Ce|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
+  if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
+  if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
+  if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
+  return "La capture n'a pas abouti.";
+};
+
+// « exemple.fr/page » est complété ; un texte sans adresse est refusé.
+const typedLink = (text) => (/\s/.test(text) ? null : /^https?:/i.test(text) ? webLink(text) : /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(text) ? webLink(`https://${text}`) : null);
+
+const idOf = (send) => send.id ?? send.job_id;
+
+/**
+ * Ouvre la fenêtre. `tools` : `sends`, `entryOf`, `thumbnail`, `send`, `retry`, `forget`, `open`.
+ * `isPhone` : en feuille, depuis `button`. `typing` : prêt à écrire. `closed` reçoit le texte en cours.
+ */
+export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }) => {
+  // Ce qui aboutit pendant que la fenêtre est ouverte y reste, à portée de clic.
+  const watched = new Set();
+  const output = h('output', { class: 'failed', for: 'link' });
+  const input = h('input', {
+    id: 'link',
+    type: 'text',
+    inputmode: 'url',
+    enterkeyhint: 'go',
+    autocomplete: 'off',
+    autocapitalize: 'off',
+    spellcheck: 'false',
+    placeholder: isPhone ? 'Colle un lien' : 'Colle un lien : reel, article, page web',
+    'aria-label': 'Ajouter un lien',
+    value: draft,
+  });
+  const submit = h('button', { class: isPhone ? 'pill primary' : 'flat', type: 'submit', disabled: !draft.trim() }, 'Ajouter', !isPhone && keys('↵'));
+  const list = h('div', { class: 'sentlist' });
+
+  const showError = (text) => {
+    output.textContent = text;
+  };
+  const add = async (event) => {
+    event.preventDefault();
+    const link = typedLink(input.value.trim());
+    if (!link) {
+      showError(input.value.trim() ? 'Colle une adresse web, par exemple https://exemple.fr/article.' : '');
+      return;
+    }
+    submit.disabled = true;
+    try {
+      await tools.send(link);
+      input.value = '';
+    } catch (error) {
+      showError(error.message);
+      submit.disabled = false;
+    }
+  };
+  input.addEventListener('input', () => {
+    submit.disabled = !input.value.trim();
+    showError('');
+  });
+
+  const act = (label, picture, run, text = false) => {
+    const node = h(
+      'button',
+      {
+        class: `flat ${text ? '' : 'only'}`,
+        type: 'button',
+        'aria-label': label,
+        title: label,
+        onclick: () => {
+          node.disabled = true;
+          run().catch((error) => {
+            node.disabled = false;
+            showError(error.message);
+          });
+        },
+      },
+      icon(picture, 14),
+      text && h('span', {}, label),
+    );
+    return node;
+  };
+  const row = (send) => {
+    const entry = tools.entryOf(send);
+    const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
+    const isFailed = send.state === 'failed';
+    const isDone = send.state === 'done';
+    const [label, share] = SEND_STATES[send.state] ?? ['Ajouté à ta bibliothèque', 1];
+    const content = [
+      isDone && entry ? tools.thumbnail(entry) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : isDone ? icon('check') : progress(share)),
+      h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, isFailed ? failureText(send) : label)),
+    ];
+    const attributes = { 'data-move': idOf(send), 'data-state': send.state };
+    if (isDone && entry) {
+      return h('li', attributes, h('a', { class: 'sent', href: `#/reel/${entry.id}`, onclick: (event) => (event.preventDefault(), leave(), tools.open(entry)) }, content, icon('forward', 13)));
+    }
+    return h(
+      'li',
+      attributes,
+      h('div', { class: `sent ${isFailed ? 'bad' : ''}` }, content, isFailed && [send.url && act('Relancer', 'retry', () => tools.retry(send), !isPhone), act('Oublier cet envoi', 'cross', () => tools.forget(send))]),
+    );
+  };
+  const draw = () => {
+    const groups = Map.groupBy(tools.sends(), (send) => {
+      if (SEND_STATES[send.state]) watched.add(idOf(send));
+      return send.state === 'failed' ? 'Pas ajoutés' : SEND_STATES[send.state] ? 'En cours' : watched.has(idOf(send)) ? 'Ajoutés' : null;
+    });
+    const names = ['En cours', 'Ajoutés', 'Pas ajoutés'].filter((name) => groups.has(name));
+    list.replaceChildren(
+      ...names.map((name) => h('section', {}, h('h3', { 'data-move': name }, name), h('ul', {}, groups.get(name).map(row)))),
+      ...(names.length ? [] : [h('p', { class: 'none', 'data-move': 'none' }, isPhone ? 'Tu peux aussi envoyer à Mnésie depuis le menu Partager.' : 'Depuis ton téléphone, passe par le menu Partager.')]),
+    );
+  };
+
+  const dialog = h(
+    'dialog',
+    { class: `adding ${isPhone ? 'choices' : 'over'}`, 'aria-label': 'Ajouter un lien' },
+    h('form', { class: isPhone ? 'bar' : 'ask', novalidate: true, onsubmit: add }, icon('link', isPhone ? 17 : 18), input, submit),
+    output,
+    list,
+  );
+  let isClosed = false;
+  const finish = () => {
+    if (isClosed) return false;
+    isClosed = true;
+    closed(input.value);
+    return true;
+  };
+  const back = isPhone ? closeOnBack(dialog) : null;
+  // La fiche ouverte prend la place de l'étape que le geste retour aurait refermée.
+  const leave = () => {
+    back?.keep();
+    dialog.close();
+  };
+  dialog.addEventListener('close', () => {
+    if (finish() || isPhone) fold(dialog, isPhone ? button?.() : null);
+    else dialog.remove();
+  });
+  const close = () => {
+    if (isPhone || !wantsMotion()) {
+      dialog.close();
+      return;
+    }
+    if (!finish()) return;
+    dialog.classList.add('leaving');
+    setTimeout(() => dialog.close(), CLOSING);
+  };
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener('click', (event) => event.target === dialog && close());
+  draw();
+  document.body.append(dialog);
+  // Ouverte pour regarder, elle n'appelle pas le clavier.
+  dialog.setAttribute('tabindex', '-1');
+  dialog.showModal();
+  if (!typing) dialog.focus();
+  if (typing) {
+    input.focus({ preventScroll: true });
+    input.select();
+    android?.showKeyboard();
+  }
+  if (isPhone) swellFrom(dialog, button?.());
+  else unroll(dialog);
+  return { close, refresh: () => resettle(dialog, draw) };
+};

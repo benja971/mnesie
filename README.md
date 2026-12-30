@@ -7,8 +7,8 @@
 Un reel, une page web, un PDF ou un document texte : envoie-le à Mnésie, elle en garde l'original
 et une fiche. Plus tard, un détail suffit.
 
-- **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque, recherche, inspirations et
-  envois. C'est le PC qui capture, transcrit, lit le texte à l'écran et garde les originaux.
+- **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque et recherche. C'est le PC
+  qui capture, transcrit, lit le texte à l'écran et garde les originaux.
 - **Sur Android** : les mêmes écrans, et Mnésie dans le menu « Partager ». Les fiches se
   consultent et se cherchent même quand le PC est éteint.
 - **Dans un navigateur** : l'[app web](https://app-mnesie.benjamin-niddam.dev), à relier au PC comme
@@ -92,8 +92,8 @@ de NVIDIA, sous licence [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/
 
 ## App sur le PC
 
-`mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
-inspirations et envois. Elle n'est visible que depuis cet ordinateur.
+`mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, en liste ou en
+grille, recherche et ajout d'un lien. Elle n'est visible que depuis cet ordinateur.
 
 `mnesie-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
 lanceur. L'AppImage le contient déjà. Avec Nix, il attend `mnesie serve`, qui doit tourner à
@@ -112,19 +112,20 @@ Les flèches choisissent une fiche, puis une touche agit dessus :
 
 | Touche | Action |
 | --- | --- |
-| <kbd>C</kbd> | Copier la fiche en texte, prête à coller dans Claude |
+| <kbd>C</kbd> | Copier la fiche pour Claude, avec ses images clés |
+| <kbd>J</kbd> | Choisir les images à joindre |
 | <kbd>I</kbd> | Copier l'image, ou celle que la vidéo ouverte affiche |
 | <kbd>L</kbd> | Copier le lien |
 | <kbd>O</kbd> | Voir l'original |
 | <kbd>N</kbd> | Écrire une note |
 | <kbd>X</kbd> | Choisir plusieurs fiches, pour les copier ensemble |
-| <kbd>R</kbd> | Relancer un envoi échoué |
+| <kbd>A</kbd> | Ajouter un lien, et voir ce qui est en cours ou a échoué |
 | <kbd>Espace</kbd> | Voir l'image ou la vidéo en grand |
 | <kbd>Échap</kbd> | Revenir en arrière |
 
-Le clic droit montre les mêmes actions. <kbd>Ctrl</kbd> <kbd>K</kbd> ouvre la recherche : les
+Le clic droit et le bouton ⋯ de la fiche montrent les mêmes actions. <kbd>Ctrl</kbd> <kbd>K</kbd> ouvre la recherche : les
 actions s'y font avec <kbd>Ctrl</kbd>, comme <kbd>Ctrl</kbd> <kbd>C</kbd>. Dans la fenêtre,
-<kbd>Ctrl</kbd> <kbd>+</kbd> et <kbd>Ctrl</kbd> <kbd>-</kbd> règlent le zoom, <kbd>F11</kbd> le
+<kbd>Ctrl</kbd> <kbd>N</kbd> ajoute un lien, <kbd>Ctrl</kbd> <kbd>+</kbd> et <kbd>Ctrl</kbd> <kbd>-</kbd> règlent le zoom, <kbd>F11</kbd> le
 plein écran, et <kbd>Ctrl</kbd> <kbd>Q</kbd> quitte.
 
 `mnesie-desktop --search` ouvre la recherche seule, par-dessus les autres fenêtres, et la
@@ -135,7 +136,7 @@ Par exemple, avec niri :
 Mod+Space repeat=false { spawn "mnesie-desktop" "--search"; }
 ```
 
-Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider distant
+Un lien Instagram ajouté dans l'app est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 

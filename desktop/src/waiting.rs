@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 
-pub(crate) fn screen(title: &str, detail: &str) -> gtk::Box {
+pub(crate) fn screen(title: &str, detail: &str) -> gtk::WindowHandle {
     let screen = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .halign(gtk::Align::Center)
@@ -28,5 +28,6 @@ pub(crate) fn screen(title: &str, detail: &str) -> gtk::Box {
     screen.append(&spinner);
     screen.append(&title);
     screen.append(&detail);
-    screen
+    // Sans la page, tout l'écran sert à déplacer la fenêtre.
+    gtk::WindowHandle::builder().child(&screen).build()
 }
