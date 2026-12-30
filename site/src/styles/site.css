@@ -287,9 +287,8 @@ dd { font-size: 16px; line-height: 1.4; }
 @keyframes caption-two { 0%, 44.2% { opacity: 0; transform: translateY(40px); } 50.5%, 68.5% { opacity: 1; transform: none; } 73%, 100% { opacity: 0; transform: translateY(-40px); } }
 @keyframes caption-three { 0%, 72.1% { opacity: 0; transform: translateY(40px); } 78.4%, 100% { opacity: 1; transform: none; } }
 
-/* D'une page à l'autre */
+/* D'une page à l'autre. `@view-transition` est dans l'en-tête de `Page.astro`. */
 @media (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
   header { view-transition-name: header; }
   header nav i { view-transition-name: marque; }
   .lit { view-transition-name: carte; }

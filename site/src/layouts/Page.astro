@@ -23,6 +23,8 @@ const image = new URL('/partage.png', Astro.site);
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#060708" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    {/* Ici plutôt que dans la feuille de style : Chrome sautait parfois la transition quand elle arrivait après lui. */}
+    <style is:inline>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
   </head>
   <body>
     <a class="skip" href="#contenu">Aller au contenu</a>
