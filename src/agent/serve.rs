@@ -70,6 +70,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/actions.js"),
     ),
     (
+        "/detail.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/detail.js"),
+    ),
+    (
         "/pictures.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/pictures.js"),

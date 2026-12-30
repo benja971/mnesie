@@ -7521,7 +7521,7 @@ fn detailed_env(label: &str, nature: &str) -> TestEnv {
     };
     answer(
         "curl-readings",
-        &json!({"vues": [{"image": 1, "montre": "", "texte": "gap 24px"}]}),
+        &json!({"vues": [{"montre": "Des cartes.", "texte": "gap 24px"}]}),
     );
     answer(
         "curl-detail",
@@ -7569,6 +7569,8 @@ fn a_source_with_rules_gets_its_detail_after_its_card() {
     assert_eq!(item["values"], json!(["24px"]));
     assert_eq!(item["origin"], "written");
     assert_eq!(item["artifact_id"], "media-0");
+    assert_eq!(detail["screens"][0]["text"], "gap 24px");
+    assert_eq!(detail["screens"][0]["artifact_id"], "media-0");
     assert_eq!(detail["unspecified"], json!(["La largeur des cartes."]));
     assert_eq!(detail["capture_id"], capture_id);
 

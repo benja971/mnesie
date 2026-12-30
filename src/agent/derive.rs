@@ -122,8 +122,18 @@ struct RecipeOutput {
 #[serde(deny_unknown_fields)]
 pub(super) struct Detail {
     pub(super) sections: Vec<DetailSection>,
+    /// Texte lu sur chaque image, recopié sans passer par la rédaction.
+    pub(super) screens: Vec<DetailScreen>,
     /// Ce que la Source ne dit pas et qu'il faudrait savoir.
     pub(super) unspecified: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetailScreen {
+    pub(super) image: Reference,
+    pub(super) text: String,
+    pub(super) shows: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -552,7 +562,7 @@ fn invalid_recipe_output<T>(message: impl Into<String>) -> Result<T> {
 
 fn validate_detail(detail: &Detail, inputs: &[SelectedInput]) -> Result<()> {
     let items = || detail.sections.iter().flat_map(|section| &section.items);
-    if items().next().is_none() {
+    if items().next().is_none() && detail.screens.is_empty() {
         return invalid_recipe_output("the detail of this Source is empty");
     }
     if items().any(|item| item.text.trim().is_empty()) {
@@ -560,6 +570,7 @@ fn validate_detail(detail: &Detail, inputs: &[SelectedInput]) -> Result<()> {
     }
     if items()
         .filter_map(|item| item.image.as_ref())
+        .chain(detail.screens.iter().map(|screen| &screen.image))
         .any(|image| !inputs.iter().any(|input| input.reference == *image))
     {
         return Err(coded_error(

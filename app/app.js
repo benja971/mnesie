@@ -1,4 +1,5 @@
 import { SEND_STATES, openAdder } from './adder.js';
+import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
@@ -807,6 +808,7 @@ const card = (entry, close = null) => {
     doing,
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
     entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
+    detailBlock(source, entry, view),
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),

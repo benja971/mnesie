@@ -85,6 +85,36 @@ const pictured = (pictures = [], withPaths) => {
   return [heading, ...(withPaths ? pictures.map(({ path }) => (/\s/.test(path) ? `@"${path}"` : `@${path}`)) : [])].join('\n');
 };
 
+export const FROM = { said: 'Dit', written: "Écrit à l'écran", shown: "Montré à l'écran" };
+
+/** Où voir un élément dans la Source : un instant de la vidéo, ou une image du post. */
+export const placeOf = ({ artifact_id: id, time_secs: at }) => {
+  if (at !== undefined) return length(at) || '0:00';
+  const [, rank] = /^media-(\d+)$/.exec(id ?? '') ?? [];
+  return rank === undefined ? null : `Image ${Number(rank) + 1}`;
+};
+
+const screenText = (screen) => `${placeOf(screen)} : ${screen.shows}\n${screen.text.replace(/^/gm, '> ')}`;
+
+/** Le détail en Markdown, pour Claude. */
+const detailText = ({ detail }) => {
+  if (!detail) return null;
+  const line = (item) => {
+    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[item.origin].toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
+    return `- ${item.text} (${facts.filter(Boolean).join(' ; ')})`;
+  };
+  return [
+    ...detail.sections.map(({ title, items }) => `### ${title}\n${items.map(line).join('\n')}`),
+    detail.screens.length > 0 && `### Texte lu sur les images\nLecture automatique : en cas de doute, l'image fait foi.\n\n${detail.screens.map(screenText).join('\n\n')}`,
+    detail.unspecified.length > 0 && `### Ce que la source ne précise pas\n${detail.unspecified.map((text) => `- ${text}`).join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+};
+
+/** Les images que le détail cite, à joindre d'office pour Claude. */
+export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }) => items.map((item) => item.artifact_id)).filter(Boolean));
+
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -92,6 +122,7 @@ const describe = (entry, withPaths) => {
     ['Pourquoi je le garde', entry.note],
     ['Résumé', entry.summary],
     [names.points, entry.points.map((point) => `- ${point}`).join('\n')],
+    ['En détail', detailText(entry)],
     [names.visual, entry.visual],
     ['Outils cités', entry.tools],
     [transcriptTitle(entry), entry.transcript],

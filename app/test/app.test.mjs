@@ -564,6 +564,31 @@ test('le PC : choisir les images que Claude reçoit avec la fiche', async () => 
   await context.close();
 });
 
+test('le PC : la partie détaillée se lit, se copie et se demande', async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const page = await openPage(context, `${PC}/#/reel/${entries.find((entry) => entry.detail).id}`);
+  const detail = page.locator('.card .detailed');
+  await detail.getByText('gap: 12px').waitFor();
+  await detail.locator('summary').click();
+  await detail.getByText('312 | 4,8 % | 27 j').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('.detailed .rules > li:first-child .shown img')].every((image) => image.naturalWidth > 0));
+
+  await page.keyboard.press('c');
+  await page.locator('.toast', { hasText: 'Fiche copiée' }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /^- Le même écart sépare toutes les tuiles\. \(valeurs : `gap: 12px` ; dit\)$/m);
+  assert.match(copied, /^> 312 \| 4,8 % \| 27 j$/m);
+
+  // Le Modèle distant n'est pas configuré ici : le refus se lit, et le bouton reste.
+  await page.locator('.row').first().click();
+  await detail.getByRole('button', { name: 'Détailler' }).click();
+  await detail.getByText(/^Pas demandé/).waitFor();
+  assert.ok(await detail.getByRole('button', { name: 'Détailler' }).isEnabled());
+  assert.deepEqual(page.problems.filter((problem) => !problem.includes('/api/details/')), []);
+  await context.close();
+});
+
 test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', async () => {
   const { context, page, press, said, copied, hasImage } = await openPc();
   await page.locator('.row').first().waitFor();

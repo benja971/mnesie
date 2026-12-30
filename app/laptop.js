@@ -28,7 +28,7 @@ export const openLaptop = () => {
   let timer;
   let readAt = 0;
   const seen = {};
-  const state = { kind: 'laptop', entries: [], themes: [], sends: [], setup: null, online: true, loaded: false };
+  const state = { kind: 'laptop', entries: [], themes: [], sends: [], details: [], setup: null, online: true, loaded: false };
 
   // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.
   const read = async (path) => {
@@ -68,7 +68,7 @@ export const openLaptop = () => {
       state.failure = error.message;
     }
     if (moved) changed();
-    const active = state.sends.some((send) => ACTIVE.has(send.state));
+    const active = state.sends.some((send) => ACTIVE.has(send.state)) || state.details.some(({ error }) => !error);
     timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() ? 2_000 : 10_000);
   };
 
@@ -99,6 +99,12 @@ export const openLaptop = () => {
     pictures: async (entry) => {
       const { images } = await (await request(`/api/key-images/${entry.capture_id}`)).json();
       return images.map((image) => ({ ...image, url: `/api/key-images/${entry.capture_id}/${image.artifact_id}` }));
+    },
+    /** Une image de cette Capture, réduite puis entière. */
+    shot: (captureId, id) => ({ small: `/api/key-images/${captureId}/${id}`, full: `/api/media/${captureId}/${id}` }),
+    detail: async (entry) => {
+      await write('POST', `/api/details/${entry.capture_id}`);
+      await refresh();
     },
     cover: async (entry, post) => (post.cover ? `/api/media/${entry.capture_id}/${post.cover}` : null),
     annotate: async (entry, change) => {

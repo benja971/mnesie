@@ -33,7 +33,18 @@ export const REELS = [
   { post: 'DEMO4', screen: 'kanban', ago: 1.3, theme: 'Liste', handle: 'lea.interface', images: 3, title: 'Kanban ou tableau : choisir selon la question posée', summary: 'Le kanban répond à « où en est-on ? », le tableau à « lequel choisir ? ». La même donnée est montrée dans les deux vues.', points: ['Kanban pour suivre un avancement.', 'Tableau pour comparer.'], visual: 'Trois colonnes de cartes compactes, puis la même donnée en tableau.', tools: [], terms: ['kanban board', 'vue tableau', 'liste sombre'], caption: 'Change de vue, pas de données.' },
   { post: 'DEMO5', screen: 'clients', ago: 6, theme: 'Conseil SaaS', handle: 'marc.construit', duration: 82, title: 'Trouver ses dix premiers clients sans publicité', summary: 'Dix conversations directes avec des personnes qui ont déjà le problème, avant toute page de vente.', points: ['Lister cinquante personnes précises.', 'Faire payer dès le début.'], visual: 'Grille de portraits, cinq mis en couleur.', tools: [], terms: ['premiers clients', 'first customers', 'prospection'], caption: 'Personne ne lit ta landing page.', transcript: 'Tes dix premiers clients ont un prénom.' },
   { post: 'DEMO6', screen: 'vide', ago: 9, theme: 'Interface', handle: 'lea.interface', duration: 26, title: 'État vide : montrer la prochaine action', summary: 'Un écran vide doit dire quoi faire, avec un seul bouton et un aperçu de ce qui apparaîtra.', points: ['Un seul bouton.', 'Montrer un aperçu du résultat.'], visual: 'Cadre en pointillés, phrase courte, bouton violet centré.', tools: [], terms: ['empty state', 'écran vide'], caption: 'Un écran vide est ton meilleur tutoriel.', transcript: 'Un écran vide est ton meilleur tutoriel.' },
-  { post: 'DEMO7', screen: 'graph', ago: 40, theme: 'Dashboard', handle: 'studio.nord', duration: 39, title: 'Trois graphiques à éviter dans un dashboard', summary: 'Le camembert et les jauges cachent les écarts. Des barres triées répondent plus vite à la question.', points: ['Barres triées plutôt que camembert.', 'Pas de jauge pour un simple nombre.'], visual: 'Camembert et jauge barrés, histogramme avec une barre en couleur.', tools: ['Nivo'], terms: ['tableau de bord', 'bar chart', 'data visualization'], caption: 'Arrête les camemberts.', transcript: 'Un graphique doit répondre à une question.' },
+  { post: 'DEMO7', screen: 'graph', ago: 40, theme: 'Dashboard', handle: 'studio.nord', duration: 39, frames: ['kpi', 'liste', 'graph'],
+    detail: {
+      sections: [
+        { title: 'Hiérarchie', items: [
+          { text: "Un seul chiffre domine l'écran, deux fois plus grand que les autres.", values: ['92 px', '48 px'], reason: "L'œil sait où commencer.", origin: 'written', frame: 2 },
+          { text: 'La variation est à côté du chiffre.', values: ['+12,4 %'], reason: null, origin: 'shown', frame: 4 },
+        ] },
+        { title: 'Espacements', items: [{ text: 'Le même écart sépare toutes les tuiles.', values: ['gap: 12px'], reason: null, origin: 'said', frame: null }] },
+      ],
+      screens: [{ text: '48 210 €\n+12,4 % ce mois\n312 | 4,8 % | 27 j', shows: 'Une carte avec un grand nombre et une courbe.', frame: 2 }],
+      unspecified: ['La taille des titres sur mobile.'],
+    }, title: 'Trois graphiques à éviter dans un dashboard', summary: 'Le camembert et les jauges cachent les écarts. Des barres triées répondent plus vite à la question.', points: ['Barres triées plutôt que camembert.', 'Pas de jauge pour un simple nombre.'], visual: 'Camembert et jauge barrés, histogramme avec une barre en couleur.', tools: ['Nivo'], terms: ['tableau de bord', 'bar chart', 'data visualization'], caption: 'Arrête les camemberts.', transcript: 'Un graphique doit répondre à une question.' },
   // Sans description du modèle : seule la légende est connue.
   { post: 'DEMO8', screen: 'crepes', ago: 41, handle: 'cuisine.rapide', images: 1, caption: 'La pâte à crêpes de ma grand-mère, sans grumeaux ! Laisse reposer une heure au frais avant de lancer la première.\n\n• 250 g de farine\n• 4 œufs' },
 ];
@@ -137,6 +148,15 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
     );
     writeFileSync(join(directory, 'ledger.jsonl'), '');
     writeCard({ reel, directory, captureId, extractions, at });
+    if (reel.detail) {
+      const image = (frame) => {
+        const known = extractions.find(({ artifact_id: name }) => name === `extraction-media-0-frame-${String(frame).padStart(4, '0')}`);
+        return known ? { capture_id: captureId, artifact_id: known.artifact_id, sha256: known.sha256, locator: known.locator } : null;
+      };
+      const sections = reel.detail.sections.map((section) => ({ ...section, items: section.items.map(({ frame, ...item }) => ({ ...item, image: image(frame) })) }));
+      const screens = reel.detail.screens.map(({ frame, ...screen }) => ({ ...screen, image: image(frame) }));
+      writeDerivative({ name: `${reel.post}-detail`, kind: 'detail', content: { format_version: 1, recipe: 'detail', detail: { ...reel.detail, sections, screens } }, directory, captureId, at });
+    }
   }
 };
 
@@ -201,12 +221,17 @@ const writeCard = ({ reel, directory, captureId, extractions, at }) => {
   ]
     .filter(([, text]) => text)
     .map(([statement, text, artifact]) => ({ id: statement, kind: 'attributed-declaration', text: `La Source indique : ${text.replace(/\s+/g, ' ')}`, anchors: anchor(artifact) }));
-  const content = JSON.stringify({
+  const content = {
     format_version: 1,
     recipe: 'knowledge-card',
     knowledge_core: { coverage: [], statements: [...described, ...quoted], search_terms: reel.terms ?? [], ...(reel.title && { title: reel.title, theme: reel.theme }) },
-  });
-  const deriveId = id('derive', reel.capture ?? reel.post);
+  };
+  writeDerivative({ name: reel.capture ?? reel.post, kind: 'knowledge-card', content, directory, captureId, at });
+};
+
+const writeDerivative = ({ name, kind, content: output, directory, captureId, at }) => {
+  const content = JSON.stringify(output);
+  const deriveId = id('derive', name);
   const path = `derivatives/${deriveId}/content`;
   mkdirSync(join(directory, 'derivatives', deriveId), { recursive: true });
   writeFileSync(join(directory, path), content);
@@ -216,8 +241,8 @@ const writeCard = ({ reel, directory, captureId, extractions, at }) => {
     JSON.stringify({
       derive_id: deriveId,
       capture_id: captureId,
-      job_id: id('job', reel.post),
-      recipe: { kind: 'knowledge-card', target: { kind: 'capture', capture_id: captureId } },
+      job_id: id('job', name),
+      recipe: { kind, target: { kind: 'capture', capture_id: captureId } },
       provider,
       inputs: [],
       artifact,

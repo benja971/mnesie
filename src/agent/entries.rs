@@ -15,8 +15,8 @@ use url::Url;
 use super::derive::{Detail, DetailOrigin};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
-    artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
-    instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
+    Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
+    derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
     knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
     list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
     repository_dir, sha256_bytes, unique_id, write_json,
@@ -105,7 +105,18 @@ struct EntryDetail {
     /// Capture dont viennent ses images.
     capture_id: String,
     sections: Vec<EntryDetailSection>,
+    screens: Vec<EntryScreen>,
     unspecified: Vec<String>,
+}
+
+/// Le texte lu sur une image. La lecture est automatique : l'image reste à côté.
+#[derive(Debug, Serialize)]
+struct EntryScreen {
+    artifact_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+    text: String,
+    shows: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,19 +165,31 @@ fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
                         values: item.values,
                         reason: item.reason,
                         origin: item.origin,
-                        time_secs: item.image.as_ref().and_then(|image| match &image.locator {
-                            Some(Locator::MediaTimestamp { timestamps_secs }) => {
-                                timestamps_secs.first().copied()
-                            }
-                            _ => None,
-                        }),
+                        time_secs: item.image.as_ref().and_then(time_secs),
                         artifact_id: item.image.map(|image| image.artifact_id),
                     })
                     .collect(),
             })
             .collect(),
+        screens: detail
+            .screens
+            .into_iter()
+            .map(|screen| EntryScreen {
+                time_secs: time_secs(&screen.image),
+                artifact_id: screen.image.artifact_id,
+                text: screen.text,
+                shows: screen.shows,
+            })
+            .collect(),
         unspecified: detail.unspecified,
     }))
+}
+
+fn time_secs(image: &Reference) -> Option<f64> {
+    match &image.locator {
+        Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+        _ => None,
+    }
 }
 
 impl Entry {
@@ -923,13 +946,12 @@ fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<Pa
 /// Chemin et type d'une image ou d'une vidéo conservée comme preuve.
 pub(super) fn media_file(capture_id: &str, artifact_id: &str) -> Result<Option<(PathBuf, String)>> {
     let (directory, manifest) = capture(capture_id)?;
-    if !media(&manifest)
+    let is_media = media(&manifest)
         .iter()
-        .any(|media| media.artifact_id == artifact_id)
-    {
-        return Ok(None);
-    }
+        .any(|media| media.artifact_id == artifact_id);
     super::artifact_for(&manifest, artifact_id)
+        // Une image tirée d'une vidéo se regarde aussi en entier.
+        .filter(|artifact| is_media || artifact.mime.starts_with("image/"))
         .map(|artifact| {
             Ok((
                 derive::artifact_path(&directory, &artifact)?,

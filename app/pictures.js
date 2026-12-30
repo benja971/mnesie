@@ -1,7 +1,7 @@
 // Les images d'une Source que Claude reçoit avec sa Fiche. Un paquet à côté du bouton Copier
 // s'ouvre en bulle : en haut celles qui partent, en bas celles qui restent.
 import { h, icon } from './dom.js';
-import { length, plural } from './entry.js';
+import { cited, length, plural } from './entry.js';
 import { wantsMotion } from './motion.js';
 
 // Images proposées d'office. Les autres restent à un clic.
@@ -30,7 +30,9 @@ const read = (source, entry) => {
   const id = entry.capture_id;
   if (!known.has(id)) {
     const reading = source.pictures(entry).then((images) => {
-      const pictures = { images, kept: new Set(images.filter(({ rank }) => rank < KEPT)) };
+      const wanted = cited(entry);
+      const proofs = images.filter(({ artifact_id: image }) => wanted.has(image));
+      const pictures = { images, kept: new Set(proofs.length ? proofs : images.filter(({ rank }) => rank < KEPT)) };
       known.set(id, pictures);
       return pictures;
     });

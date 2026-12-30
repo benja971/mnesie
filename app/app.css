@@ -234,8 +234,29 @@ body:has(.many) > .toast { bottom: 88px; }
 .block > :is(h3, label) { font-size: 12px; font-weight: 500; color: var(--accent); }
 .block li::marker { color: var(--accent); }
 .block p { color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.detailed h4 { margin: 8px 0 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.block .rules { width: 100%; margin: 0; padding: 0; list-style: none; }
+.rules li { display: flex; gap: 14px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.rules li:first-child { border-top: 0; padding-top: 2px; }
+.rules li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.rules p { font-size: 13px; line-height: 19px; }
+.rules .rule { font-size: 14px; line-height: 21px; color: var(--text); }
+.rules .from { font-size: 12px; line-height: 16px; color: var(--text-3); }
+.rules .values { display: flex; flex-wrap: wrap; gap: 5px; }
+.rules code { max-width: 100%; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised); color: var(--text); font: 12px/18px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rules .shown { flex: none; width: 64px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--raised); cursor: zoom-in; }
+.rules .shown img { display: block; width: 100%; max-height: 114px; object-fit: cover; }
+.read { width: 100%; margin-top: 10px; }
+.read summary { display: flex; align-items: center; gap: 6px; width: fit-content; font-size: 13px; font-weight: 500; color: var(--text-2); cursor: pointer; list-style: none; }
+.read summary::-webkit-details-marker { display: none; }
+.read summary .icon { transition: rotate 160ms; }
+.read[open] summary .icon { rotate: 180deg; }
+.read > .from { margin: 6px 0; font-size: 12px; color: var(--text-3); }
+.read pre { margin: 0; font: 12px/18px ui-monospace, monospace; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.detailed.offer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.detailed.offer p { font-size: 12px; color: var(--text-3); }
 .block .strong { font-size: 14px; line-height: 21px; color: var(--text); }
-.block ul { padding-left: 17px; font-size: 14px; line-height: 22px; color: var(--text-2); }
+.block ul { margin: 0; padding-left: 17px; font-size: 14px; line-height: 22px; color: var(--text-2); }
 /* Derniers posts d'un profil */
 .block .posts { width: 100%; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; }
 .posts li { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
