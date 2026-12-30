@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, RemoteDeriveConfig};
 use crate::local_derive::{self, Cli, Input};
-use crate::{detail_derive, profile_derive};
+use crate::{detail_derive, frames, profile_derive};
 
 /// Limite de l'API visée : quatre images par appel.
 pub const MAX_REQUEST_IMAGES: usize = 4;
@@ -110,7 +110,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         .parent()
         .context("resolving Derive staging directory")?;
 
-    let images = local_derive::chosen_images(&request.inputs);
+    let images = local_derive::chosen_images(&request.inputs, frames::MAX_READ_IMAGES);
     let texts = local_derive::spoken_and_written(&request.inputs);
     let prompt = render_prompt(&texts, &card.screen)?;
     // ADR-0003 : le Dérivé conserve le prompt rendu, sans secret.
