@@ -7,8 +7,7 @@
 Un reel, une page web, un PDF ou un document texte : envoie-le à Mnésie, elle en garde l'original
 et une fiche. Plus tard, un détail suffit.
 
-- **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque, recherche, inspirations et
-  envois. C'est le PC qui capture, transcrit, lit le texte à l'écran et garde les originaux.
+- **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque, recherche et envois. C'est le PC qui capture, transcrit, lit le texte à l'écran et garde les originaux.
 - **Sur Android** : les mêmes écrans, et Mnésie dans le menu « Partager ». Les fiches se
   consultent et se cherchent même quand le PC est éteint.
 - **Dans un navigateur** : l'[app web](https://app-mnesie.benjamin-niddam.dev), à relier au PC comme
@@ -92,8 +91,8 @@ de NVIDIA, sous licence [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/
 
 ## App sur le PC
 
-`mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
-inspirations et envois. Elle n'est visible que depuis cet ordinateur.
+`mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, en liste ou
+en grille, recherche et envois. Elle n'est visible que depuis cet ordinateur.
 
 `mnesie-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
 lanceur. L'AppImage le contient déjà. Avec Nix, il attend `mnesie serve`, qui doit tourner à

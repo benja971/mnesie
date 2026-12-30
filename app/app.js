@@ -1,17 +1,16 @@
+import { SEND_STATES, openAdder } from './adder.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
 import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeSearch, drag, fly, glide, isMoving, markerOf, openSearch, rearrange, settle, slide, wantsMotion } from './motion.js';
+import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
-import { listenToSwipes } from './swipe.js';
 
-const INSPIRING = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA"];
 const VIEWS = {
   Dashboard: 'Dashboards',
   Liste: 'Listes et tableaux',
@@ -30,22 +29,29 @@ const FILTERS = {
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described,
 };
-const SEND_STATES = {
-  waiting_network: ['En attente du réseau', 0.05],
-  waiting_laptop: ['En attente du PC', 0.1],
-  queued: ["Dans la file d'attente", 0.1],
-  capturing: ['Capture en cours', 0.35],
-  describing: ['Description des images', 0.75],
-};
-
-const OPENING_ENTRY = 260;
 const LOADING = 'Lecture de la bibliothèque…';
 
 const compact = matchMedia('(max-width: 820px)');
 const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
   : { this: 'cet appareil', This: 'Cet appareil', name: 'appareil', isBrowser: false };
-const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false, link: '', linkError: '', picked: new Set() };
+// Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
+const VIEW_KEY = 'mnesie-view';
+const savedView = () => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+};
+const saveView = (view) => {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Le choix vaut alors jusqu'à la fermeture.
+  }
+};
+const ui = { theme: null, filter: null, view: savedView(), query: '', link: '', picked: new Set() };
 const drafts = new Map();
 let source;
 let index;
@@ -54,12 +60,12 @@ let pending = false;
 let refreshResults = null;
 // La boîte de recherche du PC, quand elle est ouverte.
 let seeking = null;
+// La fenêtre qui ajoute un lien, quand elle est ouverte.
+let adding = null;
 // La fiche dont l'image ou la vidéo est ouverte en grand.
 let viewing = null;
-// L'écran d'où une fiche a été ouverte : Échap y ramène.
-let cameFrom = null;
-// La recherche ouverte depuis un onglet se referme vers cet onglet.
-let openedFromTab = false;
+// La recherche ouverte depuis la bibliothèque s'y referme.
+let openedFromHome = false;
 
 const route = () => {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
@@ -139,10 +145,9 @@ const modelNotice = () => {
 
 /* Actions rapides */
 
-// Une action qui ne vaut pas pour un sujet n'est pas montrée. Un sujet est une Entrée, un Envoi, ou les deux.
-const linkOf = ({ entry, send }) => webLink(entry?.url ?? send?.url);
+// Une action qui ne vaut pas pour un sujet n'est pas montrée. 
+const linkOf = ({ entry }) => webLink(entry.url);
 const ACTIONS = [
-  { id: 'retry', key: 'R', icon: 'retry', label: 'Relancer', fits: ({ send }) => send?.state === 'failed' && send.url },
   { id: 'claude', key: 'C', icon: 'claude', label: 'Copier pour Claude', fits: ({ entry }) => entry },
   // Le téléphone et le site n'ont que des miniatures.
   { id: 'pictures', key: 'J', icon: 'image', label: 'Choisir les images à joindre', fits: ({ entry }) => entry?.has_thumbnail && source.pictures },
@@ -152,15 +157,14 @@ const ACTIONS = [
   { id: 'note', key: 'N', icon: 'note', label: 'Noter', fits: ({ entry }) => entry },
   { id: 'pick', key: 'X', icon: 'pick', label: 'Choisir plusieurs', fits: ({ entry }) => entry },
 ];
-const BY_TOUCH = ['retry', 'claude', 'link', 'open'];
+const BY_TOUCH = ['claude', 'link', 'open'];
 const actionsFor = (subject) =>
   ACTIONS.filter(({ fits }) => fits(subject)).map((action) => (action.id === 'pick' && ui.picked.has(subject.entry.id) ? { ...action, label: 'Ne plus choisir' } : action));
 
 const subjectOf = (node) => {
-  const { entry: entryId, send: sendId } = node?.closest('[data-entry], [data-send]')?.dataset ?? {};
-  const entry = entryId && source.state.entries.find(({ id }) => id === entryId);
-  const send = sendId && source.state.sends.find(({ id, job_id }) => (id ?? job_id) === sendId);
-  return entry || send ? { entry, send } : null;
+  const id = node?.closest('[data-entry]')?.dataset.entry;
+  const entry = id && source.state.entries.find((candidate) => candidate.id === id);
+  return entry ? { entry } : null;
 };
 // Ce que vise une touche : la ligne choisie, sinon la fiche affichée.
 const currentSubject = () => (viewing ? { entry: viewing } : (subjectOf(document.activeElement) ?? subjectOf(document.querySelector('.shell:not(.leaving) .card'))));
@@ -171,12 +175,13 @@ const roundButtons = (subject, ids) =>
     .map((id) => ACTIONS.find((action) => action.id === id))
     .filter(({ fits }) => fits(subject))
     .map(({ id, key, icon: picture, label }) => h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': id, 'aria-label': label }, icon(picture, 14), tip(label, key)));
+const moreButton = (props) => h('button', { class: 'round act', type: 'button', 'data-act': 'more', 'aria-label': 'Toutes les actions', 'aria-haspopup': 'menu', ...props }, icon('more', 14), tip('Toutes les actions'));
 const quick = (subject, ids) =>
   h(
     'span',
     { class: 'quick only-pc' },
     roundButtons(subject, ids),
-    h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': 'more', 'aria-label': 'Toutes les actions', 'aria-haspopup': 'menu' }, icon('more', 14), tip('Toutes les actions')),
+    moreButton({ tabindex: -1 }),
   );
 const mainButton = () => h('button', { class: 'pill primary main', type: 'button', 'data-act': 'claude' }, icon('claude', 14), 'Copier pour Claude', keys('C'));
 
@@ -208,11 +213,27 @@ const showPicks = () => {
   }
   if (before && bar) before.replaceWith(bar);
   else if (bar) document.querySelector('.shell:not(.leaving) main')?.append(bar);
-  else before?.remove();
+  else if (before) {
+    before.classList.remove('many');
+    before.classList.add('many-going');
+    sink(before);
+  }
+  return bar;
 };
 const togglePick = (entry) => {
-  if (!ui.picked.delete(entry.id)) ui.picked.add(entry.id);
-  showPicks();
+  const from = document.querySelector(`.item[data-entry="${CSS.escape(entry.id)}"] img.thumb`)?.getBoundingClientRect();
+  const added = !ui.picked.delete(entry.id);
+  if (added) ui.picked.add(entry.id);
+  const first = !document.querySelector('.many');
+  const bar = showPicks();
+  if (!added || !from || !bar) return;
+  // L'image rejoint la pile, mesurée à sa place définitive.
+  bar.classList.add('still');
+  const target = bar.querySelector(`[data-id="${CSS.escape(`pile-${entry.id}`)}"] img.thumb`);
+  if (target) source.thumbnail(entry).then(() => {
+    fly(from, target, document.body);
+    if (first) bar.classList.remove('still');
+  });
 };
 const clearPicks = () => {
   ui.picked.clear();
@@ -285,7 +306,6 @@ const act = async (id, subject, { button, from, all = false, byKey = false } = {
     else if (id === 'pictures') choosePictures(entries[0], byKey);
     else if (id === 'pick') togglePick(entries[0]);
     else if (id === 'clear') clearPicks();
-    else if (id === 'retry') document.querySelector(`[data-send="${CSS.escape(subject.send.id ?? subject.send.job_id)}"] .retry`)?.click();
     if (['claude', 'link', 'image'].includes(id)) tick(button);
     return true;
   } catch (error) {
@@ -301,88 +321,92 @@ const showSheet = (subject) =>
     actionsFor(subject)
       .filter(({ id }) => BY_TOUCH.includes(id))
       .map((action) => ({ label: action.label, picture: action.icon, main: action.id === 'claude', run: () => act(action.id, subject) })),
-    [subject.entry ? thumbnail(subject.entry) : h('span', { class: 'thumb missing' }, icon('link')), h('strong', {}, subject.entry?.title ?? subject.send.title ?? subject.send.url)],
+    [thumbnail(subject.entry), h('strong', {}, subject.entry.title)],
   );
 
 /* Navigation */
-
-const sideLink = (screen, name, label, picture, extra) =>
-  h(
-    'a',
-    { class: 'nav', href: `#/${name}`, 'aria-current': isCurrent(screen, name) && 'page' },
-    icon(picture),
-    h('span', { class: 'grow' }, label),
-    extra && h('small', {}, extra),
-  );
-
-const isCurrent = (screen, name) => name === screen || (name === 'bibliotheque' && screen === 'reel');
 
 // Filtre ou trie la liste affichée, qui repart du haut.
 const refine = (change) => {
   const move = wantsMotion() ? rearrange() : null;
   Object.assign(ui, change);
+  // Une fiche que le filtre écarte laisse sa place : la liste et la fiche parlent de la même chose.
+  const { name, id } = route();
+  if (name === 'reel' && !change.view && !visibleEntries().some((entry) => entry.id === id)) history.replaceState(null, '', '#/bibliotheque');
   render();
-  for (const node of document.querySelectorAll('[data-scroll="board"], [data-scroll="list"]')) node.scrollTop = 0;
+  for (const node of document.querySelectorAll('[data-scroll="list"]')) node.scrollTop = 0;
+  if (change.view) document.querySelector('.item > [aria-current]')?.scrollIntoView({ block: 'nearest' });
   showPressedChip(move ? 'smooth' : 'auto');
   move?.(() => pending && !isBusy() && render());
 };
 
+// Sur le PC, une fiche ouverte reste à côté de la liste.
+const isInLibrary = () => route().name === 'bibliotheque' || (!compact.matches && route().name === 'reel');
 const showTheme = (theme) => {
   const change = { theme: ui.theme === theme ? null : theme };
-  if (route().name === 'bibliotheque') refine(change);
+  if (isInLibrary()) refine(change);
   else {
     Object.assign(ui, change);
     location.hash = '#/bibliotheque';
   }
 };
 
+const showAll = (event) => {
+  const change = { theme: null, filter: null };
+  if (!isInLibrary()) {
+    Object.assign(ui, change);
+    return;
+  }
+  event.preventDefault();
+  if (ui.theme || ui.filter) refine(change);
+};
+
+const knownThemes = () => Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
+
+// La fenêtre de l'app reçoit Ctrl N, qu'un navigateur garde pour lui.
+const inWindow = () => 'window' in document.documentElement.dataset;
+
 const side = (screen) => {
-  const waiting = inProgress().length + failed().length;
-  const themes = Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
+  const themes = knownThemes();
+  const working = inProgress().length;
   return h(
     'nav',
     { class: 'side', 'aria-label': 'Navigation' },
-    h(
-      'div',
-      { class: 'brand' },
-      h('img', { src: '/icons/mnesie.svg', alt: '' }),
-      h('span', { class: 'grow' }, 'Mnésie'),
-      h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
-    ),
+    h('div', { class: 'brand' }, h('img', { src: '/icons/mnesie.svg', alt: '' }), h('span', { class: 'grow' }, 'Mnésie')),
     h('button', { class: 'nav', type: 'button', onclick: openFinder }, icon('search'), h('span', { class: 'grow' }, 'Rechercher'), keys('Ctrl K')),
-    sideLink(screen, 'bibliotheque', 'Bibliothèque', 'library', source.state.entries.length || null),
-    sideLink(screen, 'inspirations', 'Inspirations', 'grid'),
-    sideLink(screen, 'envois', 'Envois', 'send', waiting || null),
+    h(
+      'button',
+      { class: 'nav adds', type: 'button', onclick: () => showAdder({ typing: true }) },
+      working ? progress(Math.max(...inProgress().map(({ state }) => SEND_STATES[state][1]))) : icon('plus'),
+      h('span', { class: 'grow' }, 'Ajouter un lien', sendSummary() && h('span', { class: 'sr' }, `, ${sendSummary()}`)),
+      failed().length > 0 && h('i', { class: 'dot', title: `${failed().length} à revoir` }),
+      keys(inWindow() ? 'Ctrl N' : 'A'),
+    ),
+    h(
+      'a',
+      { class: 'nav first', href: '#/bibliotheque', 'aria-current': ['bibliotheque', 'reel'].includes(screen) && !ui.theme && 'page', onclick: showAll, 'data-id': 'library' },
+      icon('library'),
+      h('span', { class: 'grow' }, 'Bibliothèque'),
+      source.state.entries.length > 0 && h('small', {}, source.state.entries.length),
+    ),
     themes.length > 0 && h('h2', {}, 'Vues'),
     themes.map((theme) =>
-      h(
-        'button',
-        { class: 'nav', type: 'button', 'aria-pressed': String(ui.theme === theme), onclick: () => showTheme(theme) },
-        icon('filter'),
-        VIEWS[theme],
-      ),
+      h('button', { class: 'nav', type: 'button', 'data-id': `theme-${theme}`, 'aria-pressed': String(ui.theme === theme), onclick: () => showTheme(theme) }, icon('filter'), VIEWS[theme]),
     ),
     source.state.setup &&
       h('a', { class: 'nav device', href: '#/appareils', 'aria-current': screen === 'appareils' && 'page' }, icon('phone'), h('span', { class: 'grow' }, phones().length ? 'Appareils' : 'Relier un appareil'), phones().length > 0 && h('small', {}, phones().length)),
-    h(
-      'div',
-      { class: 'status', role: 'status' },
-      icon('laptop'),
-      h('span', {}, laptopStatus(), inProgress().length > 0 && [h('br'), `${plural(inProgress().length, 'envoi')} en cours`]),
-    ),
+    h('div', { class: 'status', role: 'status' }, icon('laptop'), h('span', {}, laptopStatus())),
   );
 };
 
-const tabs = (screen) => {
-  const tab = (name, label, picture) =>
-    h('a', { href: `#/${name}`, 'aria-label': label, 'aria-current': isCurrent(screen, name) && 'page' }, isCurrent(screen, name) && h('span', { class: 'marker' }), icon(picture, 21));
-  return h(
-    'nav',
-    { class: 'tabs', 'aria-label': 'Navigation' },
-    h('div', {}, tab('bibliotheque', 'Bibliothèque', 'library'), tab('inspirations', 'Inspirations', 'grid'), tab('envois', 'Envois', 'send')),
-    tab('recherche', 'Rechercher', 'search'),
+// Le téléphone n'a qu'un écran : la recherche et l'ajout flottent en bas, sous le pouce.
+const dock = () =>
+  h(
+    'div',
+    { class: 'dock' },
+    h('a', { class: 'find', href: '#/recherche', onclick: (event) => (event.preventDefault(), openFinder()) }, icon('search', 19), 'Décris ce dont tu te souviens'),
+    h('button', { class: 'plus', type: 'button', 'aria-label': 'Ajouter un lien', onclick: () => showAdder({ typing: true }) }, icon('plus', 20)),
   );
-};
 
 const panel = (title, actions, ...content) =>
   h('div', { class: 'panel' }, h('header', { class: 'head' }, h('h1', {}, title), actions), content);
@@ -393,7 +417,7 @@ const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
   if (kind === 'laptop') {
-    return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
+    return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('button', { class: 'pill primary', type: 'button', onclick: () => showAdder({ typing: true }) }, 'Ajouter un lien'));
   }
   if (source.state.receiving) return empty('Réception en cours', 'Les fiches arrivent de ton PC.');
   return empty(
@@ -403,7 +427,7 @@ const emptyLibrary = () => {
   );
 };
 
-// Un champ et son bouton, d'un seul tenant : ajouter un lien, connecter un appareil.
+// Un champ et son bouton, d'un seul tenant.
 const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmit, oninput }) => {
   const button = h('button', { class: 'pill primary', type: 'submit', disabled: !value }, action);
   const input = h('input', {
@@ -496,33 +520,70 @@ const row = (entry, current) =>
     quick({ entry }, ['claude', 'image', 'link']),
   );
 
+const tile = (entry, current) =>
+  h(
+    'div',
+    { class: itemClass(entry), 'data-entry': entry.id, 'data-move': `tile-${entry.id}` },
+    h(
+      'a',
+      { class: 'tile', href: entryLink(entry), 'aria-current': entry.id === current && 'true', 'data-id': entry.id, draggable: 'false' },
+      thumbnail(entry, 24),
+      h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? '')),
+    ),
+    quick({ entry }, ['image', 'claude']),
+  );
+
+const usefulFilters = () => Object.keys(FILTERS).filter((name) => ui.filter === name || source.state.entries.some(FILTERS[name]));
+
+// Sur le PC, les filtres sont la ligne du haut.
+const kinds = () => {
+  const kind = (name) =>
+    h('button', { class: 'kind', type: 'button', 'data-id': `kind-${name}`, 'aria-pressed': String(ui.filter === name), onclick: () => ui.filter !== name && refine({ filter: name }) }, name ?? 'Tout');
+  return strip('kinds', { role: 'group', 'aria-label': 'Filtrer' }, [kind(null), usefulFilters().map(kind)]);
+};
+
 const filterMenu = () => {
-  const option = (label, active, choose) =>
-    h('button', { class: 'nav', type: 'button', 'aria-pressed': String(active), onclick: choose }, icon('check'), label);
-  const choose = (change) => () => refine(change);
+  const option = (label, filter) =>
+    h('button', { class: 'nav', type: 'button', 'aria-pressed': String(ui.filter === filter), onclick: () => refine({ filter }) }, icon('check'), label);
   return h(
     'details',
     { class: 'menu' },
-    h('summary', { class: `pill ${ui.filter || (compact.matches && ui.theme) ? 'on' : ''}` }, icon('filter'), ui.filter ?? 'Filtrer'),
-    h(
-      'div',
-      {},
-      option('Tout', !ui.filter && !ui.theme, choose({ filter: null, theme: null })),
-      Object.keys(FILTERS)
-        .filter((name) => ui.filter === name || source.state.entries.some(FILTERS[name]))
-        .map((name) => option(name, ui.filter === name, choose({ filter: ui.filter === name ? null : name }))),
-      compact.matches && h('hr', {}),
-      compact.matches &&
-        Object.entries(VIEWS).map(([theme, label]) => option(label, ui.theme === theme, choose({ theme: ui.theme === theme ? null : theme }))),
-    ),
+    h('summary', { class: `round ${ui.filter ? 'on' : ''}`, 'aria-label': ui.filter ? `Filtrer : ${ui.filter}` : 'Filtrer' }, icon('filter')),
+    h('div', {}, option('Tout', null), usefulFilters().map((name) => option(name, ui.filter === name ? null : name))),
   );
+};
+
+const themeChips = () => {
+  const themes = knownThemes();
+  if (!themes.length && !ui.theme) return null;
+  const chip = (theme, label) =>
+    h('button', { class: 'chip', type: 'button', 'data-id': label, 'aria-pressed': String(ui.theme === theme), onclick: () => refine({ theme }) }, label);
+  return h('div', { class: 'themes' }, strip('themes', { role: 'group', 'aria-label': 'Thème' }, [chip(null, 'Tout'), themes.map((theme) => chip(theme, VIEWS[theme]))]));
+};
+
+const showView = (view) => {
+  if (ui.view === view) return;
+  saveView(view);
+  // La première fiche s'affiche sans être choisie. La grille la perdrait.
+  const card = document.querySelector('.split > .card');
+  if (card && !compact.matches && route().name !== 'reel') history.replaceState(null, '', entryLink({ id: card.dataset.entry }));
+  refine({ view });
+};
+const viewSwitch = () => {
+  const [other, label] = ui.view === 'grid' ? ['list', 'Afficher en liste'] : ['grid', 'Afficher en grille'];
+  return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: label, onclick: () => showView(other) }, icon(other));
 };
 
 const library = (selected) => {
   const entries = visibleEntries();
-  const current = entries.find(({ id }) => id === selected) ?? source.state.entries.find(({ id }) => id === selected) ?? entries[0];
-  const groups = Map.groupBy(entries, (entry) => dayGroup(entry.added_at));
+  const isGrid = ui.view === 'grid';
+  const chosen = entries.find(({ id }) => id === selected) ?? source.state.entries.find(({ id }) => id === selected);
+  // La grille prend toute la place tant qu'aucune fiche n'est ouverte.
+  const opened = compact.matches ? null : (chosen ?? (isGrid ? null : entries[0]));
   const summary = sendSummary();
+  const { unreadable } = source.state;
+  const rows = () =>
+    [...Map.groupBy(entries, (entry) => dayGroup(entry.added_at))].map(([name, group]) => [h('h2', { class: 'day', 'data-move': name }, name), group.map((entry) => row(entry, opened?.id))]);
   const list = h(
     'section',
     { class: 'scroll list', 'aria-label': 'Fiches', 'data-scroll': 'list' },
@@ -530,20 +591,18 @@ const library = (selected) => {
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     modelNotice(),
     source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/appareils' }, icon('phone'), h('span', {}, 'Relier un appareil')),
-    summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
-    [...groups].map(([name, rows]) => [h('h2', { class: 'day', 'data-move': name }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
+    unreadable > 0 && h('p', { class: 'banner' }, h('span', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`)),
+    summary && h('button', { class: 'banner only-phone', type: 'button', onclick: () => showAdder() }, inProgress().length ? progress(0.6) : h('i', { class: 'dot' }), h('span', { class: 'grow' }, summary), icon('forward', 13)),
+    isGrid ? entries.length > 0 && h('div', { class: 'tiles' }, entries.map((entry) => tile(entry, opened?.id))) : rows(),
     !source.state.entries.length && emptyLibrary(),
     source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ce filtre.'),
   );
-  return panel(
-    ui.theme ? VIEWS[ui.theme] : 'Bibliothèque',
-    [
-      source.state.entries.length > 0 && filterMenu(),
-      h('button', { class: 'pill only-pc', type: 'button', onclick: openFinder }, icon('search'), 'Rechercher'),
-      h('a', { class: 'round only-phone', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien' }, icon('plus')),
-    ],
-    current && !compact.matches ? h('div', { class: 'split' }, list, card(current)) : list,
-  );
+  const content = opened ? h('div', { class: 'split' }, list, card(opened, isGrid && closeCard())) : list;
+  const hasEntries = source.state.entries.length > 0;
+  if (compact.matches) return panel('Bibliothèque', hasEntries && [viewSwitch(), filterMenu()], themeChips(), content);
+  const title = ui.theme ? VIEWS[ui.theme] : 'Bibliothèque';
+  if (!hasEntries) return panel(title, null, content);
+  return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), viewSwitch()), content);
 };
 
 /* Fiche */
@@ -703,15 +762,18 @@ const byline = (entry) => {
   return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`);
 };
 
-const card = (entry) => {
+const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', onclick: (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('cross', 13));
+
+const card = (entry, close = null) => {
   const link = webLink(entry.url);
   const names = headings(entry);
-  const doing = h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link']));
+  const doing = h('div', { class: 'doing only-pc' }, mainButton(), moreButton());
   const images = pack(source, entry, doing, () => pending && !isBusy() && render());
   if (images) doing.append(images);
   return h(
     'article',
     { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
+    close,
     h(
       'div',
       { class: 'lead' },
@@ -794,14 +856,29 @@ const view = (entry, media) => {
     if (event.key === 'ArrowLeft') show(-1);
     if (event.key === 'ArrowRight') show(1);
   });
+  const cover = document.querySelector(`.shell:not(.leaving) [data-entry="${CSS.escape(entry.id)}"] .cover img.thumb`);
   dialog.addEventListener('close', () => {
     viewing = null;
-    dialog.remove();
+    dialog.querySelector('video')?.pause();
+    shrink(dialog, cover);
   });
   viewing = entry;
   document.body.append(dialog);
   show(0);
   dialog.showModal();
+  const image = stage.querySelector('img');
+  if (image) {
+    // Sa taille n'est connue qu'une fois lue.
+    dialog.style.opacity = 0;
+    image.decode().catch(() => {}).then(() => {
+      dialog.style.opacity = '';
+      if (dialog.open) enlarge(dialog, cover);
+    });
+  } else {
+    const video = stage.querySelector('video');
+    if (cover?.src) video.poster = cover.src;
+    enlarge(dialog, cover);
+  }
 };
 
 /* Recherche */
@@ -827,7 +904,7 @@ const suggestions = () => {
 // Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
 // demande sert si le champ n'était pas encore prêt à la première.
 const startTyping = (input) => {
-  input.focus();
+  input.focus({ preventScroll: true });
   input.select();
   if (!android) return;
   android.showKeyboard();
@@ -835,7 +912,7 @@ const startTyping = (input) => {
 };
 
 const closeFinder = (event) => {
-  if (!openedFromTab) return;
+  if (!openedFromHome) return;
   event.preventDefault();
   history.back();
 };
@@ -845,9 +922,13 @@ const finder = () => {
   const count = h('p', { class: 'sr', role: 'status' });
   const show = () => {
     const found = search(currentIndex(), ui.query, 20);
-    count.textContent = ui.query.trim() ? plural(found.length, 'résultat') : '';
+    const asked = ui.query.trim();
+    const shown = asked ? found : source.state.entries.slice(0, 8).map((entry) => ({ entry }));
+    count.textContent = asked ? plural(found.length, 'résultat') : '';
+    tries.hidden = Boolean(asked);
     results.replaceChildren(
-      ...found.map(({ entry, match, why }) =>
+      ...(!asked && shown.length ? [h('h2', {}, 'Dernières fiches')] : []),
+      ...shown.map(({ entry, match, why }) =>
         h(
           'a',
           { class: 'result', href: entryLink(entry), 'data-entry': entry.id, draggable: 'false' },
@@ -856,8 +937,8 @@ const finder = () => {
             'span',
             {},
             h('strong', {}, entry.title),
-            h('span', { class: 'extract' }, marked(excerpt(match.text, ui.query), ui.query)),
-            h('span', { class: 'why' }, reason({ match, why })),
+            match && h('span', { class: 'extract' }, marked(excerpt(match.text, ui.query), ui.query)),
+            h('span', { class: match ? 'why' : 'meta' }, match ? reason({ match, why }) : joined(themeTag(entry), length(entry.duration_secs) || author(entry), day.format(entry.added_at * 1000))),
           ),
         ),
       ),
@@ -883,44 +964,40 @@ const finder = () => {
       if (event.key === 'Enter') input.blur();
     },
   });
+  const terms = suggestions();
+  const tries = h(
+    'div',
+    { class: 'suggested' },
+    terms.length > 0 &&
+      strip(
+        'suggestions',
+        {},
+        terms.map((term) =>
+          h(
+            'button',
+            {
+              class: 'pill',
+              type: 'button',
+              onclick: () => {
+                ui.query = term;
+                input.value = term;
+                show();
+              },
+            },
+            term,
+          ),
+        ),
+      ),
+  );
   show();
   refreshResults = show;
+  // Le champ reste en bas, à sa place dans la bibliothèque, et toujours au-dessus du clavier.
   return h(
     'div',
-    { class: 'panel' },
-    h(
-      'div',
-      { class: 'scroll', 'data-scroll': 'search' },
-      h(
-        'div',
-        { class: 'finder' },
-        h(
-          'div',
-          { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
-          count,
-          results,
-        ),
-        suggestions().length > 0 &&
-          strip('suggestions', {}, [
-            ...suggestions().map((term) =>
-              h(
-                'button',
-                {
-                  class: 'pill',
-                  type: 'button',
-                  onclick: () => {
-                    ui.query = term;
-                    input.value = term;
-                    show();
-                  },
-                },
-                term,
-              ),
-            ),
-          ]),
-      ),
-    ),
+    { class: 'panel finding' },
+    h('div', { class: 'scroll', 'data-scroll': 'search' }, count, results),
+    tries,
+    h('div', { class: 'ask' }, icon('search', 19), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
   );
 };
 
@@ -941,10 +1018,10 @@ const seekTools = () => ({
 });
 
 const openFinder = () => {
+  adding?.close();
   if (compact.matches) {
     location.hash = '#/recherche';
     showRoute();
-    document.getElementById('query')?.select();
     return;
   }
   if (seeking) return;
@@ -961,7 +1038,7 @@ const openFinder = () => {
     // L'image de l'aperçu rejoint la fiche, une fois son adresse connue.
     await source.thumbnail(entry);
     const cover = document.querySelector('.card .cover img.thumb');
-    if (start && cover) fly(start, cover, document.body, OPENING_ENTRY);
+    if (start && cover) fly(start, cover);
   };
   const run = (id, entry, options) => {
     if (id === 'note') seeking?.close(true);
@@ -985,178 +1062,41 @@ const aloneFinder = () => {
   return seeking.box;
 };
 
-/* Inspirations */
-
-const inspirations = () => {
-  const inspiring = source.state.entries.filter((entry) => INSPIRING.includes(entry.theme) && entry.has_thumbnail && kindOf(entry) !== 'profile');
-  const categories = ['Tout', ...INSPIRING.filter((theme) => inspiring.some((entry) => entry.theme === theme))];
-  if (!categories.includes(ui.category)) ui.category = 'Tout';
-  const shown = inspiring.filter((entry) => ui.category === 'Tout' || entry.theme === ui.category);
-  if (ui.oldest) shown.reverse();
-  const choose = (change) => () => refine(change);
-  return panel(
-    'Inspirations',
-    inspiring.length > 1 && h('button', { class: 'pill', type: 'button', onclick: choose({ oldest: !ui.oldest }) }, icon('clock'), ui.oldest ? 'Plus anciennes' : 'Plus récentes'),
-    h(
-      'div',
-      { class: 'scroll', 'data-scroll': 'board' },
-      inspiring.length
-        ? h(
-            'div',
-            { class: 'board' },
-            strip(
-              'categories',
-              { role: 'group', 'aria-label': "Type d'écran", 'data-move': 'chips' },
-              categories.map((category) =>
-                h('button', { class: 'chip', type: 'button', 'data-id': category, 'aria-pressed': String(category === ui.category), onclick: choose({ category }) }, category),
-              ),
-            ),
-            h(
-              'div',
-              { class: 'tiles' },
-              shown.map((entry) =>
-                h(
-                  'div',
-                  { class: itemClass(entry), 'data-entry': entry.id, 'data-move': entry.id },
-                  h('a', { class: 'tile', href: entryLink(entry), 'data-id': entry.id, draggable: 'false' }, thumbnail(entry), h('span', {}, h('strong', {}, entry.title), h('span', { class: 'meta' }, entry.visual ?? entry.summary ?? ''))),
-                  quick({ entry }, ['image', 'claude']),
-                ),
-              ),
-            ),
-          )
-        : empty("Pas encore d'inspiration", 'Les fiches qui montrent un dashboard, une liste ou une interface apparaîtront ici.'),
-    ),
-  );
-};
-
 /* Envois */
-
-const CAPTURE_FAILURES = {
-  web_private_target_refused: "Cette adresse n'est pas publique.",
-  web_not_a_page: 'Cette adresse mène à un fichier, pas à une page web.',
-  web_dns_resolution_failed: 'Le site est introuvable.',
-  web_navigation_failed: "Le site n'a pas donné la page.",
-};
-// Le PC envoie déjà une phrase en français quand il connaît la cause.
-const failureText = ({ error }) => {
-  const message = error?.message ?? '';
-  if (/^(Ce|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
-  if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
-  if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
-  if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
-  return "La capture n'a pas abouti.";
-};
 
 const entryOf = (send) =>
   source.state.entries.find((entry) => entry.id === send.entry_id || (send.capture_id && entry.capture_id === send.capture_id));
 
-const retryButton = (send) => {
-  const button = h(
-    'button',
+const showAdder = ({ typing = false } = {}) => {
+  if (adding) return;
+  seeking?.close?.(true);
+  document.querySelector('.viewer[open]')?.close();
+  const isPhone = compact.matches;
+  adding = openAdder(
     {
-      class: 'pill retry',
-      type: 'button',
-      onclick: async () => {
-        button.disabled = true;
-        await source.retry(send).catch((error) => {
-          button.disabled = false;
-          button.title = error.message;
-        });
+      sends: () => source.state.sends,
+      entryOf,
+      thumbnail,
+      send: (link) => source.send(link),
+      retry: (send) => source.retry(send),
+      forget: (send) => source.forget(send),
+      open: (entry) => {
+        if (isPhone) location.replace(entryLink(entry));
+        else location.hash = entryLink(entry);
+        showRoute();
       },
     },
-    icon('retry', 13),
-    h('span', {}, 'Relancer'),
-  );
-  return button;
-};
-
-// « exemple.fr/page » est complété ; un texte sans adresse est refusé.
-const typedLink = (text) => (/\s/.test(text) ? null : /^https?:/i.test(text) ? webLink(text) : /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(text) ? webLink(`https://${text}`) : null);
-
-const adder = () => {
-  const output = h('output', { class: 'failed', for: 'link' }, ui.linkError);
-  const refuse = (message) => {
-    ui.linkError = message;
-    output.textContent = message;
-  };
-  const submit = async (input) => {
-    refuse('');
-    const link = typedLink(input.value.trim());
-    if (!link) {
-      refuse('Colle une adresse web, par exemple https://exemple.fr/article.');
-      return;
-    }
-    try {
-      await source.send(link);
-      input.value = '';
-      ui.link = '';
-      // Le nouvel Envoi s'affiche dès que le champ n'est plus en cours de saisie.
-      input.blur();
-    } catch (error) {
-      refuse(error.message);
-    }
-  };
-  return h(
-    'div',
-    { class: 'adder' },
-    entryBar({
-      id: 'link',
-      label: 'Ajouter un lien',
-      placeholder: compact.matches ? 'Colle un lien' : 'Colle un lien : reel, article, page web',
-      picture: 'link',
-      action: 'Ajouter',
-      value: ui.link,
-      onsubmit: submit,
-      oninput: (value) => {
-        ui.link = value;
-        refuse('');
+    {
+      isPhone,
+      typing,
+      draft: ui.link,
+      button: () => document.querySelector('.shell:not(.leaving) .dock .plus'),
+      closed: (draft) => {
+        ui.link = draft;
+        adding = null;
+        setTimeout(() => pending && !isBusy() && update());
       },
-    }),
-    output,
-  );
-};
-
-const sendRow = (send) => {
-  const entry = entryOf(send);
-  const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
-  const [label, share] = SEND_STATES[send.state] ?? ['État inconnu', 0];
-  const isFailed = send.state === 'failed';
-  const isDone = send.state === 'done';
-  const picture = isDone ? (entry ? thumbnail(entry) : h('span', { class: 'thumb missing' }, icon('check'))) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : progress(share));
-  const detail = isFailed ? failureText(send) : isDone ? (entry ? author(entry) : 'Fiche retirée ou pas encore reçue') : label;
-  const content = [picture, h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, detail)), h('time', {}, moment(send.sent_at))];
-  const id = send.id ?? send.job_id;
-  const opens = isDone && entry;
-  return h(
-    'li',
-    { class: `${isFailed ? 'failed' : ''} ${opens ? itemClass(entry) : 'item'}`, 'data-send': id, 'data-entry': opens && entry.id },
-    opens
-      ? [h('a', { class: 'row', href: entryLink(entry), 'data-id': id, draggable: 'false' }, content), quick({ entry }, ['claude', 'image', 'link'])]
-      : h('div', { class: 'row', tabindex: 0, 'data-id': id }, content, isFailed && send.url && [h('span', { class: 'inline' }, roundButtons({ send }, ['open', 'link'])), retryButton(send)]),
-  );
-};
-
-const sends = () => {
-  const { sends: list, unreadable } = source.state;
-  const groups = Map.groupBy(list, ({ state }) => (state === 'failed' ? 'Pas ajoutés' : state === 'done' ? 'Ajoutés' : 'En cours'));
-  return panel(
-    'Envois',
-    null,
-    h(
-      'div',
-      { class: 'scroll', 'data-scroll': 'sends' },
-      h(
-        'div',
-        { class: 'sends' },
-        adder(),
-        modelNotice(),
-        unreadable > 0 && h('p', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
-        ['En cours', 'Pas ajoutés', 'Ajoutés']
-          .filter((name) => groups.has(name))
-          .map((name) => h('section', {}, h('h2', {}, name, h('small', {}, groups.get(name).length)), h('ul', {}, groups.get(name).map(sendRow)))),
-        !list.length && empty("Aucun envoi pour l'instant", 'Colle un lien ici, ou partage depuis ton téléphone : un reel, une page web, un PDF ou un texte.'),
-      ),
-    ),
+    },
   );
 };
 
@@ -1208,6 +1148,12 @@ let inviteError = '';
 const phoneName = (name) => name.replace(/^appareil-(\d+)$/, 'Appareil $1').replace(/^./, (first) => first.toUpperCase());
 const sentence = (text) => `${text.replace(/^./, (first) => first.toUpperCase()).replace(/\.$/, '')}.`;
 
+const showInvitation = (next) => {
+  invitation = next;
+  const [button, code] = ['.inviter > .pill', '.invitation .code'];
+  morph(render, next ? { from: button, to: code } : { from: code, to: button });
+};
+
 const invited = () =>
   h(
     'section',
@@ -1239,7 +1185,7 @@ const invited = () =>
           icon('link', 13),
           'Copier le lien',
         ),
-        h('button', { class: 'pill', type: 'button', onclick: () => ((invitation = null), render()) }, 'Terminé'),
+        h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé'),
       ),
       h('p', { class: 'muted' }, 'Ce code ouvre ta bibliothèque à qui le scanne. Ne le partage pas.'),
     ),
@@ -1255,15 +1201,17 @@ const inviter = () => {
     const typed = Object.fromEntries([...new FormData(event.target)].map(([name, value]) => [name, value.trim() || null]));
     output.textContent = '';
     button.disabled = true;
+    button.ariaBusy = 'true';
     button.textContent = 'Un instant…';
     try {
-      invitation = await source.invite(typed);
+      const received = await source.invite(typed);
       inviteError = '';
-      render();
+      showInvitation(received);
     } catch (error) {
       inviteError = sentence(error.message);
       output.textContent = inviteError;
       button.disabled = false;
+      button.ariaBusy = null;
       button.textContent = 'Afficher le QR code';
     }
   };
@@ -1311,7 +1259,7 @@ const phoneRow = (name) => {
 
 const phonesScreen = () =>
   panel(
-    'Appareils',
+    [compact.matches && h('a', { class: 'round', href: '#/bibliotheque', 'aria-label': 'Retour' }, icon('back')), 'Appareils'],
     null,
     h(
       'div',
@@ -1422,16 +1370,13 @@ const SCREENS = {
   reel: (id) => (compact.matches ? detail(id) : library(id)),
   recherche: finder,
   'recherche-rapide': aloneFinder,
-  inspirations,
-  envois: sends,
   appareils: phonesScreen,
   appairer: pairScreen,
   partage: shareSheet,
   'partage-lecture': () => empty('Lecture du fichier…', 'Mnésie le copie sur cet appareil.'),
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
-const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
-const TABS = ['bibliotheque', 'inspirations', 'envois'];
+const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appareils', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
 const scrolls = new Map();
 let shown = '';
 
@@ -1442,22 +1387,26 @@ const place = () => {
 };
 
 // Rend le mouvement qui mène d'un écran à l'autre, ou `null`.
-const motionTo = (screen, leaving) => {
+const motionTo = (screen, leaving, id) => {
   const before = shown.split('/')[0];
   if (!leaving || !compact.matches || !wantsMotion() || before === screen) return null;
-  if (screen === 'recherche' && TABS.includes(before)) return openSearch;
-  if (before === 'recherche' && TABS.includes(screen)) return closeSearch;
-  if (!TABS.includes(before) || !TABS.includes(screen)) return null;
-  const marker = markerOf(leaving);
-  return (from, to, _, steps) => slide(from, to, Math.sign(TABS.indexOf(screen) - TABS.indexOf(before)), marker, steps);
+  if (screen === 'recherche' && before === 'bibliotheque') return openSearch;
+  if (before === 'recherche' && screen === 'bibliotheque') return closeSearch;
+  if (screen === 'reel') return openEntry(id);
+  if (before === 'reel') return closeEntry(shown.slice('reel/'.length));
+  return null;
 };
 
-// Deux adresses demandent un geste plus qu'un écran.
+// Trois adresses demandent un geste plus qu'un écran.
 const takeRequest = () => {
   const { name, id } = route();
   if (name === 'recherche' && !compact.matches) {
     history.replaceState(null, '', '#/bibliotheque');
     return openFinder;
+  }
+  if (name === 'envois') {
+    history.replaceState(null, '', '#/bibliotheque');
+    return () => showAdder({ typing: id === 'ajouter' });
   }
   if (name === 'noter') {
     history.replaceState(null, '', `#/reel/${id}`);
@@ -1483,7 +1432,7 @@ const makeShell = (screen, id) => {
     { class: `shell ${screen === 'recherche-rapide' ? 'alone' : ''}` },
     screen !== 'recherche-rapide' && side(screen),
     h('main', {}, waits ? h('div', { class: 'panel' }, empty(LOADING)) : SCREENS[screen](id), !compact.matches && screen !== 'recherche-rapide' && pickBar()),
-    compact.matches && !PLAIN.has(screen) && tabs(screen),
+    compact.matches && !PLAIN.has(screen) && dock(),
   );
 };
 
@@ -1491,8 +1440,8 @@ const render = () => {
   const request = takeRequest();
   const { screen, id, key } = place();
   const leaving = document.querySelector('.shell:not(.leaving)');
-  const move = motionTo(screen, leaving);
-  const scale = settle();
+  const move = motionTo(screen, leaving, id);
+  settle();
   refreshResults = null;
   leaveMenu();
   closePack();
@@ -1504,65 +1453,37 @@ const render = () => {
   const shell = makeShell(screen, id);
   // L'écran quitté reste dans la page sans en sortir : il perdrait sa position.
   // Une confirmation et une recherche qui s'efface finissent sur l'écran suivant.
-  for (const node of [...document.body.children]) if (!(move && node === leaving) && !node.matches('.toast, .flying, .over')) node.remove();
+  for (const node of [...document.body.children]) if (!(move && node === leaving) && !node.matches('.toast, .flying, .over, .going')) node.remove();
   shell.querySelector('.many')?.classList.add('still');
   document.body.append(shell);
   restoreScrolls(shell);
   if (key !== shown) showPressedChip('auto');
   if (focused) document.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (key !== shown) {
-    shell.querySelector('.row[aria-current]')?.scrollIntoView({ block: 'nearest' });
+    shell.querySelector('.item > [aria-current]')?.scrollIntoView({ block: 'nearest' });
     if (screen === 'recherche') {
-      openedFromTab = move === openSearch || (openedFromTab && shown.startsWith('reel/'));
+      openedFromHome = move === openSearch || (openedFromHome && shown.startsWith('reel/'));
       // Au retour d'une fiche, le clavier cacherait les résultats.
       if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(shell.querySelector('#query'));
     }
-    if (screen === 'envois' && id === 'ajouter') document.getElementById('link').focus();
-  }
-  if (key !== shown) {
-    const before = shown.split('/')[0];
-    if (screen !== 'reel') cameFrom = null;
-    else if (['inspirations', 'envois'].includes(before)) cameFrom = `#/${before}`;
   }
   if (screen === 'recherche-rapide' && key !== shown) seeking.begin();
   shown = key;
   pending = false;
-  move?.(leaving, shell, scale, {
-    covered: () => startTyping(shell.querySelector('#query')),
+  move?.(leaving, shell, {
+    ready: () => startTyping(shell.querySelector('#query')),
     ended: () => pending && !isBusy() && render(),
   });
   request?.();
 };
 
-const canSwipe = () => compact.matches && TABS.includes(place().screen) && !document.querySelector('dialog[open], details[open]');
-
-// La page voisine est dessinée dès que le doigt part de côté. L'adresse ne change que s'il va au bout.
-const swipe = (step) => {
-  settle();
-  const page = document.querySelector('.shell');
-  const name = TABS[TABS.indexOf(place().screen) + step];
-  let neighbor = null;
-  if (name) {
-    keepScrolls();
-    neighbor = makeShell(name, '');
-    document.body.append(neighbor);
-    restoreScrolls(neighbor);
-    showPressedChip('auto', neighbor);
-  }
-  const { move, release } = drag(page, neighbor, step);
-  return {
-    move,
-    release: (speed) => {
-      const turned = release(speed, () => pending && !isBusy() && render());
-      if (!turned) return;
-      shown = `${name}/`;
-      location.hash = `#/${name}`;
-    },
-  };
-};
-
 const showRoute = () => {
-  if (place().key !== shown || route().name === 'noter' || (route().name === 'recherche' && !compact.matches)) render();
+  if (place().key === shown && !['noter', 'envois'].includes(route().name) && !(route().name === 'recherche' && !compact.matches)) return;
+  // Une fiche qui s'ouvre ou se ferme à côté de la grille en change les colonnes.
+  const isGrid = ({ screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);
+  const move = wantsMotion() && isGrid(place()) && isGrid({ screen: shown.split('/')[0] }) && document.querySelector('[data-scroll="list"]') ? rearrange() : null;
+  render();
+  move?.(() => pending && !isBusy() && render());
 };
 
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
@@ -1570,14 +1491,19 @@ const isBusy = () =>
   isMoving() ||
   isMenuOpen() ||
   isPackOpen() ||
-  document.activeElement?.matches('input:not(#link:placeholder-shown), textarea, select') ||
+  document.activeElement?.matches('input, textarea, select') ||
   document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
-  if (!isBusy()) render();
-  else {
+  if (!isBusy()) {
+    const { screen, key } = place();
+    const arrive = wantsMotion() && key === shown && screen === 'bibliotheque' ? rearrange({ arrival: true }) : null;
+    render();
+    arrive?.(() => pending && !isBusy() && update());
+  } else {
     pending = true;
     refreshResults?.();
     seeking?.refresh();
+    adding?.refresh();
   }
 };
 
@@ -1585,17 +1511,17 @@ const update = () => {
 
 /** Montre une autre fiche à droite de la liste, sans redessiner la liste. */
 const follow = (entry, { keep = false } = {}) => {
-  const rows = [...document.querySelectorAll('.split .row')];
-  const next = rows.find((node) => node.dataset.id === entry.id);
-  const before = rows.find((node) => node.hasAttribute('aria-current'));
+  const items = [...document.querySelectorAll('.split .item > a')];
+  const next = items.find((node) => node.dataset.id === entry.id);
+  const before = items.find((node) => node.hasAttribute('aria-current'));
   if (!next || next === before) return;
   history[keep ? 'replaceState' : 'pushState'](null, '', entryLink(entry));
   shown = place().key;
   before?.removeAttribute('aria-current');
   next.setAttribute('aria-current', 'true');
-  if (before) glide(before.parentElement, next.parentElement);
+  if (before?.matches('.row')) glide(before.parentElement, next.parentElement);
   closePack();
-  document.querySelector('.split > .card').replaceWith(card(entry));
+  document.querySelector('.split > .card').replaceWith(card(entry, next.matches('.tile') && closeCard()));
 };
 
 const move = (key) => {
@@ -1621,10 +1547,9 @@ const move = (key) => {
   return true;
 };
 
-const goBack = () => {
+const goBack = (address) => {
   const { id } = route();
-  const from = cameFrom;
-  location.hash = from;
+  location.hash = address;
   showRoute();
   document.querySelector(`.item[data-entry="${CSS.escape(id)}"] > :is(a, .row)`)?.focus();
 };
@@ -1633,12 +1558,23 @@ const escape = () => {
   const menu = document.querySelector('.menu[open]');
   if (menu) menu.open = false;
   else if (closePack()) return;
-  else if (document.activeElement?.matches('#note, #link, select')) {
+  else if (document.activeElement?.matches('#note, select')) {
     document.activeElement.blur();
-    document.querySelector('.row[aria-current]')?.focus({ preventScroll: true });
+    document.querySelector('.item > [aria-current]')?.focus({ preventScroll: true });
   } else if (ui.picked.size) clearPicks();
   else if (route().name === 'recherche') location.hash = '#/bibliotheque';
-  else if (cameFrom) goBack();
+  else if (document.querySelector('.card > .shut')) goBack('#/bibliotheque');
+};
+
+// Dans la fenêtre du PC, l'en-tête sert de barre de titre.
+const listenToFrame = () => {
+  const frame = inWindow() && globalThis.webkit?.messageHandlers?.frame;
+  if (!frame) return;
+  document.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !event.target.closest('.head, .brand') || event.target.closest('a, button, input, summary, .menu')) return;
+    event.preventDefault();
+    frame.postMessage(event.detail === 2 ? 'maximize' : 'move');
+  });
 };
 
 const listenToKeys = () => {
@@ -1651,6 +1587,11 @@ const listenToKeys = () => {
     if (control && key === 'k') {
       event.preventDefault();
       if (!document.querySelector('.alone')) openFinder();
+      return;
+    }
+    if (control && key === 'n' && !event.shiftKey) {
+      event.preventDefault();
+      if (!document.querySelector('.alone')) showAdder({ typing: true });
       return;
     }
     if (document.querySelector('dialog[open]') && !viewing) return;
@@ -1667,6 +1608,11 @@ const listenToKeys = () => {
     if (activeElement?.matches('textarea, select, input') || event.altKey || event.shiftKey) return;
     // Ctrl C garde son sens dès que du texte est sélectionné.
     if (control && (key !== 'c' || String(getSelection()))) return;
+    if (key === 'a' && !control && !event.repeat && !viewing && !document.querySelector('.alone')) {
+      event.preventDefault();
+      showAdder({ typing: true });
+      return;
+    }
     const subject = currentSubject();
     if (event.key === ' ') {
       if (viewing || !subject?.entry || activeElement?.closest('button, summary')) return;
@@ -1679,7 +1625,7 @@ const listenToKeys = () => {
     const action = isAll ? ACTIONS.find((candidate) => candidate.key.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key.toLowerCase() === key);
     if (!action || event.repeat || (viewing && ['note', 'pick', 'pictures'].includes(action.id))) return;
     event.preventDefault();
-    const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (activeElement?.closest('.item') ?? document.querySelector('.shell:not(.leaving) .card'));
+    const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(subject.entry.id)}"]`) ?? activeElement?.closest('.item'));
     act(action.id, subject, { all: isAll, byKey: true, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
@@ -1703,7 +1649,7 @@ const listenToKeys = () => {
     } else if (item.closest('.split')) {
       event.preventDefault();
       follow(entry);
-      item.querySelector('.row').focus({ preventScroll: true });
+      item.querySelector('.row, .tile').focus({ preventScroll: true });
     }
   });
   document.addEventListener('contextmenu', (event) => {
@@ -1718,7 +1664,7 @@ const listenToKeys = () => {
     // La touche Menu n'a pas de position : le menu s'ouvre sous la ligne.
     openMenu(menuItems(subject, node), event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : node);
   });
-  document.addEventListener('focusout', () => setTimeout(() => pending && !isBusy() && render()));
+  document.addEventListener('focusout', () => setTimeout(() => pending && !isBusy() && update()));
 };
 
 const registerWorker = async () => {
@@ -1756,6 +1702,23 @@ const followAndroidBars = () => {
   apply();
 };
 
+// Le clavier rétrécit la page dans Chrome et dans l'app. Ailleurs il la recouvre : `--keyboard`
+// dit alors de combien, et ce qui est en bas remonte d'autant.
+const followKeyboard = () => {
+  const { style, classList } = document.documentElement;
+  const view = window.visualViewport;
+  let tallest = innerHeight;
+  let width = innerWidth;
+  const apply = () => {
+    if (innerWidth !== width) [tallest, width] = [0, innerWidth];
+    tallest = Math.max(tallest, innerHeight);
+    style.setProperty('--keyboard', `${Math.max(0, Math.round(innerHeight - view.height * view.scale - view.offsetTop))}px`);
+    classList.toggle('typing', compact.matches && view.height * view.scale < tallest - 120);
+  };
+  view?.addEventListener('resize', apply);
+  view?.addEventListener('scroll', apply);
+};
+
 const start = async () => {
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
@@ -1776,8 +1739,9 @@ const start = async () => {
     document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
     return;
   }
+  listenToFrame();
   listenToKeys();
-  listenToSwipes(canSwipe, swipe);
+  followKeyboard();
   compact.addEventListener('change', render);
   // La petite fenêtre de recherche garde sa page entre deux ouvertures.
   document.addEventListener('visibilitychange', () => {

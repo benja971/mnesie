@@ -109,9 +109,9 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/scan.js"),
     ),
     (
-        "/swipe.js",
+        "/adder.js",
         "text/javascript; charset=utf-8",
-        include_bytes!("../../app/swipe.js"),
+        include_bytes!("../../app/adder.js"),
     ),
     (
         "/sw.js",
@@ -270,6 +270,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .route("/api/entries/{entry_id}", put(annotate))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
+        .route("/api/sends/{job_id}/{position}", delete(forget_send))
         .route("/api/setup", get(read_setup))
         .route("/api/devices", post(invite))
         .route("/api/devices/{name}", delete(revoke))
@@ -371,7 +372,7 @@ async fn annotate(Path(entry_id): Path<String>, Json(change): Json<AnnotationCha
 
 async fn read_sends(headers: HeaderMap) -> ApiResult {
     let content = blocking(|| {
-        serde_json::to_vec(&json!({"sends": sends::list()?})).context("serializing Sends")
+        serde_json::to_vec(&json!({"sends": sends::shown()?})).context("serializing Sends")
     })
     .await?;
     Ok(cached(&headers, "application/json", content))
@@ -389,6 +390,11 @@ async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
     })
     .await?;
     Ok(StatusCode::ACCEPTED.into_response())
+}
+
+async fn forget_send(Path((job_id, position)): Path<(String, usize)>) -> ApiResult {
+    blocking(move || sends::forget(&job_id, position)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Ce que l'app prépare toute seule, et les appareils reliés.

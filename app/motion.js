@@ -4,17 +4,9 @@
 import { h, icon } from './dom.js';
 
 const SMOOTH = 'cubic-bezier(0.2, 0, 0, 1)';
-const OPENING = 380;
-const CLOSING = 320;
-const SLIDING = 240;
-const SLIDE = 28;
+const OPENING = 460;
 const REARRANGING = 300;
-// Part de l'écran à parcourir, ou vitesse du doigt en px/ms, pour changer de page.
-const TURN = 0.4;
-const FLICK = 0.3;
-const RESISTANCE = 0.2;
 const GLIDING = 140;
-const FLYING = 380;
 const HIDDEN = { opacity: 0 };
 const VISIBLE = { opacity: 1 };
 
@@ -27,32 +19,32 @@ export const wantsMotion = () => !calm.matches;
 const play = (node, from, to, duration, delay = 0) =>
   node.animate([from, to], { duration, delay, easing: SMOOTH, fill: 'both' });
 
-const shift = (x, y = 0) => ({ transform: `translate(${x}px, ${y}px)` });
-const scaleOf = (node) => new DOMMatrix(getComputedStyle(node).transform).a;
-const center = (node) => {
-  const { x, y, width, height } = node.getBoundingClientRect();
-  return { x: x + width / 2, y: y + height / 2, width };
+/** `swell` gonfle, `land` se pose, `fold` se referme. Durées et courbes : `:root` de `app.css`. */
+const timing = (name) => {
+  const [, duration, easing] = /^([\d.]+)ms\s+(.*)$/s.exec(getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim());
+  return { duration: Number(duration), easing };
 };
+const spring = (node, frames, name, options = {}) => node.animate(frames, { ...timing(name), fill: 'backwards', ...options });
 
-/** Termine le mouvement en cours. Rend la taille de la bulle, pour repartir de là. */
+const shift = (x, y = 0) => ({ transform: `translate(${x}px, ${y}px)` });
+
+/** Termine le mouvement en cours. */
 export const settle = () => {
-  if (!current) return null;
-  const { leaving, arriving, added, animations, bloom } = current;
-  const scale = bloom ? scaleOf(bloom) : null;
+  if (!current) return;
+  const { leaving, arriving, added, animations } = current;
   current = null;
   animations.forEach((animation) => animation.cancel());
   [leaving, ...added].forEach((node) => node?.remove());
   arriving?.classList.remove('arriving', 'above');
-  return scale;
 };
 
-const begin = (leaving, arriving, above, added = [], bloom = null) => {
-  if (leaving) leaving.inert = true;
-  leaving?.classList.add('leaving');
+const begin = (leaving, arriving, above, added = []) => {
+  leaving.inert = true;
+  leaving.classList.add('leaving');
   arriving.classList.add('arriving');
   above.classList.add('above');
   document.body.append(...added);
-  const motion = { leaving, arriving, added, animations: [], bloom };
+  const motion = { leaving, arriving, added, animations: [] };
   current = motion;
   return motion;
 };
@@ -68,180 +60,93 @@ const run = (motion, animations, ended) => {
   );
 };
 
-// Une bulle centrée sur le bouton loupe, dessinée huit fois plus grande que lui.
-const makeBloom = () => h('div', { class: 'bloom' }, h('div', {}));
-const AT_BUTTON = 1 / 8;
-const reach = (bloom, width, height) => {
-  const { x, y, width: size } = center(bloom);
-  return (Math.hypot(Math.max(x, width - x), Math.max(y, height - y)) / (size / 2)) * 1.05;
+const place = (node) => {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return { x, y, width, height };
 };
-const size = (scale) => ({ transform: `scale(${scale})` });
+// Tout l'écran de recherche, découpé à la forme du champ. Mesuré depuis le bas : le clavier
+// peut changer la hauteur de la page pendant le mouvement.
+const asField = ({ x, y, width, height }) => {
+  const below = innerHeight - y - height;
+  return `inset(calc(100% - ${below + height}px) ${innerWidth - x - width}px ${below}px ${x}px round ${height / 2}px)`;
+};
 
-/** L'écran de recherche grandit depuis la loupe, qui rejoint le champ. */
-export const openSearch = (leaving, arriving, scale, { covered, ended }) => {
-  const bloom = makeBloom();
-  const lens = leaving.querySelector('.tabs > a .icon');
-  const target = arriving.querySelector('.ask .icon');
-  const flying = h('div', { class: 'lens' }, icon('search', 17));
-  const motion = begin(leaving, arriving, arriving, [bloom, flying], bloom);
-  const from = center(lens);
-  const to = center(target);
-  flying.style.left = `${to.x - to.width / 2}px`;
-  flying.style.top = `${to.y - to.width / 2}px`;
-  lens.style.visibility = 'hidden';
-  target.style.visibility = 'hidden';
-  const grow = play(bloom, size(scale ?? AT_BUTTON), size(reach(bloom, innerWidth, innerHeight)), OPENING);
+/** Sur le téléphone, le champ flottant gonfle jusqu'à remplir l'écran. Il ne quitte jamais sa place. */
+export const openSearch = (leaving, arriving, { ready, ended }) => {
+  const from = place(leaving.querySelector('.dock .find'));
+  const plus = leaving.querySelector('.dock .plus');
+  const button = plus.cloneNode(true);
+  const spot = place(plus);
+  button.classList.add('travelling');
+  Object.assign(button.style, { left: `${spot.x}px`, top: `${spot.y}px` });
+  const motion = begin(leaving, arriving, arriving, [button]);
+  leaving.querySelector('.dock').style.visibility = 'hidden';
+  // Le clavier ne s'ouvre que si le champ est choisi pendant le geste.
+  ready();
+  const page = arriving.querySelector('.finding');
+  const thumbs = [...page.querySelectorAll('.result > .thumb')].filter((node) => node.getBoundingClientRect().top < innerHeight).slice(0, 9).reverse();
   run(
     motion,
     [
-      grow,
-      play(bloom.firstChild, HIDDEN, VISIBLE, OPENING * 0.7, OPENING * 0.1),
-      play(flying, { transform: `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(${from.width / to.width})` }, { transform: 'none' }, OPENING),
-      play(arriving.querySelector('.finder'), HIDDEN, VISIBLE, OPENING * 0.5, OPENING * 0.4),
-      ...[...arriving.querySelectorAll('.results, .chips')].map((node) => play(node, shift(0, 20), shift(0), OPENING * 0.6, OPENING * 0.4)),
-    ],
-    () => {
-      target.style.visibility = '';
-      ended();
-    },
-  );
-  // Le clavier attend que la bulle couvre l'écran : il change la hauteur de la page.
-  setTimeout(() => current === motion && covered(), OPENING * 0.65);
-};
-
-// Fermer le clavier agrandit la page : la bulle doit viser le bouton à sa place définitive.
-const keyboardClosed = () =>
-  innerHeight > screen.height * 0.8
-    ? Promise.resolve()
-    : new Promise((resolve) => {
-        const timer = setTimeout(resolve, 250);
-        window.addEventListener('resize', () => (clearTimeout(timer), resolve()), { once: true });
-      });
-
-/** L'écran de recherche rentre dans la loupe. */
-export const closeSearch = async (leaving, arriving, scale, { ended }) => {
-  const bloom = makeBloom();
-  const lens = h('div', { class: 'bloom-lens' }, icon('search', 21));
-  const motion = begin(leaving, arriving, leaving, [bloom, lens], bloom);
-  const open = scale ?? reach(bloom, screen.width, screen.height);
-  bloom.style.transform = `scale(${open})`;
-  const fade = play(leaving, VISIBLE, HIDDEN, CLOSING * 0.35);
-  motion.animations = [fade];
-  await keyboardClosed();
-  if (current !== motion) return;
-  run(
-    motion,
-    [
-      fade,
-      play(bloom, size(open), size(AT_BUTTON), CLOSING),
-      play(bloom.firstChild, VISIBLE, HIDDEN, CLOSING * 0.6),
-      play(lens, HIDDEN, VISIBLE, CLOSING * 0.5, CLOSING * 0.2),
+      page.animate(
+        [
+          { clipPath: asField(from), easing: 'cubic-bezier(0.3, 0, 0.5, 1)' },
+          { clipPath: 'inset(46% 0px 0px 0px round 46% 54% 0% 0% / 30% 18% 0% 0%)', offset: 0.36, easing: 'cubic-bezier(0.2, 0, 0.2, 1)' },
+          { clipPath: 'inset(0% 0px 0px 0px round 0% 0% 0% 0% / 0% 0% 0% 0%)' },
+        ],
+        { duration: OPENING },
+      ),
+      spring(page.querySelector('.ask'), [{ marginRight: `${innerWidth - from.x - from.width}px` }, { marginRight: `${from.x}px` }], 'swell'),
+      button.animate([{ transform: 'none' }, { transform: 'translateX(-40px) scale(0)' }], { ...timing('fold'), fill: 'forwards' }),
+      ...thumbs.map((node, rank) => spring(node, [{ scale: 0.2 }, { scale: 1 }], 'land', { delay: 60 + rank * 28 })),
     ],
     ended,
   );
 };
 
-export const markerOf = (shell) => shell.querySelector('.marker')?.getBoundingClientRect().x ?? null;
-
-/** Les pages glissent dans l'ordre de la barre, et l'onglet marqué suit. */
-export const slide = (leaving, arriving, direction, marker, { ended }) => {
-  const motion = begin(leaving, arriving, arriving);
-  leaving.querySelector('.tabs').style.visibility = 'hidden';
-  const mark = arriving.querySelector('.marker');
+/** L'écran de recherche rentre dans son champ, puis le bouton + revient. */
+export const closeSearch = (leaving, arriving, { ended }) => {
+  const motion = begin(leaving, arriving, leaving);
+  const to = place(arriving.querySelector('.dock .find'));
+  const page = leaving.querySelector('.finding');
+  const { duration, easing } = timing('fold');
   run(
     motion,
     [
-      play(leaving.querySelector('main'), { ...VISIBLE, ...shift(0) }, { ...HIDDEN, ...shift(-SLIDE * direction) }, SLIDING * 0.45),
-      play(arriving.querySelector('main'), { ...HIDDEN, ...shift(SLIDE * direction) }, { ...VISIBLE, ...shift(0) }, SLIDING * 0.85, SLIDING * 0.3),
-      play(mark, shift(marker - mark.getBoundingClientRect().x), shift(0), SLIDING * 1.15),
+      page.animate([{ clipPath: 'inset(0px 0px 0px 0px round 0px)' }, { clipPath: asField(to) }], { duration: duration * 1.2, easing, fill: 'forwards' }),
+      play(page, VISIBLE, HIDDEN, 90, duration * 1.2),
+      play(page.querySelector('.ask'), { marginRight: `${to.x}px` }, { marginRight: `${innerWidth - to.x - to.width}px` }, duration * 1.2),
+      spring(arriving.querySelector('.dock .plus'), [{ scale: 0 }, { scale: 1 }], 'land', { delay: duration * 0.7 }),
     ],
     ended,
   );
 };
 
-// Un mouvement arrêté, que le doigt fait avancer : `x` va de `-reach` à `reach`.
-const follow = (node, reach, place) => {
-  const animation = node.animate([shift(place(-reach)), shift(place(reach))], { duration: 2 * reach, fill: 'both' });
-  animation.pause();
-  return { animation, to: (x) => (animation.currentTime = x + reach) };
-};
-
-/**
- * La page suit le doigt, sa voisine à côté d'elle et l'onglet marqué aussi. `step` vaut 1
- * quand la voisine est à droite. Sans voisine, la page résiste. `release` rend `true` si la
- * voisine prend la place.
- */
-export const drag = (page, neighbor, step) => {
-  const width = page.clientWidth;
-  const motion = begin(neighbor, page, page);
-  const nodes = [[page.querySelector('main'), (x) => x]];
-  const mark = page.querySelector('.marker');
-  let gap = 0;
-  if (neighbor) {
-    neighbor.querySelector('.tabs').style.visibility = 'hidden';
-    gap = Math.abs(markerOf(neighbor) - markerOf(page));
-    nodes.push([neighbor.querySelector('main'), (x) => step * width + x], [mark, (x) => (-x / width) * gap]);
-  }
-  const followers = nodes.map(([node, place]) => follow(node, width, place));
-  motion.animations = followers.map(({ animation }) => animation);
-  let offset = 0;
-
-  const move = (x) => {
-    if (current !== motion) return;
-    const isOpening = neighbor && x * step < 0;
-    offset = Math.max(-width, Math.min(width, isOpening ? x : x * RESISTANCE));
-    followers.forEach(({ to }) => to(offset));
-  };
-
-  const release = (speed, ended) => {
-    if (current !== motion) return false;
-    const covered = (-offset * step) / width;
-    const pace = -speed * step;
-    const turns = Boolean(neighbor) && covered > 0 && pace > -FLICK && (covered > TURN || pace > FLICK);
-    const end = turns ? -step * width : 0;
-    const left = Math.abs(end - offset);
-    const duration = wantsMotion() ? Math.min(SLIDING, Math.max(SLIDING / 2, (2 * left) / Math.max(Math.abs(speed), 0.01))) : 0;
-    motion.animations.forEach((animation) => animation.cancel());
-    let next = motion;
-    if (turns) {
-      page.classList.remove('arriving', 'above');
-      page.querySelector('.tabs').style.visibility = 'hidden';
-      neighbor.inert = false;
-      neighbor.classList.remove('leaving');
-      neighbor.querySelector('.tabs').style.visibility = '';
-      nodes[2] = [neighbor.querySelector('.marker'), (x) => (-x / width) * gap - step * gap];
-      next = begin(page, neighbor, neighbor);
-    }
-    run(next, nodes.map(([node, place]) => play(node, shift(place(offset)), shift(place(end)), duration)), ended);
-    return turns;
-  };
-
-  return { move, release };
-};
-
-const LISTS = '[data-scroll="board"], [data-scroll="list"]';
-const looks = () => new Map([...document.querySelectorAll('.chip[data-id]')].map((chip) => [chip.dataset.id, chip]));
+const LIST = '[data-scroll="list"]';
+const looks = () => new Map([...document.querySelectorAll(':is(.chip, .kind, .nav)[data-id]')].map((chip) => [chip.dataset.id, chip]));
 const colors = ({ backgroundColor, color }) => ({ backgroundColor, color });
 
 /**
  * Retient la place de chaque fiche affichée. La fonction rendue s'appelle une fois la liste
  * filtrée ou triée : les fiches gardées glissent, les autres apparaissent ou s'effacent.
  */
-export const rearrange = () => {
-  const list = document.querySelector(LISTS);
+export const rearrange = ({ arrival = false } = {}) => {
+  const list = document.querySelector(LIST);
+  if (!list) return null;
   const area = list.getBoundingClientRect();
   const isSeen = ({ top, bottom }) => bottom > area.top && top < area.bottom;
   const measure = (node) => {
     const box = node.getBoundingClientRect();
-    return { node, box, seen: isSeen(box) };
+    const { font, color } = getComputedStyle(node);
+    return { node, box, seen: isSeen(box), font, color };
   };
   const before = new Map([...list.querySelectorAll('[data-move]')].map((node) => [node.dataset.move, measure(node)]));
-  const chips = new Map([...looks()].map(([id, chip]) => [id, { pressed: chip.ariaPressed, ...colors(getComputedStyle(chip)) }]));
+  const chips = new Map([...looks()].map(([id, chip]) => [id, { pressed: chip.ariaPressed ?? chip.ariaCurrent, ...colors(getComputedStyle(chip)) }]));
   const card = document.querySelector('.split > .card')?.dataset.scroll;
 
   return (ended) => {
     const main = document.querySelector('main');
-    const fresh = [...main.querySelector(LISTS).querySelectorAll('[data-move], .empty')].map(measure);
+    const fresh = [...main.querySelector(LIST).querySelectorAll('[data-move], .empty')].map(measure);
     const animations = [];
     for (const { node, box, seen } of fresh) {
       const old = before.get(node.dataset.move);
@@ -254,7 +159,10 @@ export const rearrange = () => {
       if (!seen) continue;
       if (old?.seen) {
         const [x, y] = [old.box.x - box.x, old.box.y - box.y];
-        if (x || y) animations.push(play(node, shift(x, y), shift(0), REARRANGING));
+        if (x || y) animations.push(arrival ? spring(node, [shift(x, y), shift(0)], 'land') : play(node, shift(x, y), shift(0), REARRANGING));
+      } else if (arrival) {
+        // Ce qui arrive sort du haut de la liste.
+        animations.push(spring(node, [{ transform: `translateY(${-box.height}px) scale(0.7)` }, { transform: 'none' }], 'land'), play(node, HIDDEN, VISIBLE, 160));
       } else {
         animations.push(play(node, { ...HIDDEN, transform: 'scale(0.96)' }, { ...VISIBLE, transform: 'none' }, REARRANGING * 0.7, REARRANGING * 0.15));
       }
@@ -262,20 +170,20 @@ export const rearrange = () => {
     const ghosts = h('div', { class: 'ghosts', 'aria-hidden': 'true' });
     ghosts.inert = true;
     Object.assign(ghosts.style, { left: `${area.x}px`, top: `${area.y}px`, width: `${area.width}px`, height: `${area.height}px` });
-    for (const { node, box, seen } of before.values()) {
+    for (const { node, box, seen, font, color } of before.values()) {
       if (!seen) continue;
-      Object.assign(node.style, { position: 'absolute', margin: 0, left: `${box.x - area.x}px`, top: `${box.y - area.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+      Object.assign(node.style, { position: 'absolute', margin: 0, font, color, left: `${box.x - area.x}px`, top: `${box.y - area.y}px`, width: `${box.width}px`, height: `${box.height}px` });
       ghosts.append(node);
       animations.push(play(node, VISIBLE, HIDDEN, REARRANGING * 0.6));
     }
     main.append(ghosts);
     for (const [id, chip] of looks()) {
       const old = chips.get(id);
-      if (old && old.pressed !== chip.ariaPressed) animations.push(play(chip, colors(old), colors(getComputedStyle(chip)), REARRANGING * 0.7));
+      if (old && old.pressed !== (chip.ariaPressed ?? chip.ariaCurrent)) animations.push(play(chip, colors(old), colors(getComputedStyle(chip)), REARRANGING * 0.7));
     }
     const shownCard = main.querySelector('.split > .card');
     if (card && shownCard && shownCard.dataset.scroll !== card) animations.push(play(shownCard, HIDDEN, VISIBLE, REARRANGING * 0.7));
-    const motion = { leaving: null, arriving: null, added: [ghosts], bloom: null };
+    const motion = { leaving: null, arriving: null, added: [ghosts], animations: [] };
     current = motion;
     run(motion, animations, ended);
   };
@@ -306,7 +214,7 @@ export const glide = (from, to) => {
 };
 
 /** L'image cliquée part se ranger à sa nouvelle place. `layer` : ce qui est au premier plan. */
-export const fly = (from, target, layer = document.body, duration = FLYING) => {
+export const fly = (from, target, layer = document.body) => {
   const start = from instanceof Element ? from.getBoundingClientRect() : from;
   const end = target.getBoundingClientRect();
   if (!wantsMotion() || !start.width || !end.width) return;
@@ -318,5 +226,244 @@ export const fly = (from, target, layer = document.body, duration = FLYING) => {
     image.remove();
     target.style.visibility = '';
   };
-  play(image, { transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${start.width / end.width}, ${start.height / end.height})` }, { transform: 'none' }, duration).finished.then(land, land);
+  spring(image, [{ transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${start.width / end.width}, ${start.height / end.height})` }, { transform: 'none' }], 'land').finished.then(land, land);
+};
+
+const RETURNING = { duration: 240, easing: 'cubic-bezier(0.3, 0, 0.1, 1)', fill: 'forwards' };
+
+/** Un petit rebond, quand quelque chose arrive dans `node`. */
+export const nudge = (node) => {
+  if (node && wantsMotion()) node.animate([{ scale: 1 }, { scale: 0.95, offset: 0.3 }, { scale: 1.07, offset: 0.62 }, { scale: 0.99, offset: 0.85 }, { scale: 1 }], { duration: 460, easing: 'ease-in-out' });
+};
+
+/** Ce qui quitte l'écran descend et s'efface, puis disparaît de la page. */
+export const sink = (node) => {
+  if (!wantsMotion()) {
+    node.remove();
+    return;
+  }
+  node.inert = true;
+  const ended = () => node.remove();
+  node.animate([{ opacity: 1, translate: '0 0', scale: 1 }, { opacity: 0, translate: '0 40px', scale: 0.7 }], RETURNING).finished.then(ended, ended);
+};
+
+const WOBBLE = [
+  { borderRadius: '29px', offset: 0 },
+  { borderRadius: '26px 26px 42% 58% / 26px 26px 34% 22%', offset: 0.2 },
+  { borderRadius: '16px 16px 20% 9% / 16px 16px 12% 24%', offset: 0.45 },
+];
+/** La boîte de recherche : une barre, d'où tout le reste se gonfle. Le champ ne bouge jamais. */
+export const unroll = (dialog) => {
+  if (!wantsMotion()) return;
+  const { height, borderRadius } = getComputedStyle(dialog);
+  spring(dialog, [{ height: '58px' }, { height }], 'swell');
+  dialog.animate([...WOBBLE, { borderRadius, offset: 1 }], { duration: timing('swell').duration, easing: 'ease-out' });
+  [...dialog.querySelectorAll(':is(.option, .sent) > .thumb')].slice(0, 8).forEach((thumb, rank) => spring(thumb, [{ scale: 0.2 }, { scale: 1 }], 'land', { delay: 40 + rank * 32 }));
+  const picture = dialog.querySelector('.preview .picture');
+  if (picture) spring(picture, [{ scale: 0.7 }, { scale: 1 }], 'land', { delay: 70 });
+};
+
+// Où l'image est vraiment dessinée dans son cadre, et ce que le cadre en coupe.
+const drawn = (image, ratio) => {
+  const { x, y, width, height } = image.getBoundingClientRect();
+  const fits = getComputedStyle(image).objectFit === 'contain';
+  const wide = fits ? Math.min(width, height * ratio) : Math.max(width, height * ratio);
+  const tall = wide / ratio;
+  return { x: x + (width - wide) / 2, y: y + (height - tall) / 2, width: wide, height: tall, cutX: Math.max(0, (wide - width) / 2), cutY: Math.max(0, (tall - height) / 2) };
+};
+const viewFrames = (dialog, cover) => {
+  const end = { x: dialog.offsetLeft, y: dialog.offsetTop, width: dialog.offsetWidth, height: dialog.offsetHeight };
+  const start = drawn(cover, end.width / end.height);
+  const scale = start.width / end.width;
+  return [
+    { transformOrigin: '0 0', transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${scale})`, clipPath: `inset(${start.cutY / scale}px ${start.cutX / scale}px round ${8 / scale}px)` },
+    { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0px 0px round 14px)' },
+  ];
+};
+
+/** L'image d'une fiche s'agrandit depuis sa place. */
+export const enlarge = (dialog, cover) => {
+  if (!cover || !wantsMotion()) return;
+  cover.style.visibility = 'hidden';
+  spring(dialog, viewFrames(dialog, cover), 'swell');
+  dialog.animate([HIDDEN, VISIBLE], { duration: 260, pseudoElement: '::backdrop' });
+};
+
+/** Une fenêtre fermée rentre d'où elle vient. La page répond tout de suite. */
+export const retreat = (dialog, frames, ended) => {
+  if (!wantsMotion()) {
+    dialog.remove();
+    ended?.();
+    return;
+  }
+  dialog.getAnimations().forEach((animation) => animation.cancel());
+  dialog.classList.add('going');
+  dialog.inert = true;
+  const done = () => {
+    dialog.remove();
+    ended?.();
+  };
+  dialog.animate(frames(), RETURNING).finished.then(done, done);
+};
+export const shrink = (dialog, cover) => {
+  const back = () => {
+    if (!cover) return;
+    cover.style.visibility = '';
+    nudge(cover.parentElement);
+  };
+  retreat(dialog, () => (cover?.isConnected ? viewFrames(dialog, cover).reverse() : [VISIBLE, HIDDEN]), back);
+};
+
+// Le centre de `button`, vu depuis le coin de `dialog`.
+const originOf = (dialog, button) => {
+  const box = button?.isConnected ? place(button) : null;
+  return box ? `${box.x + box.width / 2 - dialog.offsetLeft}px ${box.y + box.height / 2 - dialog.offsetTop}px` : '50% 100%';
+};
+/** Une forme devient l'autre : le bouton gonfle en QR code, et le QR code y rentre. */
+export const morph = (change, { from, to }) => {
+  const find = (selector) => document.querySelector(`.shell:not(.leaving) ${selector}`);
+  const read = (selector) => {
+    const node = find(selector);
+    if (!node) return null;
+    const { left, top, width, height } = node.getBoundingClientRect();
+    const { backgroundColor, borderRadius } = getComputedStyle(node);
+    // Un rayon plus grand que la forme fausserait le passage de l'une à l'autre.
+    const radius = Math.min(parseFloat(borderRadius) || 0, height / 2);
+    return { node, top, shape: { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, borderRadius: `${radius}px`, backgroundColor } };
+  };
+  const [start, below] = [read(from), read('.phones > :nth-child(2)')];
+  change();
+  const [end, moved] = [read(to), read('.phones > :nth-child(2)')];
+  if (!wantsMotion() || !start || !end) return;
+  const skin = h('div', { class: 'skin', 'aria-hidden': 'true' });
+  end.node.closest('main').append(skin);
+  // En rentrant, elle ne dépasse pas : le bouton arrive juste dessous.
+  const name = parseFloat(end.shape.height) > parseFloat(start.shape.height) ? 'swell' : 'fold';
+  const swelling = spring(skin, [start.shape, end.shape], name, { fill: 'both' });
+  play(end.node, HIDDEN, VISIBLE, 160, timing(name).duration * (name === 'swell' ? 0.4 : 0.8));
+  swelling.finished.then(() => skin.remove(), () => skin.remove());
+  const words = [...find('.phones > :first-child').querySelectorAll(':is(h2, p, .invitation-acts, details)')];
+  words.forEach((node, rank) => {
+    play(node, HIDDEN, VISIBLE, 180, 60 + rank * 40);
+    spring(node, [shift(0, 14), shift(0)], 'land', { delay: 60 + rank * 40 });
+  });
+  if (below && moved && below.top !== moved.top) spring(moved.node, [shift(0, below.top - moved.top), shift(0)], 'land');
+};
+
+/** Une feuille qui gonfle depuis le bouton qui l'ouvre. */
+export const swellFrom = (dialog, button) => {
+  if (!wantsMotion()) return;
+  const transformOrigin = originOf(dialog, button);
+  dialog.animate([{ borderRadius: '60% 40% 50% 50% / 50% 60% 40% 50%' }, { borderRadius: '40px 28px 28px 34px', offset: 0.45 }, { borderRadius: '28px' }], { duration: timing('swell').duration, easing: 'ease-out' });
+  dialog.animate([HIDDEN, VISIBLE], { duration: 90 });
+  spring(dialog, [{ transformOrigin, transform: 'scale(0.2)' }, { transformOrigin, transform: 'none' }], 'swell');
+  if (button) button.style.visibility = 'hidden';
+};
+/** Elle y rentre, et le bouton rebondit. Sans bouton, elle s'efface. */
+export const fold = (dialog, button) => {
+  const show = () => {
+    if (!button) return;
+    button.style.visibility = '';
+    nudge(button);
+  };
+  if (!button) {
+    dialog.remove();
+    return;
+  }
+  button.style.visibility = 'hidden';
+  const transformOrigin = originOf(dialog, button);
+  retreat(dialog, () => [{ transformOrigin, transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.7 }, { transformOrigin, transform: 'scale(0.12)', opacity: 0 }], show);
+};
+
+/** Change le contenu d'une fenêtre : elle se met à sa taille, ce qui reste glisse, ce qui arrive éclot. */
+export const resettle = (dialog, change) => {
+  const read = () => new Map([...dialog.querySelectorAll('[data-move]')].map((node) => [node.dataset.move, { node, top: node.getBoundingClientRect().top, state: node.dataset.state }]));
+  const before = read();
+  const { offsetHeight: height, offsetTop: top } = dialog;
+  change();
+  if (!wantsMotion()) return;
+  const after = read();
+  if (dialog.offsetHeight !== height) spring(dialog, [{ height: `${height}px` }, { height: `${dialog.offsetHeight}px` }], 'land');
+  // Une feuille posée en bas grandit vers le haut : ses lignes bougent avec elle.
+  const moved = dialog.offsetTop - top;
+  for (const [name, { node, top: now, state }] of after) {
+    const old = before.get(name);
+    const image = node.querySelector('.thumb');
+    if (!old) {
+      spring(node, [{ transform: 'translateY(-46px) scale(0.7)' }, { transform: 'none' }], 'land');
+      node.animate([HIDDEN, VISIBLE], { duration: 160 });
+      if (image) spring(image, [{ scale: 0.2 }, { scale: 1 }], 'land', { delay: 120 });
+    } else {
+      const shiftBy = old.top - now + moved;
+      if (Math.abs(shiftBy) > 1) spring(node, [shift(0, shiftBy), shift(0)], 'land');
+      if (old.state !== state && image) spring(image, [{ scale: 0.2 }, { scale: 1 }], 'land');
+    }
+  }
+};
+
+const photo = (from, to, name) => {
+  const ratio = from.naturalWidth / from.naturalHeight || 9 / 16;
+  const [start, end] = [drawn(from, ratio), drawn(to, ratio)];
+  const image = h('img', { class: 'travelling', src: from.currentSrc || from.src, alt: '' });
+  Object.assign(image.style, { left: `${end.x}px`, top: `${end.y}px`, width: `${end.width}px`, height: `${end.height}px` });
+  const cut = (box, scale, node) => `inset(${box.cutY / scale}px ${box.cutX / scale}px round ${parseFloat(getComputedStyle(node).borderRadius) / scale}px)`;
+  const scale = start.width / end.width;
+  const run = () =>
+    spring(
+      image,
+      [
+        { transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${scale})`, clipPath: cut(start, scale, from) },
+        { transform: 'none', clipPath: cut(end, 1, to) },
+      ],
+      name,
+    );
+  return { image, run };
+};
+const pictureOf = (shell, id) => shell.querySelector(`[data-entry="${CSS.escape(id)}"]:not(.card, .deck) img.thumb`);
+const inView = (node) => {
+  const { top, bottom } = node.getBoundingClientRect();
+  return bottom > 0 && top < innerHeight;
+};
+
+// `from` part vers `to` pendant que les écrans se remplacent.
+const travel = (leaving, arriving, from, to, name, others, ended) => {
+  const motion = begin(leaving, arriving, arriving);
+  // Mesurés une fois les deux écrans l'un sur l'autre.
+  const flight = from && to && inView(from) && inView(to) && photo(from, to, name);
+  if (flight) {
+    motion.added.push(flight.image);
+    document.body.append(flight.image);
+  }
+  if (flight) {
+    to.style.visibility = 'hidden';
+    from.style.visibility = 'hidden';
+  }
+  run(motion, [flight?.run(), ...others].filter(Boolean), () => ended());
+  // Un mouvement interrompu rend aussi son image à la page.
+  const show = () => to && (to.style.visibility = '');
+  motion.animations[0]?.finished.then(show, show);
+};
+
+/** Sur le téléphone, la miniature touchée grandit jusqu'en haut de sa fiche. */
+export const openEntry = (id) => (leaving, arriving, { ended }) => {
+  const from = pictureOf(leaving, id);
+  const to = arriving.querySelector('.cover img.thumb');
+  const texts = [...arriving.querySelectorAll('.lead > div:last-child, .card > :not(.lead)')];
+  travel(leaving, arriving, from, to, 'land', [
+    play(leaving, VISIBLE, HIDDEN, 110),
+    play(arriving, HIDDEN, VISIBLE, 140, 60),
+    ...texts.map((node, rank) => spring(node, [shift(0, 56), shift(0)], 'land', { delay: Math.min(rank, 5) * 28 })),
+    ...[...arriving.querySelectorAll('.deck')].map((node) => spring(node, [shift(0, 90), shift(0)], 'land', { delay: 60 })),
+  ], ended);
+};
+
+/** Au retour, l'image se repose sur sa ligne. */
+export const closeEntry = (id) => (leaving, arriving, { ended }) => {
+  const from = leaving.querySelector('.cover img.thumb[src]');
+  const to = pictureOf(arriving, id);
+  travel(leaving, arriving, from, to, 'land', [
+    play(leaving, VISIBLE, HIDDEN, 110),
+    play(arriving, HIDDEN, VISIBLE, 140, 60),
+    ...[...arriving.querySelectorAll('.dock > *')].map((node) => spring(node, [shift(0, 90), shift(0)], 'land')),
+  ], ended);
 };

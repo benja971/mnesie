@@ -1,14 +1,31 @@
-/* Couleurs de `app/app.css`, pour que la barre de titre prolonge l'app. */
-window,
-headerbar {
+/* Couleurs de `app/app.css`, pour l'écran d'attente et les boutons posés sur la page. */
+window {
   background: #090a0b;
   color: #f7f8f8;
 }
 
-headerbar {
-  min-height: 38px;
-  border: 0;
-  box-shadow: none;
+windowcontrols {
+  margin: 14px 14px 0 0;
+}
+
+windowcontrols > button {
+  min-width: 28px;
+  min-height: 28px;
+  margin: 0 0 0 2px;
+  padding: 0;
+  border-radius: 8px;
+  color: #c3c7cf;
+}
+
+windowcontrols > button > image {
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  background: none;
+}
+
+windowcontrols > button:hover {
+  background: #191a1b;
 }
 
 .waiting-title {
