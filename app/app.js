@@ -706,7 +706,7 @@ const byline = (entry) => {
 const card = (entry) => {
   const link = webLink(entry.url);
   const names = headings(entry);
-  const doing = h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link']));
+  const doing = h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['link']));
   const images = pack(source, entry, doing, () => pending && !isBusy() && render());
   if (images) doing.append(images);
   return h(

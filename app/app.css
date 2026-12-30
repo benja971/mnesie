@@ -138,17 +138,20 @@ kbd { font: inherit; }
 .sends .item > .quick { border-radius: 0 7px 7px 0; padding-right: 10px; }
 .main .keys > kbd { border-color: #0000002e; border-bottom-color: #00000052; background: #0000000d; color: inherit; }
 .main { gap: 7px; }
-.doing { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.doing { position: relative; display: flex; align-items: center; gap: 6px; }
 .doing.open { z-index: 5; }
 .doing > :is(.pill, .round) { z-index: 1; }
+/* Les images restent à droite de Copier. Une fiche étroite n'en montre que le nombre. */
+.card { container-type: inline-size; }
+@container (max-width: 379px) { .doing .main .keys { display: none; } }
+@container (max-width: 299px) { .pack:not([aria-expanded='true']) :is(.unit, .icon) { display: none; } }
 /* Le paquet d'images : un fond qui gonfle en bulle, et des images qui en sortent. */
-.pack { --shown: 4; position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; height: 44px; margin: -8px 0; padding: 0 10px 0 calc(22px + var(--shown) * 12px); border: 0; border-radius: 22px; background: none; font-size: 12px; font-weight: 500; white-space: nowrap; }
-.pack.below { margin: 0; }
-.pack.waiting { visibility: hidden; width: 136px; }
+.pack { flex: none; --shown: 4; position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 calc(19px + var(--shown) * 9px); border: 0; border-radius: 14px; background: none; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pack.waiting { visibility: hidden; width: 122px; }
 .pack[aria-expanded='true'] { justify-content: flex-end; }
 .pack .icon { transition: rotate 240ms; }
 .pack[aria-expanded='true'] .icon { rotate: 180deg; }
-.bubble { position: absolute; border: 1px solid var(--line-strong); border-radius: 22px; background: #1c1d1f; }
+.bubble { position: absolute; border: 1px solid var(--line-strong); border-radius: 14px; background: #1c1d1f; }
 .pack:hover ~ .sorting { --fan: 2.2; }
 .sorting { position: absolute; inset: 0; pointer-events: none; }
 .told { position: absolute; left: 0; right: 0; color: #a3a8b1; opacity: 0; transform: translateY(-10px); }
@@ -393,6 +396,10 @@ dialog::backdrop { background: #000c; }
   .primary:disabled:hover { background: var(--line); }
   .row[aria-current]:hover { background: var(--selected); }
 }
+/* Assez large pour que les images à joindre tiennent à côté du bouton Copier. */
+@media (min-width: 1100px) {
+  .split { grid-template-columns: minmax(0, 1fr) minmax(424px, 36%); }
+}
 @media (max-width: 1080px) and (min-width: 821px) {
   .shell { grid-template-columns: 200px minmax(0, 1fr); }
   .split { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -569,8 +576,8 @@ main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); pad
 .scanner { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: #000; }
 @media (prefers-reduced-motion: no-preference) {
   .bubble { transition: all var(--fold); }
-  .open > .bubble { transition: all var(--swell); animation: swell 640ms ease-out; }
-  @keyframes swell { 0% { border-radius: 22px; } 22% { border-radius: 46% 54% 38% 62% / 58% 40% 60% 42%; } 48% { border-radius: 22% 14% 24% 12% / 16% 24% 14% 26%; } 100% { border-radius: 28px; } }
+  .open > .bubble { transition: all var(--swell); animation: wobble 640ms ease-out; }
+  @keyframes wobble { 0% { border-radius: 14px; } 22% { border-radius: 46% 54% 38% 62% / 58% 40% 60% 42%; } 48% { border-radius: 22% 14% 24% 12% / 16% 24% 14% 26%; } 100% { border-radius: 28px; } }
   .told { transition: opacity 140ms, transform 140ms; }
   .open .told { transition: opacity 260ms 200ms, transform 420ms 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   .shot { transition: transform var(--fold), opacity 160ms, scale 180ms; }

@@ -16,7 +16,7 @@ const GAP = 9;
 const PER_ROW = 6;
 const LEFT = { width: 44, height: 78, step: 52, row: 86 };
 // Le paquet fermé en montre quatre, de la hauteur d'une ligne.
-const PACK = { shown: 4, scale: 0.215, x: 19, step: 12 };
+const PACK = { shown: 4, x: 15, step: 9, scale: 0.13 };
 const MARGIN = 12;
 const DEALING = 1000;
 const SENDING = 340;
@@ -144,14 +144,11 @@ export const pack = (source, entry, box, closed) => {
       Object.assign(bubble.style, { left: `${-MARGIN}px`, top: '-9px', width: `${width + 2 * MARGIN}px`, height: `${y + 15}px` });
     };
 
-    // Un paquet passé sous le bouton Copier ne le touche pas.
-    const settle = () => button.classList.toggle('below', button.offsetTop > box.querySelector('.main').offsetHeight / 2 + 4);
-
     const show = (dealt = false) => {
       const count = kept.size;
       const within = nodes.filter((_, index) => kept.has(images[index]));
       const without = nodes.filter((_, index) => !kept.has(images[index]));
-      word.textContent = isOpen ? 'Fermer' : count ? plural(count, 'image') : 'Sans image';
+      word.replaceChildren(...(isOpen ? ['Fermer'] : count ? [String(count), h('span', { class: 'unit' }, count > 1 ? ' images' : ' image')] : ['Sans image']));
       button.setAttribute('aria-label', isOpen ? 'Fermer le choix des images' : `Choisir les images à joindre : ${count ? plural(count, 'image') : 'aucune'}`);
       button.setAttribute('aria-expanded', String(isOpen));
       button.style.setProperty('--shown', Math.min(count, PACK.shown));
@@ -170,7 +167,6 @@ export const pack = (source, entry, box, closed) => {
         node.style.zIndex = '';
       });
       sorting.inert = !isOpen;
-      settle();
       if (isOpen) showBubble(within, without, dealt);
       else showPack(within);
     };
