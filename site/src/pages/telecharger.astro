@@ -11,7 +11,7 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
   return !corner && (x * 7 + y * 13 + x * y * 5 + ((x ^ y) * 3)) % 7 < 3 ? `M${x} ${y}h1v1h-1z` : '';
 }).join('');
 ---
-<Page title="Télécharger · Mnésie" description="Installer Mnésie sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
+<Page title="Télécharger Mnésie pour Linux et Android" description="Installe Mnésie sur un PC sous Linux d’un double clic, puis relie ton téléphone Android ou l’app web avec un QR code. Gratuit, au code ouvert." current="telecharger">
   <section class="get">
     <div class="offer">
       <h1>Installe‑la sur ton PC. Emporte‑la partout.</h1>
@@ -31,10 +31,10 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
         <small>À relier à ton PC</small>
       </div>
     </div>
-    <div class="show" aria-hidden="true">
+    <div class="show">
       <div class="tilt">
-        <div class="window"><img src="/screens/pc.webp" alt="" width="1920" height="1200" fetchpriority="high" /></div>
-        <div class="handset"><img src="/screens/liste.webp" alt="" width="624" height="1350" /></div>
+        <div class="window"><img src="/screens/pc.webp" alt="Mnésie sur un PC : la bibliothèque, et la fiche d’un reel avec son résumé et sa transcription" width="1920" height="1200" fetchpriority="high" /></div>
+        <div class="handset"><img src="/screens/liste.webp" alt="La même bibliothèque dans l’app Android" width="624" height="1350" /></div>
       </div>
     </div>
   </section>
