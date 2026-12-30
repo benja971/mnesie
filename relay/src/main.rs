@@ -23,7 +23,7 @@ use crate::store::{OWNER, Store};
 const DATABASE_THREADS: usize = 8;
 const CLEANUP_INTERVAL: Duration = Duration::from_hours(1);
 
-const USAGE: &str = "usage : scriptor-relay [accounts | erase <compte>]";
+const USAGE: &str = "usage : mnesie-relay [accounts | erase <compte>]";
 
 fn main() -> Result<()> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
@@ -74,7 +74,7 @@ async fn serve() -> Result<()> {
     store.expire().context("effacement des données périmées")?;
     if matches!(config.service.admission, Admission::Closed) && store.accounts()?.is_empty() {
         eprintln!(
-            "personne ne peut utiliser ce relais : règle SCRIPTOR_RELAY_SIGNUP, voir le README"
+            "personne ne peut utiliser ce relais : règle MNESIE_RELAY_SIGNUP, voir le README"
         );
     }
     let listener = TcpListener::bind(&config.listen)

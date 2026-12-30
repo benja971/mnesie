@@ -5,6 +5,7 @@ mod config;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod fake_binary;
+mod former_name;
 mod frames;
 mod language;
 mod local_derive;
@@ -24,8 +25,10 @@ fn main() -> ExitCode {
     let result = match arguments.get(1).and_then(|argument| argument.to_str()) {
         Some("_local-derive") => local_derive::run(arguments.into_iter().skip(1).collect()),
         Some("_remote-derive") => remote_derive::run(arguments.into_iter().skip(1).collect()),
-        Some("--download-model") => model::download(),
-        _ => agent::run(arguments),
+        // Ne lit ni n'écrit rien : inutile de reprendre l'ancienne bibliothèque.
+        Some("--version" | "-V" | "--help" | "-h") => agent::run(arguments),
+        Some("--download-model") => former_name::adopt().and_then(|()| model::download()),
+        _ => former_name::adopt().and_then(|()| agent::run(arguments)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

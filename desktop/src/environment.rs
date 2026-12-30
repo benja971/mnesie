@@ -1,4 +1,4 @@
-//! Variables que le lanceur de Scriptor pose pour lui-même, et qu'un autre programme ne doit
+//! Variables que le lanceur de Mnésie pose pour lui-même, et qu'un autre programme ne doit
 //! pas recevoir.
 
 use std::ffi::OsString;
@@ -12,7 +12,7 @@ const OWN_VARIABLES: [&str; 6] = [
     "GIO_LAUNCH_DESKTOP",
     "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS",
 ];
-/// Début des chemins de l'`AppImage`, que Scriptor est seul à pouvoir suivre.
+/// Début des chemins de l'`AppImage`, que Mnésie est seule à pouvoir suivre.
 const BUNDLE: &str = "/proc/self/fd/";
 
 #[derive(Debug, PartialEq, Eq)]

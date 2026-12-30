@@ -13,11 +13,11 @@ puis le navigateur télécharge un fichier depuis Instagram ou via le proxy du s
 décrit explicitement ce proxy. FastDL expose en plus une offre d'API capable de retourner
 médias et captions.
 
-Cette famille de services valide le routage suivant pour Scriptor : un extracteur spécialisé
+Cette famille de services valide le routage suivant pour Mnésie : un extracteur spécialisé
 doit être essayé avant le rendu de page. Le navigateur reste un fallback pour les pages dont
 le texte n'est pas disponible autrement. Aucun des services propriétaires examinés ne fournit
 toutefois un composant intégrable, inspectable et suffisamment stable pour devenir une
-dépendance de Scriptor.
+dépendance de Mnésie.
 
 Les captions sont le point faible de ces comparaisons. FastDL les annonce dans son API, 4K
 Stogram et Insget les sauvegardent explicitement, mais SnapInsta, Toolzu et le Downloader
@@ -26,7 +26,7 @@ doivent donc être deux assertions de contrat séparées.
 
 ## Synthèse
 
-| Outil | Exécution probable | Médias publics | Caption | Lot | Authentification | État et intérêt pour Scriptor |
+| Outil | Exécution probable | Médias publics | Caption | Lot | Authentification | État et intérêt pour Mnésie |
 |---|---|---|---|---|---|---|
 | SnapInsta | Service serveur, puis lien ou flux de téléchargement | Photos, carrousels, vidéos, Reels, Stories selon les sites qui portent ce nom | Non documentée | Carrousel, capacités de profil variables selon le domaine | Aucune pour le public | Marque et domaine non fiables, aucune API publique |
 | FastDL | Résolution serveur vers les médias Instagram, téléchargement sans stockage annoncé | JPG, MP4, Reels, Stories, carrousels | Oui dans l'API annoncée, non prouvé dans l'UI gratuite | Carrousels multi-vidéos, pas de lot multi-URL documenté | Aucune pour le public | API et MCP annoncés, mais accès sur contact et aucun contrat public |
@@ -222,7 +222,7 @@ donc pas « aucune télémétrie ou publicité »
 Insget constitue une preuve actuelle qu'un client spécialisé peut restituer média et caption
 sans navigateur visible, mais pas une base réutilisable pour un CLI Rust privacy-first.
 
-## Implications pour Scriptor
+## Implications pour Mnésie
 
 1. Détecter la plateforme à partir de l'URL avant toute navigation. Pour Instagram, essayer un
    Provider média spécialisé, puis seulement un rendu de page en fallback explicite.

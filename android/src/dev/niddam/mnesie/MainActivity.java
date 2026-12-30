@@ -1,7 +1,8 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Intent;
@@ -36,6 +37,7 @@ public final class MainActivity extends Activity {
   private final Bridge bridge = new Bridge(this);
   private WebView web;
   private PermissionRequest cameraRequest;
+  private AlertDialog invitation;
 
   @Override
   protected void onCreate(Bundle state) {
@@ -61,6 +63,7 @@ public final class MainActivity extends Activity {
     getOnBackInvokedDispatcher()
         .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
     web.loadUrl(Relay.origin(this) + (shared == null ? "/" : shared));
+    if (state == null) receiveInvitation(getIntent());
   }
 
   @Override
@@ -69,6 +72,7 @@ public final class MainActivity extends Activity {
     String shared = receive(intent);
     if (COPYING.equals(shared)) web.evaluateJavascript("location.hash = '" + COPYING.substring(2) + "'", null);
     else if (shared != null) announceShares();
+    else receiveInvitation(intent);
   }
 
   @Override
@@ -85,8 +89,41 @@ public final class MainActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    if (invitation != null) invitation.dismiss();
     web.destroy();
     super.onDestroy();
+  }
+
+  /**
+   * Un lien d'appairage, ouvert par l'appareil photo ou par la page d'un relais. N'importe quelle
+   * page peut en contenir un : rien n'est relié sans l'accord de la personne.
+   */
+  private void receiveInvitation(Intent intent) {
+    boolean replayed = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+    if (replayed || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+    String link = "mnesie".equals(intent.getScheme()) ? intent.getStringExtra("link") : intent.getDataString();
+    // Un simple lien vers l'app web ouvre l'app, sans rien de plus.
+    if (link == null || !link.contains("#pair=")) return;
+    if (!Relay.isPairing(this, link)) {
+      Toast.makeText(this, "Ce lien d'appairage n'est pas complet. Scanne de nouveau le code.", Toast.LENGTH_LONG).show();
+      return;
+    }
+    boolean replaces = Relay.current(this) != null;
+    if (invitation != null) invitation.dismiss();
+    invitation =
+        new AlertDialog.Builder(this)
+            .setTitle(replaces ? "Changer de PC ?" : "Relier cet appareil à ton PC ?")
+            .setMessage(
+                (replaces ? "Les fiches reçues jusqu'ici seront remplacées par celles du nouveau PC, et un partage pas encore envoyé sera perdu.\n\n" : "")
+                    + "Accepte seulement si tu viens de scanner le code affiché par Mnésie sur ton PC.\n\nRelais : "
+                    + Uri.parse(link).getHost())
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton("Relier", (dialog, button) -> pair(link))
+            .show();
+  }
+
+  private void pair(String link) {
+    if (bridge.pair(link)) web.loadUrl(link);
   }
 
   /** Rend l'écran à ouvrir pour un partage reçu, ou `null`. */
@@ -119,7 +156,7 @@ public final class MainActivity extends Activity {
     }
   }
 
-  /** Une autre app ne doit pas pouvoir faire lire les fichiers privés de Scriptor. */
+  /** Une autre app ne doit pas pouvoir faire lire les fichiers privés de Mnésie. */
   private static boolean isFromAnotherApp(Uri uri) {
     return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme());
   }
@@ -144,7 +181,7 @@ public final class MainActivity extends Activity {
 
   private void announceShares() {
     if (!isDestroyed()) {
-      web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-share'))", null);
+      web.evaluateJavascript("window.dispatchEvent(new Event('mnesie-share'))", null);
     }
   }
 
@@ -168,7 +205,7 @@ public final class MainActivity extends Activity {
     view.setPadding(bars.left, 0, bars.right, keyboard);
     double density = getResources().getDisplayMetrics().density;
     bridge.setInsets(bars.top / density, keyboard > 0 ? 0 : bars.bottom / density);
-    web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-insets'))", null);
+    web.evaluateJavascript("window.dispatchEvent(new Event('mnesie-insets'))", null);
     return WindowInsets.CONSUMED;
   }
 

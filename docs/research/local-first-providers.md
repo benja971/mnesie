@@ -2,7 +2,7 @@
 
 Recherche menée le 12 septembre 2026 pour le ticket Wayfinder « Choisir les
 providers locaux initiaux et leurs frontières ». Le but n'est pas de figer les
-interfaces de Scriptor sur des outils actuels, mais de choisir une première
+interfaces de Mnésie sur des outils actuels, mais de choisir une première
 implémentation locale réaliste par Capacité. Toutes les sources sont les dépôts
 ou la documentation officielle des projets cités.
 
@@ -23,7 +23,7 @@ La première version peut rester entièrement locale avec les providers suivants
 | Transformations textuelles et visuelles | Ollama, via son API locale | API stablement séparée du runtime, texte et images possibles selon le modèle | le modèle, ses poids et sa licence ne sont pas ceux d'Ollama |
 | Recherche plein texte | Tantivy | crate Rust embarquée, index incrémental, BM25 et offsets/positions | l'index est une projection reconstructible, pas le référentiel de Captures |
 
-Cette sélection ne justifie **aucun** couplage des ports Scriptor à des processus
+Cette sélection ne justifie **aucun** couplage des ports Mnésie à des processus
 ou crates précis. Les ports portent les Capabilities et leurs résultats :
 `MediaAcquirer`, `PageRenderer`, `ObjectiveExtractor`, `TransformationProvider`
 et `SearchIndex`. Le manifest enregistre l'implémentation concrète qui a tourné.
@@ -50,7 +50,7 @@ installation.
 
 ## Acquisition web et média
 
-### URL directe : client HTTP Scriptor
+### URL directe : client HTTP Mnésie
 
 Une URL de fichier, d'image ou de PDF n'a pas besoin de navigateur ni de
 `yt-dlp`. Une implémentation Rust HTTP, initialement `reqwest`, permet de
@@ -88,7 +88,7 @@ mais l'interface ne doit jamais exposer ses options directement.
 
 [`FFmpeg`](https://github.com/FFmpeg/FFmpeg) traite audio, vidéo, sous-titres
 et métadonnées ; `ffprobe` inspecte le média et `ffmpeg` convertit ou extrait
-audio et Frames. Il est déjà dans le `devShell` de Scriptor. Le projet précise
+audio et Frames. Il est déjà dans le `devShell` de Mnésie. Le projet précise
 que son code est principalement LGPL, avec des composants GPL optionnels : la
 licence réelle dépend de la configuration du build
 ([README officiel](https://github.com/FFmpeg/FFmpeg#license)).
@@ -170,14 +170,14 @@ CDP, auquel `playwright-core` peut se connecter via
 charges headless à faible mémoire, mais sa prise en charge des Web APIs reste
 partielle et en cours. Il ne peut donc devenir le provider par défaut qu'après
 des fixtures réelles couvrant le DOM, les ressources, les téléchargements et
-les artefacts visuels requis par Scriptor, avec Chromium comme repli. Son mode
+les artefacts visuels requis par Mnésie, avec Chromium comme repli. Son mode
 local émet aussi de la télémétrie anonyme par défaut ; la configuration doit
 positionner `LIGHTPANDA_DISABLE_TELEMETRY` pour respecter le local-first
 ([documentation locale ou cloud](https://lightpanda.io/docs/core-concepts/local-vs-cloud)).
 
 Le résultat du renderer doit inclure l'URL finale, le DOM sérialisé après une
 politique de stabilisation explicite, une capture d'écran et un inventaire des
-ressources effectivement observées. Scriptor télécharge et hashe les ressources
+ressources effectivement observées. Mnésie télécharge et hashe les ressources
 retenues par sa politique, par exemple images, `video`, `audio`, `source`,
 posters et documents liés. Il ne promet ni connexion, ni paywall, ni capture
 infinie de tout le trafic réseau.
@@ -207,7 +207,7 @@ configuration doit sélectionner explicitement modèle/digest et conserver le
 prompt rendu, température et options effectives. Une implémentation cloud ou
 un processus local différent pourra satisfaire le même port, à condition de
 retourner le Dérivé, la provenance et les références de preuve demandées par
-Scriptor.
+Mnésie.
 
 ## Index local
 

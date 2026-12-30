@@ -12,7 +12,7 @@ pub(crate) enum Destination {
     Nowhere,
 }
 
-/// Adresse de l'app, servie sur ce PC par `scriptor serve`.
+/// Adresse de l'app, servie sur ce PC par `mnesie serve`.
 pub(crate) fn app_address(port: u16) -> String {
     format!("http://localhost:{port}/")
 }

@@ -1,5 +1,5 @@
 # Sert le site vitrine derrière un Traefik qui lit les étiquettes Docker. Mode d'emploi : site/host/README.md
-name: scriptor-site
+name: mnesie-site
 
 services:
   site:
@@ -12,15 +12,15 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: ${PROXY_NETWORK}
-      traefik.http.services.scriptor-site.loadbalancer.server.port: "8080"
-      traefik.http.routers.scriptor-site.rule: Host(`${SITE_DOMAIN:?le domaine du site}`)
-      traefik.http.routers.scriptor-site.entrypoints: websecure
-      traefik.http.routers.scriptor-site.tls.certresolver: ${CERT_RESOLVER:-letsencrypt}
-      traefik.http.routers.scriptor-site-http.rule: Host(`${SITE_DOMAIN}`)
-      traefik.http.routers.scriptor-site-http.entrypoints: web
-      traefik.http.routers.scriptor-site-http.middlewares: scriptor-site-https
-      traefik.http.middlewares.scriptor-site-https.redirectscheme.scheme: https
-      traefik.http.middlewares.scriptor-site-https.redirectscheme.permanent: "true"
+      traefik.http.services.mnesie-site.loadbalancer.server.port: "8080"
+      traefik.http.routers.mnesie-site.rule: Host(`${SITE_DOMAIN:?le domaine du site}`)
+      traefik.http.routers.mnesie-site.entrypoints: websecure
+      traefik.http.routers.mnesie-site.tls.certresolver: ${CERT_RESOLVER:-letsencrypt}
+      traefik.http.routers.mnesie-site-http.rule: Host(`${SITE_DOMAIN}`)
+      traefik.http.routers.mnesie-site-http.entrypoints: web
+      traefik.http.routers.mnesie-site-http.middlewares: mnesie-site-https
+      traefik.http.middlewares.mnesie-site-https.redirectscheme.scheme: https
+      traefik.http.middlewares.mnesie-site-https.redirectscheme.permanent: "true"
     read_only: true
     tmpfs: [/data, /config]
     cap_drop: [ALL]

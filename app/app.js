@@ -43,7 +43,7 @@ const LOADING = 'Lecture de la bibliothèque…';
 const compact = matchMedia('(max-width: 820px)');
 const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
-  : { this: 'ce téléphone', This: 'Ce téléphone', name: 's22', isBrowser: false };
+  : { this: 'cet appareil', This: 'Cet appareil', name: 'appareil', isBrowser: false };
 const ui = { theme: null, filter: null, query: '', category: 'Tout', oldest: false, link: '', linkError: '', picked: new Set() };
 const drafts = new Map();
 let source;
@@ -114,13 +114,26 @@ const sendSummary = () =>
     .filter(Boolean)
     .join(', ');
 
+const phones = () => source.state.setup?.devices ?? [];
+
 const laptopStatus = () => {
   const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
-  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
+  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Mnésie est arrêtée';
   if (revoked) return `${DEVICE.This} n'est plus appairé`;
   if (receiving) return `Réception : ${plural(entries.length, 'fiche')}`;
   const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
   return online ? heard : `Hors ligne. ${heard}`;
+};
+
+// Ce que Mnésie prépare toute seule après l'installation, sans rien bloquer.
+const modelNotice = () => {
+  const model = source.state.setup?.model;
+  if (!model || model.state === 'ready') return null;
+  const [picture, text] =
+    model.state === 'failed'
+      ? [icon('clock'), `Les vidéos attendent leur transcription : ${model.message}. Mnésie réessaie toute seule.`]
+      : [progress(model.percent / 100), `Mnésie télécharge de quoi transcrire les vidéos : ${model.percent} % de ${Math.round(model.total_bytes / 1e6)} Mo. Tu peux déjà t'en servir, leurs paroles arriveront ensuite.`];
+  return h('p', { class: 'banner', role: 'status' }, picture, h('span', {}, text));
 };
 
 /* Actions rapides */
@@ -297,8 +310,8 @@ const side = (screen) => {
     h(
       'div',
       { class: 'brand' },
-      h('img', { src: '/icons/icon.svg', alt: '' }),
-      h('span', { class: 'grow' }, 'Scriptor'),
+      h('img', { src: '/icons/mnesie.svg', alt: '' }),
+      h('span', { class: 'grow' }, 'Mnésie'),
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
     h('button', { class: 'nav', type: 'button', onclick: openFinder }, icon('search'), h('span', { class: 'grow' }, 'Rechercher'), keys('Ctrl K')),
@@ -314,6 +327,8 @@ const side = (screen) => {
         VIEWS[theme],
       ),
     ),
+    source.state.setup &&
+      h('a', { class: 'nav device', href: '#/appareils', 'aria-current': screen === 'appareils' && 'page' }, icon('phone'), h('span', { class: 'grow' }, phones().length ? 'Appareils' : 'Relier un appareil'), phones().length > 0 && h('small', {}, phones().length)),
     h(
       'div',
       { class: 'status', role: 'status' },
@@ -343,7 +358,7 @@ const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
   if (kind === 'laptop') {
-    return empty('Rien pour le moment', 'Colle un premier lien, Scriptor en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
+    return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
   }
   if (source.state.receiving) return empty('Réception en cours', 'Les fiches arrivent de ton PC.');
   return empty(
@@ -478,6 +493,8 @@ const library = (selected) => {
     { class: 'scroll list', 'aria-label': 'Fiches', 'data-scroll': 'list' },
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
+    modelNotice(),
+    source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/appareils' }, icon('phone'), h('span', {}, 'Relier un appareil')),
     summary && h('a', { class: 'banner only-phone', href: '#/envois' }, progress(0.6), h('span', {}, summary)),
     [...groups].map(([name, rows]) => [h('h2', { class: 'day', 'data-move': name }, name), rows.map((entry) => row(entry, !compact.matches && current?.id))]),
     !source.state.entries.length && emptyLibrary(),
@@ -842,7 +859,7 @@ const finder = () => {
         h(
           'div',
           { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Scriptor'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
           count,
           results,
         ),
@@ -916,7 +933,7 @@ const openFinder = () => {
 
 // La recherche seule, dans la petite fenêtre qu'un raccourci du bureau ouvre. Sans cette
 // fenêtre, dans un navigateur, elle reste une page.
-const smallWindow = () => globalThis.webkit?.messageHandlers?.scriptor;
+const smallWindow = () => globalThis.webkit?.messageHandlers?.mnesie;
 const aloneFinder = () => {
   const goTo = (address) => (smallWindow() ? smallWindow().postMessage(address) : (location.hash = address));
   const leave = () => {
@@ -984,7 +1001,7 @@ const CAPTURE_FAILURES = {
 // Le PC envoie déjà une phrase en français quand il connaît la cause.
 const failureText = ({ error }) => {
   const message = error?.message ?? '';
-  if (/^(Ce|Cet|Cette|Le|La|Les|Scriptor) .+\.$/.test(message)) return message;
+  if (/^(Ce|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
   if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
   if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
   if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
@@ -1093,6 +1110,7 @@ const sends = () => {
         'div',
         { class: 'sends' },
         adder(),
+        modelNotice(),
         unreadable > 0 && h('p', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`),
         ['En cours', 'Pas ajoutés', 'Ajoutés']
           .filter((name) => groups.has(name))
@@ -1135,13 +1153,176 @@ const shareSheet = (id) => {
   const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "La fiche sera prête dès que ton PC l'aura faite.";
   return h(
     'section',
-    { class: 'sheet', 'aria-label': 'Partage vers Scriptor' },
-    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Scriptor'), h('p', {}, later))),
+    { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
+    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Mnésie'), h('p', {}, later))),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
   );
 };
+
+/* Appareils reliés, sur le PC */
+
+let invitation = null;
+let inviteError = '';
+
+const phoneName = (name) => name.replace(/^appareil-(\d+)$/, 'Appareil $1').replace(/^./, (first) => first.toUpperCase());
+const sentence = (text) => `${text.replace(/^./, (first) => first.toUpperCase()).replace(/\.$/, '')}.`;
+
+const invited = () =>
+  h(
+    'section',
+    { class: 'invitation' },
+    h('img', { class: 'code', src: `data:image/svg+xml,${encodeURIComponent(invitation.qr_code)}`, alt: "QR code d'appairage" }),
+    h(
+      'div',
+      {},
+      h('h2', {}, 'Scanne ce code'),
+      h('p', {}, "Vise-le avec l'appareil photo de ton téléphone ou de ta tablette. Mnésie s'y ouvre, et tes fiches arrivent. Sans l'app, la page propose de l'installer."),
+      h('p', {}, 'Pour un autre ordinateur, ouvre plutôt le lien dans son navigateur.'),
+      h(
+        'div',
+        { class: 'invitation-acts' },
+        h(
+          'button',
+          {
+            class: 'pill',
+            type: 'button',
+            onclick: async () => {
+              try {
+                await copyText(invitation.link);
+                toast('Lien copié');
+              } catch (error) {
+                toast(`Le lien n'est pas copié : ${error.message}`, { failed: true });
+              }
+            },
+          },
+          icon('link', 13),
+          'Copier le lien',
+        ),
+        h('button', { class: 'pill', type: 'button', onclick: () => ((invitation = null), render()) }, 'Terminé'),
+      ),
+      h('p', { class: 'muted' }, 'Ce code ouvre ta bibliothèque à qui le scanne. Ne le partage pas.'),
+    ),
+  );
+
+const inviter = () => {
+  const { relay } = source.state.setup;
+  const output = h('output', { class: 'failed' }, inviteError);
+  const field = (label, name) => h('label', {}, h('span', {}, label), h('input', { class: 'field', name, autocomplete: 'off', spellcheck: 'false' }));
+  const button = h('button', { class: 'pill primary large', type: 'submit' }, 'Afficher le QR code');
+  const submit = async (event) => {
+    event.preventDefault();
+    const typed = Object.fromEntries([...new FormData(event.target)].map(([name, value]) => [name, value.trim() || null]));
+    output.textContent = '';
+    button.disabled = true;
+    button.textContent = 'Un instant…';
+    try {
+      invitation = await source.invite(typed);
+      inviteError = '';
+      render();
+    } catch (error) {
+      inviteError = sentence(error.message);
+      output.textContent = inviteError;
+      button.disabled = false;
+      button.textContent = 'Afficher le QR code';
+    }
+  };
+  return h(
+    'form',
+    { class: 'inviter', onsubmit: submit },
+    h('h2', {}, phones().length ? 'Relier un autre appareil' : 'Retrouve tes fiches sur tes autres appareils'),
+    h('p', {}, 'Et envoie à Mnésie ce que tu croises, depuis le menu Partager.'),
+    h('p', {}, 'Un téléphone, une tablette ou un autre ordinateur.'),
+    button,
+    output,
+    h('p', { class: 'muted' }, `Les fiches passent, chiffrées, par ${relay ? new URL(relay).host : 'le relais du projet'}, qui ne peut pas les lire.`),
+    !relay && h('details', {}, h('summary', {}, 'Utiliser un autre relais'), field('Adresse du relais', 'relay'), field("Code d'inscription, s'il en demande un", 'code')),
+  );
+};
+
+const phoneRow = (name) => {
+  const remove = h(
+    'button',
+    {
+      class: 'pill',
+      type: 'button',
+      onclick: async () => {
+        if (!remove.dataset.sure) {
+          remove.dataset.sure = 'true';
+          remove.textContent = 'Confirmer le retrait';
+          return;
+        }
+        remove.disabled = true;
+        try {
+          await source.revoke(name);
+          if (invitation?.name === name) invitation = null;
+          toast(`${phoneName(name)} retiré`);
+          render();
+        } catch (error) {
+          remove.disabled = false;
+          toast(sentence(error.message), { failed: true });
+        }
+      },
+    },
+    'Retirer',
+  );
+  return h('li', {}, icon('phone'), h('span', { class: 'grow' }, phoneName(name)), remove);
+};
+
+const phonesScreen = () =>
+  panel(
+    'Appareils',
+    null,
+    h(
+      'div',
+      { class: 'scroll', 'data-scroll': 'phones' },
+      h(
+        'div',
+        { class: 'phones' },
+        source.state.setup && (invitation ? invited() : inviter()),
+        phones().length > 0 && h('section', {}, h('h2', {}, 'Déjà reliés'), h('ul', {}, phones().map(phoneRow))),
+      ),
+    ),
+  );
+
+/* Lien d'appairage ouvert par l'appareil photo d'Android */
+
+const APP_PACKAGE = 'dev.niddam.mnesie';
+const APP_FILE = 'https://github.com/benja971/mnesie/releases/latest/download/mnesie.apk';
+const APP_MISSING = 'app=absente';
+
+// Le nom du paquet réserve ce lien à Mnésie : une autre app ne peut pas recevoir la clé.
+const appLink = () => {
+  const here = `${location.origin}/${location.hash}`;
+  const missing = `${location.origin}/?${APP_MISSING}${location.hash}`;
+  const extra = (name, value) => `S.${name}=${encodeURIComponent(value)}`;
+  return `intent://relier/#Intent;scheme=mnesie;package=${APP_PACKAGE};${extra('link', here)};${extra('browser_fallback_url', missing)};end`;
+};
+
+// Rend la main si la personne préfère ce navigateur à l'app.
+const offerApp = () =>
+  new Promise((stay) => {
+    const isMissing = location.search.includes(APP_MISSING);
+    const open = h('a', { class: `pill large ${isMissing ? '' : 'primary'}`, href: appLink() }, "Ouvrir dans l'app");
+    const install = h('a', { class: `pill large ${isMissing ? 'primary' : ''}`, href: APP_FILE }, "Installer l'app");
+    document.body.replaceChildren(
+      h(
+        'main',
+        { class: 'gate' },
+        h(
+          'div',
+          { class: 'pairing offer' },
+          h('img', { src: '/icons/icon.svg', alt: '' }),
+          h('h1', {}, 'Relie cet appareil à ton PC'),
+          isMissing && h('p', { role: 'status' }, "L'app n'est pas encore sur cet appareil."),
+          isMissing ? [install, open] : [open, install],
+          h('p', {}, "Une fois l'app installée, reviens ici et touche «\u00a0Ouvrir dans l'app\u00a0», ou scanne de nouveau le code."),
+          h('button', { class: 'plain', type: 'button', onclick: stay }, 'Continuer dans ce navigateur'),
+        ),
+      ),
+    );
+  });
 
 /* Appairage, dans l'app Android */
 
@@ -1177,34 +1358,19 @@ const pairScreen = () => {
     'Scanner le QR code',
   );
   const connect = (input) => {
-    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Scriptor.";
+    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Mnésie.";
   };
-  const command = `scriptor device pair ${DEVICE.name}`;
-  const copy = h(
-    'button',
-    {
-      class: 'pill',
-      type: 'button',
-      onclick: async () => {
-        await navigator.clipboard.writeText(command);
-        copy.replaceChildren(icon('check', 13), 'Copié');
-        setTimeout(() => copy.replaceChildren(icon('copy', 13), 'Copier'), 2000);
-      },
-    },
-    icon('copy', 13),
-    'Copier',
-  );
   const link = entryBar({ id: 'pairing', label: DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien', placeholder: DEVICE.isBrowser ? 'Colle le lien affiché' : 'Ou colle le lien', picture: 'link', action: 'Relier', onsubmit: connect, oninput: () => (output.textContent = '') });
   return h(
     'div',
     { class: 'pairing' },
-    h('img', { src: '/icons/icon.svg', alt: '' }),
-    h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie ce téléphone à ton PC'),
+    h('img', { src: '/icons/mnesie.svg', alt: '' }),
+    h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie cet appareil à ton PC'),
     h(
       'ol',
       {},
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance cette commande.' : 'Sur ton PC, lance cette commande.'), h('div', { class: 'command' }, h('code', {}, command), DEVICE.isBrowser && copy)),
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? "Colle ici le lien qu'elle affiche." : "Scanne le QR code qu'elle affiche."), !DEVICE.isBrowser && [camera, start], link, output),
+      h('li', {}, h('p', {}, h('span', {}, 'Sur ton PC, ouvre Mnésie et clique sur « Relier un appareil ». Sans la fenêtre : ', h('code', {}, `mnesie device pair ${DEVICE.name}`)))),
+      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Copie le lien, et colle-le ici.' : 'Scanne le QR code affiché.'), !DEVICE.isBrowser && [camera, start], link, output),
     ),
     DEVICE.isBrowser && h('p', { class: 'aside' }, 'Tu es sur ce PC ? ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche sans connexion, et lit les vidéos.'),
   );
@@ -1219,9 +1385,10 @@ const SCREENS = {
   'recherche-rapide': aloneFinder,
   inspirations,
   envois: sends,
+  appareils: phonesScreen,
   appairer: pairScreen,
   partage: shareSheet,
-  'partage-lecture': () => empty('Lecture du fichier…', 'Scriptor le copie sur ce téléphone.'),
+  'partage-lecture': () => empty('Lecture du fichier…', 'Mnésie le copie sur cet appareil.'),
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
 const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
@@ -1421,7 +1588,7 @@ const goBack = () => {
 };
 
 const escape = () => {
-  const menu = document.querySelector('details[open]');
+  const menu = document.querySelector('.menu[open]');
   if (menu) menu.open = false;
   else if (document.activeElement?.matches('#note, #link, select')) {
     document.activeElement.blur();
@@ -1473,7 +1640,7 @@ const listenToKeys = () => {
     act(action.id, subject, { all: isAll, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
-    const menu = document.querySelector('details[open]');
+    const menu = document.querySelector('.menu[open]');
     if (menu && !menu.contains(event.target)) menu.open = false;
     const button = event.target.closest('[data-act]');
     if (button && !button.closest('.seek')) {
@@ -1542,7 +1709,7 @@ const followAndroidBars = () => {
     document.documentElement.style.setProperty('--top', `${top}px`);
     document.documentElement.style.setProperty('--bottom', `${bottom}px`);
   };
-  window.addEventListener('scriptor-insets', apply);
+  window.addEventListener('mnesie-insets', apply);
   apply();
 };
 
@@ -1550,6 +1717,7 @@ const start = async () => {
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
   window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
+  if (!android && isPairingLink(location.href) && /Android/.test(navigator.userAgent)) await offerApp();
   try {
     await pairFromLink();
   } catch (error) {
@@ -1578,7 +1746,7 @@ const start = async () => {
   render();
   await source.start(update);
   if (android) {
-    window.addEventListener('scriptor-share', openShares);
+    window.addEventListener('mnesie-share', openShares);
     await openShares();
   }
 };

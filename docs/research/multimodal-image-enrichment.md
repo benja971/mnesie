@@ -1,7 +1,7 @@
 # Recherche : rendre les images et Frames exploitables sans perdre leur couverture
 
 Recherche menée le 15 septembre 2026 pour préparer l'enrichissement d'un
-second brain multimodal. Elle traite le cas Scriptor : une Capture possède
+second brain multimodal. Elle traite le cas Mnésie : une Capture possède
 l'original, ses Frames temporelles et par changement de scène, sa caption et sa
 transcription ; les traitements ultérieurs doivent rendre ce matériau
 interrogeable sans considérer une vue réduite comme la vérité de la Capture.
@@ -24,7 +24,7 @@ Original et Frames de couverture, immuables
   -> Dérivé avec les références réellement transmises
 ```
 
-La sélection actuelle de Scriptor est déjà une stratégie de **couverture**, non
+La sélection actuelle de Mnésie est déjà une stratégie de **couverture**, non
 une simple extraction à une frame par seconde : elle prend une Frame toutes les
 dix secondes, ajoute les changements de scène, conserve les timestamps réels,
 évite seulement les Frames temporellement proches et enlève les écrans quasi
@@ -71,7 +71,7 @@ décrit les sorties hOCR et TSV. Le TSV expose notamment mot, boîte
 - de réexécuter l'OCR avec une autre langue, orientation ou version de
   `traineddata`, sans écraser le premier résultat.
 
-Scriptor possède déjà ce contrat pour une image importée : l'extraction
+Mnésie possède déjà ce contrat pour une image importée : l'extraction
 `image-ocr` conserve des régions typées et leur provenance
 ([test d'intégration](../../tests/cli.rs)). Il faut l'étendre aux Frames, sans
 convertir les régions en simple texte sans localisation. Tesseract distingue
@@ -118,7 +118,7 @@ Les encodeurs unifiés peuvent à terme relier texte, image et audio. ImageBind
 est un exemple de recherche qui place six modalités dans un même espace et
 montre la recherche intermodale ([publication](https://arxiv.org/abs/2305.05665),
 [implémentation officielle](https://github.com/facebookresearch/ImageBind)).
-Ce n'est pas un candidat par défaut pour Scriptor : ses poids sont sous
+Ce n'est pas un candidat par défaut pour Mnésie : ses poids sont sous
 CC-BY-NC 4.0 et son exécution exige PyTorch. Il établit seulement qu'un port
 `EmbeddingProvider` doit porter les modalités et la version du modèle, pas le
 nom d'un fournisseur.
@@ -131,7 +131,7 @@ défaut à 1 FPS, que les séquences rapides peuvent perdre du détail et que la
 résolution d'un frame consomme elle aussi un budget de tokens
 ([video understanding](https://ai.google.dev/gemini-api/docs/video-understanding)).
 Ce comportement est une illustration de contrainte, pas un provider à adopter.
-Scriptor ne doit pas déléguer sans trace son choix de Frames à une API distante.
+Mnésie ne doit pas déléguer sans trace son choix de Frames à une API distante.
 
 Pour chaque Recette ou question, le constructeur de contexte doit sélectionner
 et enregistrer un paquet explicitement borné :
@@ -171,14 +171,14 @@ correspondants. Pour chaque exécution, persister également :
 - paramètres effectifs, version du constructeur de contexte et prompt rendu ;
 - liste exacte des entrées retenues et raisons de sélection ;
 - budget demandé et consommation retournée si le provider la communique ;
-- sortie brute, sortie validée et références de preuve validées par Scriptor.
+- sortie brute, sortie validée et références de preuve validées par Mnésie.
 
 Une affirmation générée qui pointe vers une Frame doit être refusée si cette
 Frame ne figure pas dans les entrées déclarées. Une affirmation OCR doit pouvoir
 être vérifiée contre la région conservée. C'est cette traçabilité, et non une
 description produite par un VLM, qui rend un second brain inspectable.
 
-## Décisions actionnables pour Scriptor
+## Décisions actionnables pour Mnésie
 
 1. Conserver la stratégie actuelle intervalle + changement de scène + retrait
    des écrans unis. Ne pas supprimer les Frames après une seconde passe de

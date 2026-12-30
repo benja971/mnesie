@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Scriptor
+Name=Mnésie
 GenericName=Bibliothèque personnelle
 Comment=Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens
-Exec=scriptor-desktop
-Icon=dev.niddam.scriptor
+Exec=mnesie-desktop
+Icon=dev.niddam.mnesie
 Terminal=false
 Categories=Utility;
 Keywords=reel;instagram;page;pdf;document;capture;recherche;
 StartupNotify=true
-StartupWMClass=dev.niddam.scriptor
+StartupWMClass=dev.niddam.mnesie

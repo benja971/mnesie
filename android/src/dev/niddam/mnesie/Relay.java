@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /** Le relais appairé : son adresse, et le jeton qui permet d'y déposer un message. */
 final class Relay {
   /** Origine de l'app avant l'appairage. Le nom réservé `.invalid` n'existe sur aucun réseau. */
-  static final String UNPAIRED = "https://scriptor.invalid";
+  static final String UNPAIRED = "https://mnesie.invalid";
 
   private static final Pattern PAIRING =
       Pattern.compile("pair=v1\\.[A-Za-z0-9-]{1,64}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}");
@@ -33,17 +33,20 @@ final class Relay {
     return relay == null ? UNPAIRED : relay.origin;
   }
 
-  /** Enregistre le relais d'un lien d'appairage. Rend `false` si le lien n'en est pas un. */
-  static boolean pair(Context context, String link) {
+  static boolean isPairing(Context context, String link) {
     Uri uri = Uri.parse(link.trim());
     String fragment = uri.getEncodedFragment();
-    if (!isAllowed(context, uri) || fragment == null || !PAIRING.matcher(fragment).matches()) {
-      return false;
-    }
+    return isAllowed(context, uri) && fragment != null && PAIRING.matcher(fragment).matches();
+  }
+
+  /** Enregistre le relais d'un lien d'appairage. Rend `false` si le lien n'en est pas un. */
+  static boolean pair(Context context, String link) {
+    if (!isPairing(context, link)) return false;
+    Uri uri = Uri.parse(link.trim());
     return preferences(context)
         .edit()
         .putString("origin", uri.getScheme() + "://" + uri.getEncodedAuthority())
-        .putString("token", fragment.split("\\.")[2])
+        .putString("token", uri.getEncodedFragment().split("\\.")[2])
         .commit();
   }
 

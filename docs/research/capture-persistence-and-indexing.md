@@ -1,7 +1,7 @@
 # Recherche : persistance et index des Captures
 
 Recherche menée le 12 septembre 2026 pour éclairer la décision Wayfinder sur le
-contrat de persistance, l'index de recherche et les providers de Scriptor. Les
+contrat de persistance, l'index de recherche et les providers de Mnésie. Les
 sources ci-dessous sont les dépôts officiels des projets étudiés.
 
 ## Conclusion
@@ -24,10 +24,10 @@ Capture.
 est un serveur MCP de mémoire pour Claude, centré sur un graphe Neo4j obligatoire.
 Il ingère notamment PDF, DOCX, XLSX, Markdown, images OCR et pages web, puis
 propose recherche vectorielle, entités et relations. C'est une référence utile
-pour les capacités envisageables, pas un socle léger à reprendre pour Scriptor :
+pour les capacités envisageables, pas un socle léger à reprendre pour Mnésie :
 son installation requiert Node, Docker et Neo4j.
 
-Sa principale leçon pour Scriptor est la valeur des métadonnées transverses :
+Sa principale leçon pour Mnésie est la valeur des métadonnées transverses :
 le contrat de ses parseurs distingue identité, état de traitement, provenance,
 version de contenu, hash, provider et modèle d'embedding
 ([`parser-types.ts`](https://github.com/LuciformResearch/ragforge-core/blob/88f0853988958fd98d9825101011ca1c716dc2fe/src/ingestion/parser-types.ts)).
@@ -61,7 +61,7 @@ local peut être jetable
 ([`shard_storage.rs`](https://github.com/L-Defraiteur/lucivy/blob/main/lucistore/src/shard_storage.rs#L12-L113),
 [architecture](https://github.com/L-Defraiteur/lucivy/blob/main/ARCHITECTURE.md#sharding-storage-formats)).
 
-Lucivy offre ultérieurement une recherche lexicale utile à Scriptor : champs
+Lucivy offre ultérieurement une recherche lexicale utile à Mnésie : champs
 structurés, substring, fuzzy, regex, booléens, filtres non textuels et
 highlights avec offsets
 ([référence de requêtes](https://github.com/L-Defraiteur/lucivy/blob/main/README.md#query-reference)).
@@ -70,7 +70,7 @@ la traçabilité vers la preuve.
 
 Mais `BlobStore` ne porte que des octets nommés : ni identité de Capture, ni
 provenance, ni original, ni version sémantique, ni écriture atomique de
-l'agrégat. Il ne doit donc pas devenir le contrat de persistance Scriptor.
+l'agrégat. Il ne doit donc pas devenir le contrat de persistance Mnésie.
 Lucivy est un candidat d'implémentation de `SearchIndex` plus tard, jamais de
 `CaptureRepository`.
 

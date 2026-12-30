@@ -6,8 +6,8 @@ d’espace disque.
 | Besoin | Outil |
 | --- | --- |
 | Métadonnées Instagram | `yt-dlp` |
-| Acquisition HTTP bornée | `scriptor-binary-acquirer` |
-| Pages rendues | `scriptor-page-renderer` et Playwright |
+| Acquisition HTTP bornée | `mnesie-binary-acquirer` |
+| Pages rendues | `mnesie-page-renderer` et Playwright |
 | Audio et keyframes | `ffmpeg` et `ffprobe` |
 | Transcription locale | `parakeet-cli`, du paquet `whisper-cpp` |
 

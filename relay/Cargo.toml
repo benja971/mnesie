@@ -1,10 +1,10 @@
 [package]
-name = "scriptor-relay"
+name = "mnesie-relay"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Relais de messages chiffrés entre le laptop et le téléphone"
-repository = "https://github.com/benja971/scriptor"
+repository = "https://github.com/benja971/mnesie"
 publish = false
 
 # Crate autonome : son verrou et son image Docker ne dépendent pas du CLI.

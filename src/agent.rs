@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use fs2::FileExt;
 use rmcp::schemars::{self, JsonSchema};
@@ -34,10 +34,11 @@ use url::Url;
 use crate::config::Config;
 use crate::resource::ResourceBudget;
 use crate::unique_id::unique_id;
-use crate::{audio, frames, transcribe};
+use crate::{audio, former_name, frames, transcribe};
 
 mod account;
 mod admission;
+mod background;
 mod derive;
 mod descriptions;
 mod entries;
@@ -45,6 +46,7 @@ mod error;
 mod instagram_profile;
 mod library;
 mod mcp;
+mod pairing;
 mod publication;
 mod reextract;
 mod sends;
@@ -52,6 +54,7 @@ mod serve;
 mod shared_file;
 mod social_capture;
 mod sync;
+mod transcriptions;
 mod web_capture;
 
 use error::CodedError;
@@ -60,6 +63,8 @@ use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
 /// État d'une Capability sans objet pour ce média.
 const NOT_APPLICABLE: &str = "not_applicable";
+/// Une transcription qui attend le Modèle : elle se refait quand il arrive.
+const MODEL_MISSING: &str = "transcription_model_missing";
 /// Une transcription publiée, mais dont une partie est mal lue.
 const UNCERTAIN: &str = "uncertain";
 const REPLACED_TRANSCRIBER: &str = "whisper-cli";
@@ -91,8 +96,8 @@ const NOTE_ID: &str = "note";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
 /// Énoncé que seule une Fiche décrite par un modèle contient.
 const DESCRIPTION_ID: &str = "description-resume";
-const LOCAL_DERIVE_PROVIDER: &str = "scriptor-local-derive";
-const REMOTE_DERIVE_PROVIDER: &str = "scriptor-remote-derive";
+const LOCAL_DERIVE_PROVIDER: &str = "mnesie-local-derive";
+const REMOTE_DERIVE_PROVIDER: &str = "mnesie-remote-derive";
 const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
 const JOB_QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_BATCH_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
@@ -101,7 +106,7 @@ const MAX_READ_LENGTH: usize = 1024 * 1024;
 pub const MANIFEST_FORMAT_VERSION: u8 = 1;
 
 #[derive(Parser)]
-#[command(name = "scriptor", version)]
+#[command(name = "mnesie", version)]
 struct AgentCli {
     #[command(subcommand)]
     command: AgentCommand,
@@ -115,7 +120,7 @@ enum AgentCommand {
     Job(JobCommand),
     /// Sert les Fiches en lecture seule à un client MCP, sur stdin et stdout.
     Mcp,
-    /// Sert l'app Scriptor sur ce PC seulement.
+    /// Sert l'app Mnésie sur ce PC seulement.
     Serve(serve::ServeCommand),
     /// Échange avec les appareils appairés, par le Relais.
     Sync(sync::SyncCommand),
@@ -296,6 +301,7 @@ struct PolicySnapshot {
     duplicate_mode: String,
     limits: Limits,
     allows_remote_calls: bool,
+    #[serde(deserialize_with = "former_name::providers")]
     allowed_providers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     allowed_recipes: Vec<RecipeKind>,
@@ -392,12 +398,14 @@ enum JobOperation {
     Derive {
         capture_id: String,
         recipe: Recipe,
+        #[serde(deserialize_with = "former_name::provider")]
         provider: String,
         parameters: Value,
     },
     KnowledgeBatch {
         sources: Vec<String>,
         derive_policy: Policy,
+        #[serde(deserialize_with = "former_name::provider")]
         provider: String,
     },
 }
@@ -3474,6 +3482,23 @@ fn capture_transcription_text(
     target: &MediaExtractionTarget<'_>,
 ) -> Result<()> {
     let capability = media_capability_name(target.order, "transcription");
+    let model_path = config.model_path();
+    if !model_path.exists() {
+        let error = anyhow!(
+            "Modèle de transcription absent : {}. Lance `mnesie --download-model`.",
+            model_path.display()
+        );
+        let mut failure = failed_capability(
+            &capability,
+            unresolved_provider(transcribe::PROVIDER),
+            &error,
+        );
+        if let Some(error) = &mut failure.error {
+            error.code = MODEL_MISSING.to_string();
+        }
+        manifest.capabilities.push(failure);
+        return Ok(());
+    }
     let transcription_provider = match transcription_parameters(config, audio_provider, budget)
         .and_then(|parameters| provider(transcribe::PROVIDER, parameters, &[], budget))
     {
@@ -4044,12 +4069,6 @@ fn transcription_parameters(
     budget: &ResourceBudget<'_>,
 ) -> Result<Value> {
     let model_path = config.model_path();
-    if !model_path.exists() {
-        bail!(
-            "Modèle de transcription absent : {}. Lance `scriptor --download-model`.",
-            model_path.display()
-        );
-    }
     Ok(json!({
         "threads": config.threads,
         "model": {
@@ -6056,7 +6075,7 @@ fn policy_for(value: &str) -> Result<Policy> {
             "lightpanda".to_string(),
             "instagram-provider".to_string(),
             "linkedin-provider".to_string(),
-            "scriptor-binary-acquirer".to_string(),
+            "mnesie-binary-acquirer".to_string(),
             "yt-dlp".to_string(),
         ]);
         Vec::new()
@@ -6110,7 +6129,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "lightpanda",
         "instagram-provider",
         "linkedin-provider",
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         "yt-dlp",
     ];
     let valid_identity = matches!(
@@ -6186,7 +6205,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
 
 fn repository_dir() -> Result<PathBuf> {
     let data = dirs::data_dir().context("resolving data directory")?;
-    Ok(data.join("scriptor").join("v2"))
+    Ok(data.join("mnesie").join("v2"))
 }
 
 fn jobs_dir() -> Result<PathBuf> {
@@ -6525,7 +6544,7 @@ mod continuation_tests {
 
     #[test]
     fn rejects_a_declared_mime_that_conflicts_with_magic_bytes() {
-        let path = std::env::temp_dir().join(format!("scriptor-mime-lie-{}", unique_id()));
+        let path = std::env::temp_dir().join(format!("mnesie-mime-lie-{}", unique_id()));
         assert!(fs::write(&path, b"%PDF-1.4").is_ok());
         assert_eq!(binary_extension(&path, "image/png").ok(), Some(None));
         assert_eq!(
@@ -6537,7 +6556,7 @@ mod continuation_tests {
 
     #[test]
     fn rejects_media_declared_only_by_content_type() {
-        let path = std::env::temp_dir().join(format!("scriptor-media-lie-{}", unique_id()));
+        let path = std::env::temp_dir().join(format!("mnesie-media-lie-{}", unique_id()));
         assert!(fs::write(&path, b"not a media container").is_ok());
         assert_eq!(binary_extension(&path, "video/mp4").ok(), Some(None));
         assert_eq!(binary_extension(&path, "audio/mpeg").ok(), Some(None));
@@ -6546,7 +6565,7 @@ mod continuation_tests {
 
     #[test]
     fn rejects_binary_content_declared_as_html() {
-        let path = std::env::temp_dir().join(format!("scriptor-html-lie-{}", unique_id()));
+        let path = std::env::temp_dir().join(format!("mnesie-html-lie-{}", unique_id()));
         assert!(fs::write(&path, b"%PDF-1.4").is_ok());
         assert_eq!(is_html_discovery(&path, "text/html").ok(), Some(false));
         assert!(fs::write(&path, b"<!doctype html><title>page</title>").is_ok());
@@ -6556,7 +6575,7 @@ mod continuation_tests {
 
     #[test]
     fn validates_the_full_mp3_frame_sync() {
-        let path = std::env::temp_dir().join(format!("scriptor-mp3-magic-{}", unique_id()));
+        let path = std::env::temp_dir().join(format!("mnesie-mp3-magic-{}", unique_id()));
         assert!(fs::write(&path, [0xe0, 0, 0]).is_ok());
         assert_eq!(binary_extension(&path, "audio/mpeg").ok(), Some(None));
         assert!(fs::write(&path, [0xff, 0xfb, 0x90, 0x64]).is_ok());

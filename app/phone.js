@@ -2,8 +2,8 @@
 // relais. Le service worker utilise les mêmes fonctions pour recevoir un partage.
 import { RelayError, connect, readPairing } from './relay.js';
 
-// Présent dans l'app Android : voir android/src/dev/niddam/scriptor/Bridge.java.
-export const android = globalThis.ScriptorAndroid;
+// Présent dans l'app Android : voir android/src/dev/niddam/mnesie/Bridge.java.
+export const android = globalThis.MnesieAndroid;
 
 const STORES = ['meta', 'records', 'thumbnails', 'sends', 'outbox'];
 const REFUSED = new Set([400, 404, 409, 413]);
@@ -14,7 +14,7 @@ const PROGRESS_DELAY = 1_000;
 let opened;
 const database = () => {
   opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('scriptor', 1);
+    const request = indexedDB.open('mnesie', 1);
     request.onupgradeneeded = () => STORES.forEach((name) => request.result.createObjectStore(name));
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -73,7 +73,7 @@ const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode
 // Chiffre puis range un message : il partira dès que le réseau le permet.
 const queue = async (message, id = crypto.randomUUID(), alongside = [], change = () => {}) => {
   const known = await pairing();
-  if (!known) throw new Error("Ce téléphone n'est pas appairé.");
+  if (!known) throw new Error("Cet appareil n'est pas appairé.");
   const envelope = await connect(known).seal(id, { v: 1, ...message });
   await write(['outbox', ...alongside], (store) => {
     store('outbox').put({ id, type: message.type, envelope, queued_at: Date.now() }, id);
@@ -124,7 +124,7 @@ export const share = async (text, id = crypto.randomUUID(), title = '') => {
 
 // Lit les partages gardés par Android. Un partage déjà rangé n'est pas chiffré deux fois :
 // le relais refuserait la seconde enveloppe. Rend la route du dernier.
-export const readAndroidShares = () => navigator.locks.request('scriptor-shares', readShares);
+export const readAndroidShares = () => navigator.locks.request('mnesie-shares', readShares);
 
 const readShares = async () => {
   let route = null;
@@ -146,7 +146,7 @@ const readShares = async () => {
 };
 
 // Le service worker envoie aussi : l'app ouverte apprend ainsi que l'état a changé.
-const SENT = 'scriptor-sent';
+const SENT = 'mnesie-sent';
 const announceSent = () => {
   const channel = new BroadcastChannel(SENT);
   channel.postMessage(null);
@@ -164,7 +164,7 @@ const sendTouchedBy = (id, type, refused) => {
 // Envoie ce qui attend, dans l'ordre. Le verrou évite un double envoi entre l'app et
 // le service worker.
 export const flush = () =>
-  navigator.locks.request('scriptor-outbox', async () => {
+  navigator.locks.request('mnesie-outbox', async () => {
     const known = await pairing();
     if (!known) return;
     const relay = connect(known);
@@ -275,7 +275,7 @@ const askAgain = async (expiredAt) => {
 
 // Reçoit tout ce qui attend. Rend `true` si la copie locale a changé.
 const receive = (relay, progress, wait, signal, advanced) =>
-  navigator.locks.request('scriptor-inbox', { signal }, async () => {
+  navigator.locks.request('mnesie-inbox', { signal }, async () => {
     let moved = false;
     for (;;) {
       const { messages, expired_at: expiredAt } = await relay.list(progress.after, wait, signal);

@@ -1,24 +1,24 @@
-# Scriptor
+# Mnésie
 
-[![« Celui avec la courbe jaune ». Reel, page ou document : décris-le comme tu t'en souviens, Scriptor le retrouve.](site/public/partage.png)](https://scriptor.benjamin-niddam.dev)
+[![« Celui avec la courbe jaune ». Reel, page ou document : décris-le comme tu t'en souviens, Mnésie le retrouve.](site/public/partage.png)](https://mnesie.benjamin-niddam.dev)
 
 **Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens.**
 
-Un reel, une page web, un PDF ou un document texte : envoie-le à Scriptor, il en garde l'original
+Un reel, une page web, un PDF ou un document texte : envoie-le à Mnésie, elle en garde l'original
 et une fiche. Plus tard, un détail suffit.
 
 - **Sur le PC**, sous Linux : une app dans sa fenêtre, avec bibliothèque, recherche, inspirations et
   envois. C'est le PC qui capture, transcrit, lit le texte à l'écran et garde les originaux.
-- **Sur Android** : les mêmes écrans, et Scriptor dans le menu « Partager ». Les fiches se
+- **Sur Android** : les mêmes écrans, et Mnésie dans le menu « Partager ». Les fiches se
   consultent et se cherchent même quand le PC est éteint.
-- **Dans un navigateur** : l'[app web](https://app-scriptor.benjamin-niddam.dev), à relier au PC comme
+- **Dans un navigateur** : l'[app web](https://app-mnesie.benjamin-niddam.dev), à relier au PC comme
   un téléphone.
 - **Dans Claude Code** : un serveur MCP en lecture seule.
-- **Dans un terminal** : la commande `scriptor`, pour capturer, chercher et relier les appareils.
+- **Dans un terminal** : la commande `mnesie`, pour capturer, chercher et relier les appareils.
 
 Le PC et le téléphone échangent par un relais, qui transmet des messages chiffrés sans pouvoir les
-lire. [Le site](https://scriptor.benjamin-niddam.dev) montre le résultat, et
-[ce que chaque machine voit](https://scriptor.benjamin-niddam.dev/fonctionnement.html).
+lire. [Le site](https://mnesie.benjamin-niddam.dev) montre le résultat, et
+[ce que chaque machine voit](https://mnesie.benjamin-niddam.dev/fonctionnement.html).
 
 ## Installation
 
@@ -26,25 +26,28 @@ Commence par le PC : sans lui, le téléphone et l'app web restent vides.
 
 ### PC sous Linux : AppImage
 
-[Télécharger la dernière version](https://github.com/benja971/scriptor/releases/latest/download/scriptor-x86_64.AppImage) :
-un seul fichier de 544 Mo, pour les PC x86-64, avec la commande `scriptor`, l'app dans sa fenêtre
+[Télécharger la dernière version](https://github.com/benja971/mnesie/releases/latest/download/mnesie-x86_64.AppImage) :
+un seul fichier de 544 Mo, pour les PC x86-64, avec la commande `mnesie`, l'app dans sa fenêtre
 et les outils dont ils ont besoin. Il n'y a rien d'autre à installer, ni droit administrateur.
 
-```bash
-chmod +x scriptor-x86_64.AppImage
-./scriptor-x86_64.AppImage --install
-```
+1. Autorise le fichier à s'exécuter : clic droit, « Propriétés », puis « Exécutable comme un
+   programme ». Linux le demande pour tout programme téléchargé. En ligne de commande :
+   `chmod +x mnesie-x86_64.AppImage`.
+2. Ouvre-le d'un double clic.
 
-Scriptor apparaît alors dans le lanceur d'applications, et la commande `scriptor` dans
-`~/.local/bin`. Le fichier téléchargé peut être supprimé. Sans `--install`, un double clic
-suffit pour ouvrir la fenêtre.
+Mnésie s'ouvre, et s'ajoute au lanceur d'applications. Le fichier téléchargé peut être supprimé.
+Le Modèle de transcription, 669 Mo, se télécharge depuis Hugging Face pendant que tu te sers déjà
+de l'app. Les vidéos reçues entre-temps sont transcrites dès qu'il est là. Voir
+l'[ADR 0019](docs/adr/0019-install-without-a-command.md).
 
 | Commande | Effet |
 | --- | --- |
-| `scriptor` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
-| `scriptor --download-model` | Télécharge le Modèle de transcription, 669 Mo, depuis Hugging Face |
-| `<nouvelle AppImage> --install` | Met à jour |
-| `scriptor --uninstall` | Retire l'app, sans toucher à la bibliothèque |
+| `mnesie` | Ouvre la fenêtre. Le service local démarre et s'arrête avec elle |
+| `<AppImage> --install` | Installe ou met à jour, sans ouvrir la fenêtre |
+| `mnesie --uninstall` | Retire l'app, sans toucher à la bibliothèque |
+
+Pour mettre à jour, ouvre la nouvelle AppImage d'un double clic. La commande `mnesie` est dans
+`~/.local/bin`.
 
 L'AppImage se monte avec FUSE, présent sur la plupart des bureaux Linux. Si `fusermount3`
 manque, installe le paquet `fuse3`, ou lance le fichier avec `--appimage-extract-and-run`.
@@ -59,15 +62,15 @@ Le paquet Nix embarque le binaire et ses Providers externes (`ffmpeg`,
 `parakeet-cli`, `yt-dlp`, `tesseract`, `poppler-utils`, `curl`, rendu Web) :
 
 ```bash
-nix build github:benja971/scriptor -o ~/.local/share/scriptor/package
-ln -s ~/.local/share/scriptor/package/bin/scriptor ~/.local/bin/scriptor
+nix build github:benja971/mnesie -o ~/.local/share/mnesie/package
+ln -s ~/.local/share/mnesie/package/bin/mnesie ~/.local/bin/mnesie
 ```
 
 Le lien `package` protège le paquet du ramasse-miettes de Nix.
 
 ### Téléphone Android
 
-[Télécharger l'APK](https://github.com/benja971/scriptor/releases/latest/download/scriptor.apk),
+[Télécharger l'APK](https://github.com/benja971/mnesie/releases/latest/download/mnesie.apk),
 pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-téléphone).
 
 ### Ce qui marche sans rien configurer
@@ -76,9 +79,9 @@ pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-t
 | --- | --- | --- |
 | Capturer un reel public, une page web, un PDF, un texte | oui | |
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
-| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | non | Le Modèle : `scriptor --download-model` |
+| Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | oui, une fois le Modèle téléchargé par l'app | Sans l'app : `mnesie --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
-| Retrouver les fiches sur le téléphone, partager depuis Android | non | Un [relais](relay/README.md), celui du projet ou le tien, et `scriptor sync` qui tourne sur le PC |
+| Retrouver les fiches sur le téléphone, partager depuis Android | non | [« Relier un appareil »](#relier-un-appareil) dans l'app |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
@@ -89,18 +92,18 @@ de NVIDIA, sous licence [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/
 
 ## App sur le PC
 
-`scriptor serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
+`mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, recherche,
 inspirations et envois. Elle n'est visible que depuis cet ordinateur.
 
-`scriptor-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
-lanceur. L'AppImage le contient déjà. Avec Nix, il attend `scriptor serve`, qui doit tourner à
+`mnesie-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
+lanceur. L'AppImage le contient déjà. Avec Nix, il attend `mnesie serve`, qui doit tourner à
 côté :
 
 ```bash
-nix build github:benja971/scriptor#desktop -o ~/.local/share/scriptor/desktop
-ln -s ~/.local/share/scriptor/desktop/bin/scriptor-desktop ~/.local/bin/scriptor-desktop
-ln -s ~/.local/share/scriptor/desktop/share/applications/dev.niddam.scriptor.desktop ~/.local/share/applications/
-ln -s ~/.local/share/scriptor/desktop/share/icons/hicolor/scalable/apps/dev.niddam.scriptor.svg ~/.local/share/icons/hicolor/scalable/apps/
+nix build github:benja971/mnesie#desktop -o ~/.local/share/mnesie/desktop
+ln -s ~/.local/share/mnesie/desktop/bin/mnesie-desktop ~/.local/bin/mnesie-desktop
+ln -s ~/.local/share/mnesie/desktop/share/applications/dev.niddam.mnesie.desktop ~/.local/share/applications/
+ln -s ~/.local/share/mnesie/desktop/share/icons/hicolor/scalable/apps/dev.niddam.mnesie.svg ~/.local/share/icons/hicolor/scalable/apps/
 ```
 
 Un lien vers Instagram s'ouvre dans le navigateur par défaut.
@@ -124,39 +127,44 @@ actions s'y font avec <kbd>Ctrl</kbd>, comme <kbd>Ctrl</kbd> <kbd>C</kbd>. Dans 
 <kbd>Ctrl</kbd> <kbd>+</kbd> et <kbd>Ctrl</kbd> <kbd>-</kbd> règlent le zoom, <kbd>F11</kbd> le
 plein écran, et <kbd>Ctrl</kbd> <kbd>Q</kbd> quitte.
 
-`scriptor-desktop --search` ouvre la recherche seule, par-dessus les autres fenêtres, et la
+`mnesie-desktop --search` ouvre la recherche seule, par-dessus les autres fenêtres, et la
 referme si elle est ouverte. Relie cette commande à une touche dans les réglages de ton bureau.
 Par exemple, avec niri :
 
 ```kdl
-Mod+Space repeat=false { spawn "scriptor-desktop" "--search"; }
+Mod+Space repeat=false { spawn "mnesie-desktop" "--search"; }
 ```
 
 Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 
-## Relier un téléphone
+## Relier un appareil
 
 L'[app Android](android/README.md) reçoit les partages et garde une copie des fiches, reçue par
-un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC :
+un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC,
+clique sur « Relier un appareil », puis vise le QR code avec l'appareil photo du téléphone ou de la
+tablette : Mnésie s'y ouvre et se relie. Sans l'app, la page ouverte propose de l'installer. Avec l'AppImage, la
+synchronisation continue ensuite fenêtre fermée, et reprend à chaque ouverture de session.
+
+Sans l'app, ou avec Nix, où un service utilisateur doit garder `mnesie sync` actif :
 
 ```bash
-scriptor relay join                # ou : scriptor relay join <ton relais> --code <code>
-scriptor sync                      # à laisser tourner
-scriptor device pair telephone     # affiche le QR code à scanner
+mnesie relay join                # ou : mnesie relay join <ton relais> --code <code>
+mnesie sync                      # à laisser tourner
+mnesie device pair telephone     # affiche le QR code à scanner
 ```
 
 Le relais transmet des messages chiffrés qu'il ne peut pas lire. Tu peux
-[héberger le tien](relay/host/README.md). `scriptor relay leave` y efface tout.
+[héberger le tien](relay/host/README.md). `mnesie relay leave` y efface tout.
 
 ## Claude Code
 
-`scriptor mcp` est un serveur MCP local, en lecture seule. Il laisse Claude Code
+`mnesie mcp` est un serveur MCP local, en lecture seule. Il laisse Claude Code
 retrouver une Source et lire sa Fiche :
 
 ```bash
-claude mcp add --scope user scriptor -- scriptor mcp
+claude mcp add --scope user mnesie -- mnesie mcp
 ```
 
 | Outil | Rôle |
@@ -170,20 +178,20 @@ quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
 
 ## Ligne de commande
 
-La commande `scriptor` capture et cherche sans passer par l'app, pour les scripts et les agents.
+La commande `mnesie` capture et cherche sans passer par l'app, pour les scripts et les agents.
 Une Capture garde sa Preuve, ses médias, ses Extractions et leur provenance dans un Référentiel
 local.
 
 ```bash
-scriptor capture <fichier-ou-url> --policy safe-local@1
-scriptor capture <url> --policy safe-web@1
-scriptor job wait <job_id>
-scriptor capture inspect <capture_id>
-scriptor capture search "une expression"
+mnesie capture <fichier-ou-url> --policy safe-local@1
+mnesie capture <url> --policy safe-web@1
+mnesie job wait <job_id>
+mnesie capture inspect <capture_id>
+mnesie capture search "une expression"
 ```
 
 `safe-web@1` capture les pages publiques et les publications Instagram ou
-LinkedIn. Pour ces publications, Scriptor récupère la caption et les médias
+LinkedIn. Pour ces publications, Mnésie récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
 transcription locale via Parakeet et des keyframes via ffmpeg. Un profil Instagram
 public donne sa bio et ses 12 derniers posts, légende et couverture seulement
@@ -193,7 +201,7 @@ La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle
 insensible à la casse.
 
-`scriptor knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
+`mnesie knowledge search "<mots>"` retrouve une Source d'après ses Fiches de
 connaissance, un Résultat par Source. Pour qu'un modèle distant décrive aussi les
 images, voir [Providers de Dérivés](docs/derive-provider.md#provider-distant).
 
@@ -205,7 +213,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo build
 cargo test
-scriptor-app-test
+mnesie-app-test
 cargo machete
 cargo deny check
 ```
@@ -213,20 +221,20 @@ cargo deny check
 Le devShell fournit `ffmpeg`, `parakeet-cli`, `yt-dlp`, les outils Rust et les
 providers web emballés par le projet.
 
-`scriptor-app-test` essaie l'app dans un navigateur, sur des reels inventés. Après un
+`mnesie-app-test` essaie l'app dans un navigateur, sur des reels inventés. Après un
 changement dans `app/`, lancez `node app/version.mjs` : les téléphones ne prennent la
 nouvelle version que si cette empreinte change. Pour voir l'app avec ces reels :
 
 ```bash
 node app/test/demo.mjs /tmp/demo
-XDG_DATA_HOME=/tmp/demo scriptor serve
+XDG_DATA_HOME=/tmp/demo mnesie serve
 ```
 
 `nix build .#appimage` construit l'AppImage, et `packaging/appimage/test.sh result` l'essaie dans
 six distributions. Elle est décrite dans l'[ADR 0014](docs/adr/0014-appimage-from-the-nix-packages.md).
 
 La fenêtre du PC a son propre shell, `nix develop .#desktop`. Après `cargo build` à la
-racine, `scriptor-desktop-test` pilote la vraie fenêtre et garde ses captures d'écran dans
+racine, `mnesie-desktop-test` pilote la vraie fenêtre et garde ses captures d'écran dans
 `target/desktop/`.
 
 Le site vitrine vit dans `site/`, à part de l'app. Il reprend sa recherche

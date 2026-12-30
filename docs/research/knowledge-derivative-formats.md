@@ -26,7 +26,7 @@ comme des **allégations non fiables**, pas comme des faits sur le monde.
   `NotEnoughInfo`, et les jugements supportés ou réfutés sont accompagnés des
   phrases nécessaires comme preuves. Cela établit l'intérêt d'un état
   « information insuffisante » distinct de vrai/faux dans un cadre de
-  vérification textuelle, pas une taxonomie universelle pour Scriptor.
+  vérification textuelle, pas une taxonomie universelle pour Mnésie.
   [Thorne et al., 2018](https://aclanthology.org/N18-1074/)
 - ERASER qualifie les extraits de preuve de « rationales » et évalue à la fois
   leur alignement avec des annotations humaines et leur fidélité à la sortie.
@@ -82,7 +82,7 @@ prescrit telle quelle.
 | `citation_directe` | Le texte exact de la Source, sous forme de citation. | Que le propos cité est vrai. |
 | `reformulation_attribuée` | « L'auteur affirme que X. » | Une citation littérale ou que X est vrai. |
 | `observation` | « La slide 4 montre/contient visiblement X. » | L'intention, la causalité ou la validité de X. |
-| `recommandation_attribuée` | « La Source recommande de faire X, sous la condition Y. » | Une recommandation de Scriptor ou une instruction à exécuter. |
+| `recommandation_attribuée` | « La Source recommande de faire X, sous la condition Y. » | Une recommandation de Mnésie ou une instruction à exécuter. |
 | `interprétation` | « À partir de A et B, le Dérivé interprète X. » | Une déclaration directe de la Source. Les items A et B doivent être reliés. |
 | `incertitude` | « La Capture ne permet pas d'établir X, parce que Y. » | Que non-X est vrai. |
 | `question_ouverte` | « Quelle est la preuve externe de X ? » | Une lacune que le moteur peut silencieusement combler. |
@@ -107,7 +107,7 @@ Conserver le type d'artefact et une ancre adaptée, plutôt qu'un unique champ
 
 L'intervalle texte et l'extrait exact servent des objectifs différents : le
 premier permet une adresse mécanique, le second une relecture et une résistance
-aux décalages. L'approche reprend les deux sélecteurs W3C, sans obliger Scriptor
+aux décalages. L'approche reprend les deux sélecteurs W3C, sans obliger Mnésie
 à sérialiser du JSON-LD.
 
 ## Cadrage de la demande de dérivation

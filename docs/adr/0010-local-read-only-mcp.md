@@ -4,7 +4,7 @@
 
 accepted
 
-`scriptor mcp` sert trois lectures à un client MCP, sur stdin et stdout : `search`, `get_record` et `read_text`. Le Référentiel reste sur la machine et aucun port n'est ouvert. Les lectures vivent dans `src/agent/library.rs`, sans rien connaître de MCP, pour servir aussi d'autres interfaces.
+`mnesie mcp` sert trois lectures à un client MCP, sur stdin et stdout : `search`, `get_record` et `read_text`. Le Référentiel reste sur la machine et aucun port n'est ouvert. Les lectures vivent dans `src/agent/library.rs`, sans rien connaître de MCP, pour servir aussi d'autres interfaces.
 
 ## Considered Options
 

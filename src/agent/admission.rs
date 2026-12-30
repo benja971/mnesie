@@ -51,7 +51,7 @@ fn admit_web(source: &Path, policy: &Policy) -> Result<Source> {
         "lightpanda",
         "instagram-provider",
         "linkedin-provider",
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         "yt-dlp",
     ];
     if policy

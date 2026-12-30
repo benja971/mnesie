@@ -104,7 +104,7 @@ where
             output_dir.display()
         )
     })?;
-    let mut command = isolated_web_command("scriptor-binary-acquirer");
+    let mut command = isolated_web_command("mnesie-binary-acquirer");
     command
         .process_group(0)
         .args(["--url", url, "--output-dir"])
@@ -185,7 +185,7 @@ where
     let browsers = renderer.map_or_else(|| vec!["firefox", "chromium"], |renderer| vec![renderer]);
     let mut completed = false;
     for browser in browsers {
-        let mut command = isolated_web_command("scriptor-page-renderer");
+        let mut command = isolated_web_command("mnesie-page-renderer");
         command
             .process_group(0)
             .args(["--browser", browser, "--url", url, "--output-dir"])

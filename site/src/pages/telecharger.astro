@@ -2,54 +2,114 @@
 import Page from '../layouts/Page.astro';
 import { RELAY, REPO, WEB_APP, findDownloads } from '../data/links.js';
 
-const [linux, android] = await findDownloads(['scriptor-x86_64.AppImage', 'scriptor.apk']);
+const [linux, android] = await findDownloads(['mnesie-x86_64.AppImage', 'mnesie.apk']);
+const detail = (...parts) => parts.filter(Boolean).join(' · ');
+// Un motif qui ressemble à un QR code, sans en être un : rien à scanner sur une image.
+const QR = Array.from({ length: 21 * 21 }, (_, at) => {
+  const [x, y] = [at % 21, Math.floor(at / 21)];
+  const corner = [[0, 0], [14, 0], [0, 14]].some(([left, top]) => x >= left - 1 && x <= left + 7 && y >= top - 1 && y <= top + 7);
+  return !corner && (x * 7 + y * 13 + x * y * 5 + ((x ^ y) * 3)) % 7 < 3 ? `M${x} ${y}h1v1h-1z` : '';
+}).join('');
 ---
-<Page title="Télécharger · Scriptor" description="Installer Scriptor sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
-  <div class="text get">
-    <h1>Commence par ton PC.</h1>
-    <p class="lead">C’est lui qui regarde, écoute et garde tout. Le téléphone et l’app web s’y relient ensuite : sans lui, ils restent vides.</p>
-    <p class="note" data-for="autre" hidden>Scriptor ne s’installe pas sur cet appareil. Il lui faut un PC sous Linux ; ici, tu pourras ouvrir l’app web une fois ce PC en place.</p>
+<Page title="Télécharger · Mnésie" description="Installer Mnésie sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
+  <section class="get">
+    <div class="offer">
+      <h1>Installe‑la sur ton PC. Emporte‑la partout.</h1>
+      <div data-device="linux">
+        <p>Le PC garde tout et fait le travail. Ton téléphone vient s’y relier ensuite.</p>
+        {linux ? <a class="button main" href={linux.url}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" /></svg>Télécharger pour Linux</a> : <a class="button main" href={`${REPO}#nix`}>Installer avec Nix</a>}
+        <small>{linux ? detail('AppImage', linux.weight, 'PC x86-64') : 'Le fichier à télécharger arrive bientôt.'}</small>
+      </div>
+      <div data-device="android" hidden>
+        <p>L’app se relie à Mnésie sur ton PC. Commence par lui : sans PC, elle reste vide.</p>
+        {android ? <a class="button main" href={android.url}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" /></svg>Télécharger pour Android</a> : <span class="soon">APK bientôt disponible</span>}
+        <small>{detail('APK', android?.weight, 'Android 13 ou plus')}</small>
+      </div>
+      <div data-device="autre" hidden>
+        <p>Mnésie s’installe sur un PC sous Linux. Ici, tu pourras ouvrir l’app web une fois ce PC en place.</p>
+        <a class="button main" href={WEB_APP}>Ouvrir l’app web</a>
+        <small>À relier à ton PC</small>
+      </div>
+    </div>
+    <div class="show" aria-hidden="true">
+      <div class="tilt">
+        <div class="window"><img src="/screens/pc.webp" alt="" width="1920" height="1200" fetchpriority="high" /></div>
+        <div class="handset"><img src="/screens/liste.webp" alt="" width="624" height="1350" /></div>
+      </div>
+    </div>
+  </section>
 
-    <ol class="devices">
-      <li data-device="linux" class="mine">
-        <h2>PC sous Linux</h2>
-        {linux ? (
-          <Fragment>
-            <p>Un seul fichier de 544 Mo, pour les PC x86-64. Essayé sur Ubuntu, Debian, Fedora et Arch. Dans le dossier du téléchargement :</p>
-            <pre><code>chmod +x scriptor-*.AppImage{'\n'}./scriptor-*.AppImage --install</code></pre>
-            <p>Scriptor apparaît alors parmi tes applications. S’il ne se lance pas, installe le paquet <code>fuse3</code>. Pour transcrire les paroles, <code>scriptor --download-model</code> ajoute un modèle de 488 Mo.</p>
-            <a class="button" href={linux}>Télécharger pour Linux</a>
-          </Fragment>
-        ) : (
-          <Fragment>
-            <p>Un fichier unique à télécharger est en préparation. D’ici là, l’installation passe par Nix, un gestionnaire de paquets qui s’ajoute à n’importe quelle distribution.</p>
-            <a class="button" href={`${REPO}#installation`}>Installer avec Nix</a>
-          </Fragment>
-        )}
-      </li>
-      <li data-device="android">
-        <h2>Téléphone Android</h2>
-        {RELAY.open ? (
-          <Fragment>
-            <p>Android 13 ou plus. Sur le PC, <code>scriptor relay join</code> t’inscrit sur le <a href="/confidentialite.html">relais ouvert à tous</a>, qui transmet des messages chiffrés sans pouvoir les lire. Tu peux aussi <a href={`${REPO}/blob/develop/relay/host/README.md`}>héberger le tien</a>.</p>
-            <p>Puis <code>scriptor device pair telephone</code> affiche un QR code : scanne-le dans l’app.</p>
-          </Fragment>
-        ) : (
-          <Fragment>
-            <p>Android 13 ou plus. Sur le PC, <code>scriptor device pair telephone</code> affiche un QR code : scanne-le dans l’app.</p>
-            <p>Les messages chiffrés passent par un <a href="/fonctionnement.html#qui-voit-quoi">relais</a>, un petit serveur à héberger soi-même pour l’instant.</p>
-          </Fragment>
-        )}
-        {android ? <a class="button" href={android}>Télécharger l’APK</a> : <span class="soon">APK bientôt disponible</span>}
-      </li>
-      <li data-device="web">
-        <h2>App web</h2>
-        <p>Les mêmes écrans dans un navigateur. À la première ouverture, colle le lien d’appairage affiché par ton PC.</p>
-        <p>Sur le PC lui-même, elle est à l’adresse <code>localhost:8420</code>, sans relais ni appairage.</p>
+  <div class="setup">
+    <section class="part" id="pc">
+      <div class="say">
+        <h2>Sur ton PC</h2>
+        <ol class="steps">
+          <li>Télécharge le fichier.</li>
+          <li>Dans ses propriétés, autorise‑le à s’exécuter. Linux le demande pour tout programme téléchargé.</li>
+          <li>Ouvre‑le d’un double clic : Mnésie s’ajoute à tes applications.</li>
+        </ol>
+        <ul class="chips"><li>Ubuntu</li><li>Debian</li><li>Fedora</li><li>Arch</li></ul>
+        <div class="acts">
+          {linux && <a class="button" href={linux.url}>AppImage</a>}
+          <a class="button" href={`${REPO}#nix`}>Avec Nix</a>
+        </div>
+      </div>
+      <div class="allow" aria-hidden="true">
+        <div class="props">
+          <b>Propriétés</b>
+          <span class="file"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4" /></svg>mnesie-x86_64.AppImage</span>
+          <span class="right">Exécutable comme un programme<i class="switch"></i></span>
+        </div>
+        <div class="launcher"><img src="/icon.svg" alt="" width="64" height="64" />Mnésie</div>
+      </div>
+    </section>
+
+    <section class="part" id="android">
+      <div class="say">
+        <h2>Sur ton téléphone</h2>
+        <ol class="steps">
+          <li>Installe l’app Android.</li>
+          <li>Sur le PC, clique sur « Relier un appareil ».</li>
+          <li>Vise le QR code avec l’appareil photo du téléphone, puis accepte : tes fiches arrivent, et Mnésie rejoint le menu Partager.</li>
+        </ol>
+        {android ? <a class="button" href={android.url}>APK pour Android</a> : <span class="soon">APK bientôt disponible</span>}
+      </div>
+      <div class="pairing">
+        <div class="scan" aria-hidden="true">
+          <svg viewBox="-2 -2 25 25"><path d={QR} />{[[0, 0], [14, 0], [0, 14]].map(([x, y]) => <path fill-rule="evenodd" d={`M${x} ${y}h7v7h-7zm1 1v5h5v-5zm1 1h3v3h-3z`} />)}</svg>
+          <div class="handset"><i></i></div>
+        </div>
+      </div>
+      {RELAY.open && <p class="fine">Les messages passent, chiffrés, par le <a href="/confidentialite.html">relais ouvert à tous</a>. Tu peux aussi <a href={`${REPO}/blob/develop/relay/host/README.md`}>héberger le tien</a>.</p>}
+    </section>
+
+    <section class="part half" id="web">
+      <div class="say">
+        <h2>Dans un navigateur</h2>
+        <p>Les mêmes écrans, sans rien installer de plus. Clique sur « Relier un appareil » sur ton PC, copie le lien, et colle‑le dans l’app web à la première ouverture.</p>
         <a class="button" href={WEB_APP}>Ouvrir l’app web</a>
-      </li>
-    </ol>
+      </div>
+      <div class="peek" aria-hidden="true"><span>{WEB_APP.replace('https://', '')}</span><img src="/screens/pc.webp" alt="" width="1920" height="1200" loading="lazy" /></div>
+    </section>
+
+    <section class="part half" id="paroles">
+      <div class="say">
+        <h2>Pour entendre les vidéos</h2>
+        <p>Rien à faire. Au premier lancement, Mnésie télécharge seule un modèle de 669 Mo, qui écrit ce qui se dit, en 25 langues d’Europe, sur ton PC. Tu peux déjà t’en servir : les paroles arrivent ensuite.</p>
+      </div>
+      <div class="voice" aria-hidden="true">{Array.from({ length: 44 }, (_, at) => <i style={`--h:${(18 + 78 * Math.abs(Math.sin(at * 0.7) * Math.cos(at * 0.23))).toFixed(0)}%;--d:${(at % 9) * -0.17}s`} />)}</div>
+    </section>
   </div>
+
+  <section class="trouble">
+    <h2>Si ça coince</h2>
+    <div>
+      <details><summary>Mnésie ne se lance pas</summary><p>Vérifie d’abord que le fichier est autorisé à s’exécuter. Sinon, il manque sans doute FUSE : installe le paquet <code>fuse3</code> de ta distribution.</p></details>
+      <details><summary>Le téléphone ne reçoit rien</summary><p>Vérifie que le PC est allumé et connecté. Mnésie continue d’envoyer tes fiches fenêtre fermée. Les partages faits pendant que le PC est éteint attendent son retour.</p></details>
+      <details><summary>Comment mettre à jour ?</summary><p>Télécharge le nouveau fichier, autorise‑le, et ouvre‑le d’un double clic. Il remplace l’ancien, et ta bibliothèque ne bouge pas.</p></details>
+      <details><summary>Et sous Windows, Mac ou iPhone ?</summary><p>Mnésie n’y existe pas. Avec un PC sous Linux déjà en place, l’app web s’ouvre dans leur navigateur.</p></details>
+    </div>
+  </section>
   <script>
     import '../scripts/device.js';
   </script>

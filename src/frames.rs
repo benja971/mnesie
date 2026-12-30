@@ -605,7 +605,7 @@ mod tests {
     fn unique_temp_dir(label: &str) -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "scriptor-test-frames-{label}-{}-{n}",
+            "mnesie-test-frames-{label}-{}-{n}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("creating test temporary directory");

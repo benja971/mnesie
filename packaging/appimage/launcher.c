@@ -26,7 +26,7 @@
 #include <unistd.h>
 
 #define STORE_FD 99
-#define MARKER "/.scriptor-store"
+#define MARKER "/.mnesie-store"
 #define SUFFIX "-relocated"
 #define PAGE ((uintptr_t)4096)
 #define MAX_HEADERS 64
@@ -40,7 +40,7 @@ struct image {
 };
 
 static _Noreturn void fail(const char *what) {
-    fprintf(stderr, "scriptor : %s : %s\n", what, strerror(errno));
+    fprintf(stderr, "mnesie : %s : %s\n", what, strerror(errno));
     _exit(127);
 }
 

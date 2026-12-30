@@ -36,7 +36,7 @@ fn guest(name: &str) -> String {
 
 fn temporary_directory() -> PathBuf {
     let directory = std::env::temp_dir().join(format!(
-        "scriptor-relay-{}-{}",
+        "mnesie-relay-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
@@ -61,13 +61,13 @@ impl Drop for Relay {
 type Settings = Vec<(&'static str, String)>;
 
 fn command(directory: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_scriptor-relay"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mnesie-relay"));
     command
-        .env("SCRIPTOR_RELAY_LISTEN", "127.0.0.1:0")
-        .env("SCRIPTOR_RELAY_DATABASE", directory.join("relay.db"))
-        .env("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256", sha256(LAPTOP))
-        .env("SCRIPTOR_RELAY_PROXIED", "true")
-        .env("SCRIPTOR_RELAY_APP", directory.join("app"));
+        .env("MNESIE_RELAY_LISTEN", "127.0.0.1:0")
+        .env("MNESIE_RELAY_DATABASE", directory.join("relay.db"))
+        .env("MNESIE_RELAY_LAPTOP_TOKEN_SHA256", sha256(LAPTOP))
+        .env("MNESIE_RELAY_PROXIED", "true")
+        .env("MNESIE_RELAY_APP", directory.join("app"));
     command
 }
 
@@ -95,7 +95,7 @@ impl Relay {
     }
 
     fn open() -> Self {
-        Self::with(&[("SCRIPTOR_RELAY_SIGNUP", "open")])
+        Self::with(&[("MNESIE_RELAY_SIGNUP", "open")])
     }
 
     fn with(settings: &[(&'static str, &str)]) -> Self {
@@ -373,7 +373,7 @@ fn plain_text_and_oversized_messages_are_refused() {
 
 #[test]
 fn a_full_mailbox_accepts_messages_again_once_emptied() {
-    let relay = Relay::with(&[("SCRIPTOR_RELAY_MAILBOX_BYTES", "100")]);
+    let relay = Relay::with(&[("MNESIE_RELAY_MAILBOX_BYTES", "100")]);
     let message = envelope(&"x".repeat(40));
     assert_eq!(relay.deposit(LAPTOP, "laptop", "a", &message), 201);
     assert_eq!(relay.deposit(LAPTOP, "laptop", "b", &message), 507);
@@ -407,12 +407,12 @@ fn the_app_is_served_without_a_token_from_the_same_origin() {
     let relay = Relay::with_phone();
     let app = relay.directory.join("app");
     std::fs::create_dir_all(&app).expect("dossier de l'app");
-    std::fs::write(app.join("index.html"), "<title>Scriptor</title>").expect("page");
+    std::fs::write(app.join("index.html"), "<title>Mnésie</title>").expect("page");
     let mut response = ureq::get(format!("{}/", relay.url)).call().expect("page");
     let policy = response.headers()["content-security-policy"].clone();
     assert!(policy.to_str().expect("CSP").contains("default-src 'self'"));
     let page = response.body_mut().read_to_string().expect("corps");
-    assert_eq!(page, "<title>Scriptor</title>");
+    assert_eq!(page, "<title>Mnésie</title>");
     assert_eq!(relay.call("GET", "/../relay.db", PHONE, b"").0, 404);
     assert_eq!(relay.call("GET", "/v1/inconnu", PHONE, b"").0, 404);
     // Le service worker de l'app intercepte ce partage. S'il manque, le relais
@@ -543,8 +543,8 @@ fn signup_follows_the_choice_of_the_host() {
     assert_eq!(signup(&closed, &given), (403, "signup_closed".into()));
 
     let by_code = Relay::with(&[
-        ("SCRIPTOR_RELAY_SIGNUP", "code"),
-        ("SCRIPTOR_RELAY_SIGNUP_CODE", secret),
+        ("MNESIE_RELAY_SIGNUP", "code"),
+        ("MNESIE_RELAY_SIGNUP_CODE", secret),
     ]);
     assert_eq!(signup(&by_code, "{}"), (403, "wrong_code".into()));
     assert_eq!(
@@ -568,11 +568,11 @@ fn signup_follows_the_choice_of_the_host() {
 #[test]
 fn a_bad_setting_stops_the_relay_at_startup() {
     for (name, value) in [
-        ("SCRIPTOR_RELAY_SIGNUP", "oui"),
-        ("SCRIPTOR_RELAY_SIGNUP", "code"),
-        ("SCRIPTOR_RELAY_PROXIED", "1"),
-        ("SCRIPTOR_RELAY_GUESTS_BYTES", "5G"),
-        ("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256", "abc"),
+        ("MNESIE_RELAY_SIGNUP", "oui"),
+        ("MNESIE_RELAY_SIGNUP", "code"),
+        ("MNESIE_RELAY_PROXIED", "1"),
+        ("MNESIE_RELAY_GUESTS_BYTES", "5G"),
+        ("MNESIE_RELAY_LAPTOP_TOKEN_SHA256", "abc"),
     ] {
         let directory = temporary_directory();
         let output = command(&directory)
@@ -593,13 +593,13 @@ fn pausing_guests_keeps_the_owner_served_and_their_data() {
     assert_eq!(relay.pair_for(&ada, "phone", "telephone-ada"), 201);
     assert_eq!(relay.deposit(&ada, "phone", "a", &envelope("fiche")), 201);
 
-    relay.settings = vec![("SCRIPTOR_RELAY_SIGNUP", "paused".into())];
+    relay.settings = vec![("MNESIE_RELAY_SIGNUP", "paused".into())];
     relay.restart();
     let messages = relay.error("GET", "/v1/messages", "telephone-ada", b"");
     assert_eq!(messages, (503, "paused".into()));
     assert_eq!(relay.deposit(PHONE, "laptop", "a", &envelope("lien")), 201);
 
-    relay.settings = vec![("SCRIPTOR_RELAY_SIGNUP", "closed".into())];
+    relay.settings = vec![("MNESIE_RELAY_SIGNUP", "closed".into())];
     relay.restart();
     assert_eq!(relay.pending_count("telephone-ada", ""), 1);
 }
@@ -608,12 +608,12 @@ fn pausing_guests_keeps_the_owner_served_and_their_data() {
 fn full_guests_are_refused_without_blocking_the_owner() {
     // Une ligne compte pour 1024 octets, en plus de son enveloppe de 132 octets.
     let relay = Relay::with(&[
-        ("SCRIPTOR_RELAY_SIGNUP", "open"),
-        ("SCRIPTOR_RELAY_GUEST_MAILBOX_BYTES", "264"),
-        ("SCRIPTOR_RELAY_GUEST_ACCOUNT_BYTES", "3468"),
-        ("SCRIPTOR_RELAY_GUESTS_BYTES", "4624"),
-        ("SCRIPTOR_RELAY_GUEST_DEVICES", "2"),
-        ("SCRIPTOR_RELAY_GUEST_ACCOUNTS", "2"),
+        ("MNESIE_RELAY_SIGNUP", "open"),
+        ("MNESIE_RELAY_GUEST_MAILBOX_BYTES", "264"),
+        ("MNESIE_RELAY_GUEST_ACCOUNT_BYTES", "3468"),
+        ("MNESIE_RELAY_GUESTS_BYTES", "4624"),
+        ("MNESIE_RELAY_GUEST_DEVICES", "2"),
+        ("MNESIE_RELAY_GUEST_ACCOUNTS", "2"),
     ]);
     let message = envelope(&"x".repeat(100));
     let deposit = |token: &str, recipient: &str, id: &str| {

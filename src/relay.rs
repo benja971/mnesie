@@ -128,7 +128,7 @@ pub struct Phone {
 pub fn directory() -> Result<PathBuf> {
     let directory = dirs::data_dir()
         .context("resolving data directory")?
-        .join("scriptor")
+        .join("mnesie")
         .join("relay");
     fs::DirBuilder::new()
         .recursive(true)
@@ -213,7 +213,7 @@ pub struct Client {
     token: String,
 }
 
-/// Inscription de ce PC, écrite par `scriptor relay join`.
+/// Inscription de ce PC, écrite par `mnesie relay join`.
 #[derive(Serialize, Deserialize)]
 struct Registration {
     url: String,
@@ -295,7 +295,7 @@ impl Client {
     pub fn connect() -> Result<Self> {
         let Some(RelayConfig { url, token_file }) = configured_relay()? else {
             let Registration { url, token } = read_registration()?
-                .context("ce PC n'a pas encore de relais : lance `scriptor relay join`")?;
+                .context("ce PC n'a pas encore de relais : lance `mnesie relay join`")?;
             return Ok(Self { url, token });
         };
         let url = url.trim_end_matches('/').to_string();
@@ -322,8 +322,8 @@ impl Client {
     pub fn describe(&self) -> Result<Description> {
         match self.call("GET", "/v1/relay", None)? {
             (200, body) => serde_json::from_slice(&body)
-                .with_context(|| format!("{} n'est pas un relais Scriptor", self.url)),
-            (404, _) => bail!("{} n'est pas un relais Scriptor à jour", self.url),
+                .with_context(|| format!("{} n'est pas un relais Mnésie", self.url)),
+            (404, _) => bail!("{} n'est pas un relais Mnésie à jour", self.url),
             (status, _) => bail!("{} a répondu {status}", self.url),
         }
     }
@@ -469,7 +469,7 @@ impl Client {
                 .context("parsing relay messages")?
                 .messages),
             (401, _) => bail!(
-                "{} ne connaît plus ce PC : lance `scriptor relay leave`, puis `scriptor relay join`, et relie tes appareils",
+                "{} ne connaît plus ce PC : lance `mnesie relay leave`, puis `mnesie relay join`, et relie tes appareils",
                 self.url
             ),
             (status, _) => bail!("listing relay messages returned {status}"),
@@ -537,7 +537,7 @@ impl Client {
         match self.call("PUT", &path, body)?.0 {
             201 => {}
             403 => bail!(
-                "ce relais n'accepte pas plus d'appareils : retires-en un avec `scriptor device revoke`"
+                "ce relais n'accepte pas plus d'appareils : retires-en un avec `mnesie device revoke`"
             ),
             409 => bail!("the relay already knows a device named {name}: revoke it first"),
             status => bail!("pairing returned {status}"),

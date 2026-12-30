@@ -1,31 +1,68 @@
 #!/bin/sh
 # Point d'entrée de l'AppImage, lancé par le shell du PC.
-#   sans argument     ouvre la fenêtre, avec le service local
-#   --install         ajoute Scriptor au lanceur d'applications et la commande `scriptor`
+#   sans argument     installe Mnésie si besoin, puis ouvre la fenêtre avec le service local
+#   --install         ajoute Mnésie au lanceur d'applications et la commande `mnesie`
 #   --uninstall       retire ce que --install a posé, sans toucher à la bibliothèque
-#   autre             commande `scriptor`, dont --download-model
+#   autre             commande `mnesie`, dont --download-model
 set -eu
 
 app=${APPDIR:-$(dirname "$(readlink -f "$0")")}
-id=dev.niddam.scriptor
+id=dev.niddam.mnesie
 data=${XDG_DATA_HOME:-$HOME/.local/share}
-command=$HOME/.local/bin/scriptor
+command=$HOME/.local/bin/mnesie
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-model=$data/scriptor/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$id.sync.desktop
 
 fail() {
-  echo "scriptor : $1" >&2
+  echo "mnesie : $1" >&2
   exit 1
 }
+
+# Avant de s'appeler Mnésie, l'app s'appelait Scriptor.
+former_id=dev.niddam.scriptor
+former_command=$HOME/.local/bin/scriptor
+former_entry=$data/applications/$former_id.desktop
+former_icon=$data/icons/hicolor/scalable/apps/$former_id.svg
 
 is_appimage() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(dd if="$1" bs=1 skip=8 count=2 2>/dev/null)" = AI ]
 }
 
+remove_files() {
+  if is_appimage "$1"; then
+    unlink "$1"
+  fi
+  shift
+  for file in "$@"; do
+    [ ! -e "$file" ] || unlink "$file"
+  done
+}
+
+version() {
+  "$app/bin/mnesie" --version | cut -d' ' -f2
+}
+
+# Vrai si ce fichier n'est pas encore installé, ou s'il est plus récent. Un programme d'une
+# autre origine, comme un paquet Nix, garde la main.
+should_install() {
+  [ -n "${APPIMAGE:-}" ] || return 1
+  if [ ! -e "$command" ] && [ ! -L "$command" ]; then
+    # Déjà installé autrement : pas de doublon dans le lanceur.
+    ! command -v mnesie >/dev/null 2>&1
+    return
+  fi
+  is_appimage "$command" || return 1
+  [ "$(readlink -f "$APPIMAGE")" != "$(readlink -f "$command")" ] || return 1
+  installed=$(sed -n 's/^X-AppImage-Version=//p' "$entry" 2>/dev/null) || installed=
+  current=$(version)
+  [ "$installed" != "$current" ] &&
+    [ "$(printf '%s\n%s\n' "$installed" "$current" | sort -V | tail -1)" = "$current" ]
+}
+
 open_window() {
   # Si un service tourne déjà, celui-ci s'arrête aussitôt et la fenêtre utilise l'autre.
-  "$app/bin/scriptor" serve >/dev/null 2>&1 &
+  "$app/bin/mnesie" serve >/dev/null 2>&1 &
   service=$!
   trap 'kill "$service" 2>/dev/null || true' EXIT
   trap 'exit 143' HUP INT TERM
@@ -40,7 +77,7 @@ open_window() {
   # L'isolement de WebKitGTK demande des espaces de noms, qu'Ubuntu refuse aux AppImage.
   # La fenêtre n'affiche que le service local : voir l'ADR 0014.
   export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-  "$app/bin/scriptor-desktop"
+  "$app/bin/mnesie-desktop"
 }
 
 install_app() {
@@ -54,30 +91,34 @@ install_app() {
     chmod 755 "$command.new"
     mv "$command.new" "$command"
   fi
-  sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop" >"$entry"
+  {
+    sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop"
+    echo "X-AppImage-Version=$(version)"
+  } >"$entry"
   # Remplace aussi une icône en lecture seule, comme le sont les fichiers de l'AppImage.
   install -m644 "$app/$id.svg" "$icon"
-  echo "Scriptor est installé : ouvre-le depuis le lanceur d'applications."
+  if is_appimage "$former_command"; then
+    remove_files "$former_command" "$former_entry" "$former_icon"
+  fi
+  echo "Mnésie est installée : ouvre-la depuis le lanceur d'applications."
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
-    *) echo "Pour la commande scriptor, ajoute ~/.local/bin à ton PATH." ;;
+    *) echo "Pour la commande mnesie, ajoute ~/.local/bin à ton PATH." ;;
   esac
-  [ -e "$model" ] || echo "Pour transcrire les vidéos (669 Mo à télécharger) : $command --download-model"
 }
 
 uninstall_app() {
-  if is_appimage "$command"; then
-    unlink "$command"
-  fi
-  for file in "$entry" "$icon"; do
-    [ ! -e "$file" ] || unlink "$file"
-  done
-  echo "Scriptor est désinstallé. Ta bibliothèque reste dans $data/scriptor."
+  remove_files "$command" "$entry" "$icon" "$autostart"
+  echo "Mnésie est désinstallée. Ta bibliothèque reste dans $data/mnesie."
 }
 
 case ${1:-} in
-  "") open_window ;;
+  "")
+    # Une installation qui échoue n'empêche pas d'ouvrir Mnésie.
+    if should_install; then "$app/AppRun" --install || true; fi
+    open_window
+    ;;
   --install) install_app ;;
   --uninstall) uninstall_app ;;
-  *) exec "$app/bin/scriptor" "$@" ;;
+  *) exec "$app/bin/mnesie" "$@" ;;
 esac

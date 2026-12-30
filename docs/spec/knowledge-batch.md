@@ -9,7 +9,7 @@ concurrence est atteinte.
 
 ## Solution
 
-`scriptor knowledge batch` crée un Job parent persistant depuis une liste
+`mnesie knowledge batch` crée un Job parent persistant depuis une liste
 explicite de Sources. Pour chaque Source, il lance une Capture avec une Policy
 de Capture explicite, attend son état terminal, puis lance `knowledge-card`
 avec une Policy locale explicite lorsque la Capture a réussi. Une Capture
@@ -32,7 +32,7 @@ Dérivé, Fiche et erreur.
 
 - Commande : `knowledge batch --source <url>` répétable ou `--source-file
   <chemin>` pour une liste UTF-8 locale, `--capture-policy`,
-  `--derive-policy`, `--provider scriptor-local-derive` et `--recipe
+  `--derive-policy`, `--provider mnesie-local-derive` et `--recipe
   knowledge-card` obligatoires. Les lignes vides et celles qui commencent par
   `#` sont ignorées.
 - Le parent est un Job distinct. Il termine `partial` dès qu'une Source échoue,
