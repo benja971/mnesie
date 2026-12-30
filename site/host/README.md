@@ -11,7 +11,9 @@ Une fois, sur le serveur :
 3. Envoie une première version (ci-dessous), puis lance `docker compose up -d`.
    Traefik lit les étiquettes du conteneur et prend le domaine, sans redémarrer.
 
-Pour changer de domaine : modifie `SITE_DOMAIN`, puis relance `docker compose up -d`.
+Pour changer de domaine : modifie `SITE_DOMAIN`, puis relance `docker compose up -d`. Pour que
+l'ancien renvoie vers le nouveau, copie aussi `old-domain.yaml`, et ajoute d'abord dans `.env`
+`OLD_DOMAIN=<ancien domaine>` et `COMPOSE_FILE=compose.yaml:old-domain.yaml`.
 
 À chaque version, depuis un PC avec Node et l'accès SSH :
 
