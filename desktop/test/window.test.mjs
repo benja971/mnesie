@@ -80,7 +80,17 @@ const words = async () => {
     y: Math.round((Number(cells[7]) + Number(cells[9]) / 2) / 2),
   }));
 };
-const see = (pattern) => until(`« ${pattern} » à l'écran`, async () => (await words()).find(({ text }) => pattern.test(text)));
+const see = async (pattern) => {
+  let read = [];
+  try {
+    return await until(`« ${pattern} » à l'écran`, async () => {
+      read = await words();
+      return read.find(({ text }) => pattern.test(text));
+    });
+  } catch (error) {
+    throw new Error(`${error.message}\nMots lus : ${read.map(({ text }) => text).join(' ')}`);
+  }
+};
 const clipboard = async (type) => (await run('xclip', ['-selection', 'clipboard', '-t', type, '-o'], { env, encoding: 'buffer', timeout: 5000 }).catch(() => ({ stdout: Buffer.alloc(0) }))).stdout;
 const xdotool = (...args) => run('xdotool', args.map(String), { env });
 const click = ({ x, y }) => xdotool('mousemove', x, y, 'click', 1);
@@ -281,8 +291,13 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await see(/^Markdown$/);
   await shot('7-depot');
   await xdotool('mouseup', 1);
-  await see(/^photo/);
+  // Le service a reçu le fichier : la source peut partir, et ne cache plus l'écran.
+  await until('le fichier déposé dans les Envois', async () => {
+    const { sends } = await (await fetch(`http://localhost:${PORT}/api/sends`)).json();
+    return sends.some(({ title }) => title?.startsWith('Farandole'));
+  });
   source.kill();
+  await see(/^photo/);
   await see(/^Farandole/);
   await see(/^Ajout.s$/);
   await shot('7-depose');
