@@ -29,6 +29,9 @@ pub enum AgentErrorCode {
     NotAPage,
     ProfilePrivate,
     ProfileUnavailable,
+    /// Une nouvelle tentative échouerait de la même façon.
+    YoutubeVideoRefused,
+    YoutubeVideoNotReady,
 }
 
 impl AgentErrorCode {
@@ -59,6 +62,8 @@ impl AgentErrorCode {
             Self::NotAPage => "web_not_a_page",
             Self::ProfilePrivate => "instagram_profile_private",
             Self::ProfileUnavailable => "instagram_profile_unavailable",
+            Self::YoutubeVideoRefused => "youtube_video_refused",
+            Self::YoutubeVideoNotReady => "youtube_video_not_ready",
         }
     }
 

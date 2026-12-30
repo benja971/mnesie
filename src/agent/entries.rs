@@ -19,7 +19,7 @@ use super::{
     derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
     knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
     list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
-    repository_dir, sha256_bytes, unique_id, write_json,
+    repository_dir, sha256_bytes, unique_id, write_json, youtube_capture,
 };
 use crate::remote_derive::THEMES;
 
@@ -531,6 +531,10 @@ pub(super) fn entry_id(identity: &str) -> String {
 pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     match shared_source(url).ok()? {
         SharedSource::Instagram { post, .. } => Some(post_entry_id(&post)),
+        SharedSource::YouTube { id, .. } => Some(entry_id(&format!(
+            "social:{}:{id}",
+            youtube_capture::PLATFORM
+        ))),
         SharedSource::LinkedIn { .. } => None,
         SharedSource::Page { url } => Some(entry_id_for_content(&sha256_bytes(url.as_bytes()))),
     }
@@ -560,6 +564,10 @@ pub(super) enum SharedSource {
     LinkedIn {
         url: String,
     },
+    YouTube {
+        url: String,
+        id: String,
+    },
     Page {
         url: String,
     },
@@ -569,7 +577,10 @@ impl SharedSource {
     /// Adresse confiée à la Capture, la même pour toutes les formes d'un lien.
     pub(super) fn into_url(self) -> String {
         match self {
-            Self::Instagram { url, .. } | Self::LinkedIn { url } | Self::Page { url } => url,
+            Self::Instagram { url, .. }
+            | Self::LinkedIn { url }
+            | Self::YouTube { url, .. }
+            | Self::Page { url } => url,
         }
     }
 }
@@ -607,7 +618,11 @@ pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'s
         });
     }
     if belongs_to("youtube.com") || belongs_to("youtu.be") {
-        return Err("Les vidéos YouTube ne sont pas encore acceptées.");
+        return youtube_capture::video_id(&canonical)
+            .map(|id| SharedSource::YouTube { url: canonical, id })
+            .ok_or(
+                "Sur YouTube, seules les vidéos sont acceptées, pas les chaînes ni les playlists.",
+            );
     }
     let is_linkedin = matches!(host, "linkedin.com" | "www.linkedin.com");
     // Une fragment `#/` ou `#!` choisit la page dans certaines apps web.
@@ -1092,6 +1107,22 @@ mod tests {
     }
 
     #[test]
+    fn every_link_to_a_video_leads_to_one_entry() {
+        let expected = shared_source("https://www.youtube.com/watch?v=7gT8VyDOW-I").unwrap();
+        for link in [
+            "https://youtu.be/7gT8VyDOW-I?si=abc",
+            "https://m.youtube.com/watch?v=7gT8VyDOW-I&t=60",
+            "https://www.youtube.com/shorts/7gT8VyDOW-I",
+        ] {
+            assert_eq!(shared_source(link).unwrap(), expected, "{link}");
+            assert_eq!(
+                entry_id_for_url(link),
+                Some(entry_id("social:youtube:7gT8VyDOW-I"))
+            );
+        }
+    }
+
+    #[test]
     fn a_link_that_cannot_be_captured_is_refused_with_its_reason() {
         for (link, reason) in [
             ("ftp://example.com/", "adresse web"),
@@ -1101,7 +1132,7 @@ mod tests {
             ("http://[::ffff:10.0.0.1]/", "publique"),
             ("https://www.instagram.com/explore/", "Instagram"),
             ("https://youtu.be/abc", "YouTube"),
-            ("https://m.youtube.com/watch?v=abc", "YouTube"),
+            ("https://www.youtube.com/@chaine", "YouTube"),
         ] {
             assert!(shared_source(link).unwrap_err().contains(reason), "{link}");
         }

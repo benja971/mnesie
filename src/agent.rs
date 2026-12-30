@@ -58,6 +58,7 @@ mod social_capture;
 mod sync;
 mod transcriptions;
 mod web_capture;
+mod youtube_capture;
 
 use error::CodedError;
 pub use error::{AgentErrorCode, coded_error};
@@ -1133,6 +1134,9 @@ fn run_knowledge_batch_command(command: KnowledgeBatchCommand) -> Result<()> {
 }
 
 fn canonical_batch_source(source: String) -> String {
+    if let Some(id) = youtube_capture::video_id(&source) {
+        return youtube_capture::watch_url(&id);
+    }
     let Ok(mut url) = Url::parse(&source) else {
         return source;
     };
@@ -3252,7 +3256,9 @@ fn capture_local_media(
         && [transcribe::PROVIDER, REPLACED_TRANSCRIBER]
             .iter()
             .any(|provider| policy_allows(&job.policy, provider));
-    if record_silent_video(job, proof_path, manifest, budget, media_order) {
+    if has_transcription(manifest, media_order)
+        || record_silent_video(job, proof_path, manifest, budget, media_order)
+    {
         // Rien à transcrire.
     } else if audio_allowed {
         if let Err(error) = capture_transcription(
@@ -3324,6 +3330,15 @@ fn capture_local_media(
         media_order,
     );
     cleanup_work_dir(&work_dir, manifest);
+}
+
+/// Vrai si la Source a donné les paroles avec sa vidéo.
+fn has_transcription(manifest: &Manifest, media_order: Option<u32>) -> bool {
+    let transcription = media_artifact_id(media_order, "transcription");
+    manifest
+        .extractions
+        .iter()
+        .any(|extraction| extraction.artifact_id == transcription)
 }
 
 fn record_image_ocr_cancellation_failure(manifest: &mut Manifest, error: &anyhow::Error) {
@@ -3618,6 +3633,11 @@ fn capture_frames(
         interval_secs: config.frame_interval_secs,
         scene_threshold: config.frame_scene_threshold,
         dedup_window_secs: config.frame_dedup_window_secs,
+        reading: if policy_allows(&manifest.policy, "tesseract") {
+            frames::ScreenReading::Allowed
+        } else {
+            frames::ScreenReading::Denied
+        },
     };
     match frames::extract_frames_limited(proof_path, work_dir, &frames_dir, frame_params, budget) {
         Ok(frame_count) => {
@@ -6086,6 +6106,7 @@ fn policy_for(value: &str) -> Result<Policy> {
             "lightpanda".to_string(),
             "instagram-provider".to_string(),
             "linkedin-provider".to_string(),
+            youtube_capture::PROVIDER.to_string(),
             "mnesie-binary-acquirer".to_string(),
             "yt-dlp".to_string(),
         ]);
@@ -6140,6 +6161,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "lightpanda",
         "instagram-provider",
         "linkedin-provider",
+        youtube_capture::PROVIDER,
         "mnesie-binary-acquirer",
         "yt-dlp",
     ];

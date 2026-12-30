@@ -62,8 +62,8 @@ let
     pkgs.ffmpeg-headless
     # `parakeet-cli` : le projet whisper.cpp le livre, d'où le nom du paquet.
     pkgs.whisper-cpp
-    # Deno ne sert qu'à YouTube.
-    (pkgs.yt-dlp.override { javascriptSupport = false; })
+    # YouTube demande un moteur JavaScript. Node est déjà embarqué, Deno pèserait en plus.
+    (pkgs.yt-dlp.override { jsRuntime = pkgs.nodejs-slim; })
     curl
   ];
   # Le binaire du paquet Nix, avec les outils ci-dessus au lieu des siens.

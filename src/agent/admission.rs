@@ -51,6 +51,7 @@ fn admit_web(source: &Path, policy: &Policy) -> Result<Source> {
         "lightpanda",
         "instagram-provider",
         "linkedin-provider",
+        super::youtube_capture::PROVIDER,
         "mnesie-binary-acquirer",
         "yt-dlp",
     ];

@@ -18,6 +18,8 @@ use anyhow::{Context, Result, bail};
 use crate::binary::ensure_present_in;
 use crate::resource::ResourceBudget;
 
+mod screens;
+
 /// Frames visées à intervalle régulier : ce qu'un Provider distant lit au plus.
 const TARGET_INTERVAL_FRAMES: f64 = 16.0;
 const MIN_INTERVAL_SECS: f64 = 2.0;
@@ -34,6 +36,15 @@ pub struct FrameExtractionParams {
     /// Fenêtre (en secondes) en-deçà de laquelle une Frame de changement de
     /// scène trop proche d'une Frame déjà gardée est ignorée.
     pub dedup_window_secs: u32,
+    pub reading: ScreenReading,
+}
+
+/// Lecture du texte des Frames, qui aide à choisir celles d'une longue vidéo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenReading {
+    Allowed,
+    /// La Policy de la Capture l'interdit.
+    Denied,
 }
 
 /// Une Frame extraite par une passe ffmpeg, avec son timestamp réel dans la
@@ -188,11 +199,24 @@ fn extract_frames_with_budget(
         return Ok(0);
     }
 
+    let duration = media_duration(input, path_env, budget)?;
+    if let Some(duration) = duration.filter(|duration| *duration >= screens::LONG_SECS) {
+        return screens::extract(
+            input,
+            tmp_dir,
+            frames_dir,
+            duration,
+            params.reading,
+            path_env,
+            budget,
+        );
+    }
+
     // `select` et non `fps` : `fps` livre l'image du milieu de chaque intervalle
     // avec l'heure du début, et aucune image pour une vidéo très courte.
     let interval_filter = format!(
         "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.3})',showinfo",
-        interval_secs(media_duration(input, path_env, budget)?, params)
+        interval_secs(duration, params)
     );
     let interval_frames = run_extraction_pass(
         input,
@@ -424,6 +448,15 @@ fn merge_and_write(
         retained.extend(kept.get(kept.len() / 2));
     }
 
+    write_frames(&retained, frames_dir, budget)
+}
+
+/// Écrit les Frames retenues, dans l'ordre. Ne crée aucun dossier s'il n'y en a pas.
+fn write_frames(
+    retained: &[&ExtractedFrame],
+    frames_dir: &Path,
+    budget: Option<&ResourceBudget<'_>>,
+) -> Result<usize> {
     if retained.is_empty() {
         return Ok(0);
     }
@@ -593,9 +626,9 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ExtractedFrame, FrameExtractionParams, MAX_READ_IMAGES, extract_frames_with_path,
-        interval_secs, is_near_uniform_color, media_id, merge_and_write, parse_showinfo_timestamps,
-        parse_signalstat, sampled,
+        ExtractedFrame, FrameExtractionParams, MAX_READ_IMAGES, ScreenReading,
+        extract_frames_with_path, interval_secs, is_near_uniform_color, media_id, merge_and_write,
+        parse_showinfo_timestamps, parse_signalstat, sampled,
     };
     use crate::fake_binary::write_executable;
     use crate::resource::ResourceBudget;
@@ -617,6 +650,7 @@ mod tests {
             interval_secs: 10,
             scene_threshold: 0.4,
             dedup_window_secs: 3,
+            reading: ScreenReading::Allowed,
         }
     }
 

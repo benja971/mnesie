@@ -18,7 +18,7 @@ const READ_LENGTH: usize = 20_000;
 
 const INSTRUCTIONS: &str = "\
 Mnésie is the user's local library of saved posts: Instagram reels, carousels and profiles, \
-LinkedIn posts, web pages, videos and documents. Use it when the user asks to find, recall \
+LinkedIn posts, YouTube videos, web pages and documents. Use it when the user asks to find, recall \
 or compare something they saved, such as a reel about a tool, an interface or a method.
 
 Call search first, then get_record on the promising results. Each record holds a summary, \

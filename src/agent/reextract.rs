@@ -9,9 +9,10 @@ use anyhow::{Context, Result, bail};
 
 use super::publication::StagedCapture;
 use super::{
-    Acquisition, AcquisitionResult, Job, JobOperation, Manifest, PreparedCapture, captures_dir,
-    create_job, has_missing_capability, instagram_profile, knowledge_social_identity,
+    Acquisition, AcquisitionResult, Job, JobOperation, Manifest, PreparedCapture, Provider,
+    captures_dir, create_job, has_missing_capability, instagram_profile, knowledge_social_identity,
     normalize_policy, now_secs, policy_for, read_json, sha256_file, social_capture, validate_id,
+    youtube_capture,
 };
 
 const CAPTION: &str = "extraction-caption";
@@ -44,6 +45,11 @@ fn parent_manifest(capture_id: &str) -> Result<Manifest> {
     Ok(manifest)
 }
 
+/// Les sous-titres d'une vidéo `YouTube` ne se relisent pas sans réseau.
+fn is_from_youtube(provider: &Provider) -> bool {
+    provider.name == youtube_capture::PROVIDER
+}
+
 pub(super) struct Reextraction<'a> {
     job: &'a Job,
     parent: Manifest,
@@ -74,12 +80,13 @@ impl Acquisition for Reextraction<'_> {
         manifest.capture_id = capture.capture_id().to_string();
         manifest.policy = self.job.policy.clone();
         manifest.published_at = now_secs();
-        manifest
-            .extractions
-            .retain(|extraction| extraction.artifact_id == CAPTION);
+        manifest.extractions.retain(|extraction| {
+            extraction.artifact_id == CAPTION || is_from_youtube(&extraction.provider)
+        });
         // Les autres Capabilities décrivent les Extractions refaites plus bas.
         manifest.capabilities.retain(|capability| {
-            matches!(capability.name.as_str(), "metadata" | "caption")
+            is_from_youtube(&capability.provider)
+                || matches!(capability.name.as_str(), "metadata" | "caption")
                 || capability
                     .name
                     .strip_prefix("media-")

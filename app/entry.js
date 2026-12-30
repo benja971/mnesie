@@ -60,7 +60,8 @@ const nature = (entry) => {
   if (kind === 'profile') return `Profil Instagram @${entry.handle}`;
   if (kind === 'page') return joined('Page web', siteOf(entry), entry.author);
   if (kind !== 'reel') return author(entry);
-  return `${isVideo(entry) ? 'Reel' : 'Post'} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
+  const name = entry.platform === 'youtube' ? 'Vidéo' : isVideo(entry) ? 'Reel' : 'Post';
+  return `${name} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 
 // « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
