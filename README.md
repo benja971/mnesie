@@ -175,9 +175,11 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | `search` | Recherche de connaissance, un Résultat par Source |
 | `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, liste des textes |
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
+| `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
 
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
-quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
+quels outils il cite », ou « code cet écran en t'appuyant sur les dashboards que j'ai
+enregistrés ». Les textes et les images lus sont transmis au modèle de Claude Code.
 
 ## Ligne de commande
 

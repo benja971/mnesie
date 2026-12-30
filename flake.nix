@@ -92,7 +92,9 @@
         # Les tests CLI sont exécutés par la CI dans le devShell, avec les Providers réels.
         doCheck = false;
         postInstall = ''
-          wrapProgram "$out/bin/mnesie" --prefix PATH : ${
+          # Un programme qui lance Mnésie, comme Claude Code sur NixOS, peut lui léguer ses
+          # bibliothèques : `ffmpeg` les chargerait à la place des siennes et ne démarrerait pas.
+          wrapProgram "$out/bin/mnesie" --unset LD_LIBRARY_PATH --prefix PATH : ${
             pkgs.lib.makeBinPath [ helpers pkgs.ffmpeg pkgs.whisper-cpp pkgs.yt-dlp pkgs.curl ]
           }
         '';

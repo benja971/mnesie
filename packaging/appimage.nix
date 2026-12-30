@@ -73,7 +73,8 @@ let
     }
     ''
       install -Dm755 ${mnesie}/bin/.mnesie-wrapped "$out/bin/mnesie"
-      wrapProgram "$out/bin/mnesie" --prefix PATH : ${lib.makeBinPath tools}
+      # Même raison que dans `flake.nix`.
+      wrapProgram "$out/bin/mnesie" --unset LD_LIBRARY_PATH --prefix PATH : ${lib.makeBinPath tools}
     '';
 
   licenses = pkgs.runCommand "mnesie-appimage-licenses" { } ''
