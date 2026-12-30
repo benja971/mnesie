@@ -115,6 +115,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/adder.js"),
     ),
     (
+        "/drop.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/drop.js"),
+    ),
+    (
         "/sw.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/sw.js"),

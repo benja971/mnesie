@@ -350,6 +350,25 @@ export const morph = (change, { from, to }) => {
   if (below && moved && below.top !== moved.top) spring(moved.node, [shift(0, below.top - moved.top), shift(0)], 'land');
 };
 
+/** Le voile d'un dépôt : son cadre gonfle, puis les feuilles se posent en éventail. */
+export const spreadSheets = (veil) => {
+  if (!wantsMotion()) return;
+  play(veil, HIDDEN, VISIBLE, 120);
+  spring(veil.firstChild, [{ transform: 'scale(0.965)' }, { transform: 'none' }], 'swell');
+  veil.querySelectorAll('.papers > *').forEach((paper, rank) => spring(paper, [{ translate: '0 46px', scale: 0.4, rotate: '0deg' }, { translate: '0 0', scale: 1 }], 'land', { delay: 30 + rank * 36 }));
+};
+/** Fichiers déposés : les feuilles montent vers la fenêtre d'ajout. Sinon le voile s'efface. */
+export const settleVeil = (veil, isDropped) => {
+  if (!wantsMotion()) {
+    veil.remove();
+    return;
+  }
+  veil.inert = true;
+  const ended = () => veil.remove();
+  if (isDropped) veil.querySelectorAll('.papers > *').forEach((paper) => paper.animate([{}, { translate: '0 -90px', scale: 0.3, rotate: '0deg', opacity: 0 }], { ...RETURNING, duration: 200 }));
+  veil.animate([VISIBLE, HIDDEN], RETURNING).finished.then(ended, ended);
+};
+
 /** Une feuille qui gonfle depuis le bouton qui l'ouvre. */
 export const swellFrom = (dialog, button) => {
   if (!wantsMotion()) return;

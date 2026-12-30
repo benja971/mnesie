@@ -265,6 +265,33 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await xdotool('key', 'Escape');
   await shot('6-fiche-ouverte');
 
+  // Des fichiers glissés depuis une autre application, posés n'importe où dans la fenêtre.
+  const [note, photo] = [join(home, 'Farandole d’été.md'), join(home, 'photo.heic')];
+  writeFileSync(note, '# Danse\n\nUne ronde.');
+  writeFileSync(photo, 'image');
+  const source = start('dragon-drop', ['--all', '--on-top', note, photo], { stdio: 'ignore' });
+  const sourceId = await until('la source du glissement', async () => (await xdotool('search', '--onlyvisible', '--class', 'dragon').catch(() => ({ stdout: '' }))).stdout.trim().split('\n').pop());
+  await xdotool('windowmove', '--sync', sourceId, 0, 0);
+  await sleep(500);
+  await xdotool('mousemove', 40, 40, 'mousedown', 1);
+  for (let step = 1; step <= 12; step += 1) {
+    await xdotool('mousemove', 40 + step * 50, 40 + step * 50);
+    await sleep(60);
+  }
+  await see(/^Markdown$/);
+  await shot('7-depot');
+  await xdotool('mouseup', 1);
+  await see(/^photo/);
+  source.kill();
+  await see(/^Farandole/);
+  await see(/^Ajout.s$/);
+  await shot('7-depose');
+  // La fiche ajoutée est dans la bibliothèque.
+  await xdotool('key', 'Escape');
+  await sleep(500);
+  await see(/^Farandole/);
+  await shot('7-bibliotheque');
+
   await xdotool('key', 'ctrl+q');
   assert.equal(await app.ended, 0);
   let rest;

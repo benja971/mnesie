@@ -1,4 +1,5 @@
 import { SEND_STATES, openAdder } from './adder.js';
+import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
@@ -1067,6 +1068,40 @@ const aloneFinder = () => {
 const entryOf = (send) =>
   source.state.entries.find((entry) => entry.id === send.entry_id || (send.capture_id && entry.capture_id === send.capture_id));
 
+// Ce que les Envois ne disent pas d'un dépôt : fichiers refusés, déjà présents, ou en cours
+// de copie. Ces lignes partent avec la fenêtre.
+let aside = [];
+
+const refusedFile = (name, message) => ({ id: crypto.randomUUID(), title: name, state: 'failed', error: { message } });
+
+const dropFiles = async (files) => {
+  const messages = files.map(refusal);
+  const ranks = messages.flatMap((message, rank) => (message ? [] : [rank]));
+  const copying = ranks.map((rank) => ({ id: crypto.randomUUID(), title: files[rank].name, state: 'queued' }));
+  aside = [...copying, ...files.flatMap(({ name }, rank) => (messages[rank] ? [refusedFile(name, messages[rank])] : [])), ...aside];
+  const show = () => (adding ? adding.refresh() : showAdder());
+  show();
+  if (!ranks.length) return;
+  let news;
+  try {
+    const answers = await source.sendFiles(ranks);
+    aside = aside.filter((send) => !copying.includes(send));
+    // La fiche d'un fichier déjà présent doit être lue avant d'y mener.
+    await source.reload();
+    news = answers.flatMap(({ name, state, entry_id: id, reason }) => {
+      if (state === 'refused') return [refusedFile(name, reason)];
+      return state === 'known' && entryOf({ entry_id: id }) ? [{ id: `known-${id}`, state, entry_id: id }] : [];
+    });
+  } catch (error) {
+    aside = aside.filter((send) => !copying.includes(send));
+    news = copying.map(({ title }) => refusedFile(title, error.message));
+  }
+  const ids = new Set(news.map(({ id }) => id));
+  aside = [...new Map(news.map((send) => [send.id, send])).values(), ...aside.filter(({ id }) => !ids.has(id))];
+  // Refermée pendant la copie, la fenêtre ne revient que pour ce qui n'est pas ajouté.
+  if (adding || news.length) show();
+};
+
 const showAdder = ({ typing = false } = {}) => {
   if (adding) return;
   seeking?.close?.(true);
@@ -1074,12 +1109,17 @@ const showAdder = ({ typing = false } = {}) => {
   const isPhone = compact.matches;
   adding = openAdder(
     {
-      sends: () => source.state.sends,
+      takesFiles: Boolean(source.sendFiles),
+      sends: () => [...aside, ...source.state.sends],
       entryOf,
       thumbnail,
       send: (link) => source.send(link),
       retry: (send) => source.retry(send),
-      forget: (send) => source.forget(send),
+      forget: async (send) => {
+        if (!aside.includes(send)) return source.forget(send);
+        aside = aside.filter((other) => other !== send);
+        adding.refresh();
+      },
       open: (entry) => {
         if (isPhone) location.replace(entryLink(entry));
         else location.hash = entryLink(entry);
@@ -1094,7 +1134,7 @@ const showAdder = ({ typing = false } = {}) => {
       closed: (draft) => {
         ui.link = draft;
         adding = null;
-        setTimeout(() => pending && !isBusy() && update());
+        aside = [];
       },
     },
   );
@@ -1577,6 +1617,10 @@ const listenToFrame = () => {
   });
 };
 
+const listenToFiles = () => {
+  if (source.sendFiles) listenToDrops({ canDrop: () => !document.querySelector('.alone, .gate'), dropped: dropFiles });
+};
+
 const listenToKeys = () => {
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented) return;
@@ -1664,7 +1708,10 @@ const listenToKeys = () => {
     // La touche Menu n'a pas de position : le menu s'ouvre sous la ligne.
     openMenu(menuItems(subject, node), event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : node);
   });
-  document.addEventListener('focusout', () => setTimeout(() => pending && !isBusy() && update()));
+  const catchUp = () => setTimeout(() => pending && !isBusy() && update());
+  document.addEventListener('focusout', catchUp);
+  // Une fenêtre qui s'efface n'est fermée qu'à la fin de son animation. `close` ne remonte pas.
+  document.addEventListener('close', catchUp, true);
 };
 
 const registerWorker = async () => {
@@ -1740,6 +1787,7 @@ const start = async () => {
     return;
   }
   listenToFrame();
+  listenToFiles();
   listenToKeys();
   followKeyboard();
   compact.addEventListener('change', render);

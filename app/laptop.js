@@ -72,8 +72,22 @@ export const openLaptop = () => {
     timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() ? 2_000 : 10_000);
   };
 
+  // Seule la fenêtre du PC en reçoit : un navigateur n'a pas ce canal.
+  const files = globalThis.webkit?.messageHandlers?.files;
+
   return {
     state,
+    /** Ajoute les fichiers de ces rangs dans le dernier dépôt, et dit ce que chacun est devenu. */
+    sendFiles:
+      files &&
+      (async (ranks) => {
+        const id = await files.postMessage(ranks);
+        return (await (await write('POST', '/api/drops', { id })).json()).files;
+      }),
+    reload: () => {
+      readAt = 0;
+      return refresh();
+    },
     start: (listener) => {
       changed = listener;
       document.addEventListener('visibilitychange', () => document.hidden || refresh());
