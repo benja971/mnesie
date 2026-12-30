@@ -85,7 +85,7 @@ const pictured = (pictures = [], withPaths) => {
   return [heading, ...(withPaths ? pictures.map(({ path }) => (/\s/.test(path) ? `@"${path}"` : `@${path}`)) : [])].join('\n');
 };
 
-export const FROM = { said: 'Dit', written: "Écrit à l'écran", shown: "Montré à l'écran" };
+export const FROM = { said: 'Dit ou en légende', written: "Écrit à l'écran", shown: "Montré à l'écran" };
 
 /** Où voir un élément dans la Source : un instant de la vidéo, ou une image du post. */
 export const placeOf = ({ artifact_id: id, time_secs: at }) => {

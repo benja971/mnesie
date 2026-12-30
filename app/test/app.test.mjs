@@ -577,7 +577,7 @@ test('le PC : la partie détaillée se lit, se copie et se demande', async () =>
   await page.keyboard.press('c');
   await page.locator('.toast', { hasText: 'Fiche copiée' }).waitFor();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  assert.match(copied, /^- Le même écart sépare toutes les tuiles\. \(valeurs : `gap: 12px` ; dit\)$/m);
+  assert.match(copied, /^- Le même écart sépare toutes les tuiles\. \(valeurs : `gap: 12px` ; dit ou en légende\)$/m);
   assert.match(copied, /^> 312 \| 4,8 % \| 27 j$/m);
 
   // Le Modèle distant n'est pas configuré ici : le refus se lit, et le bouton reste.
