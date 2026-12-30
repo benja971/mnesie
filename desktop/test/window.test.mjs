@@ -307,8 +307,15 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await see(/^Farandole/);
   await shot('7-bibliotheque');
 
+  // Une note encore en cours de frappe est gardée par la fermeture.
+  await xdotool('key', 'n');
+  await see(/^Ma$/);
+  await sleep(500);
+  await xdotool('type', '--delay', 20, 'note de derniere seconde');
   await xdotool('key', 'ctrl+q');
   assert.equal(await app.ended, 0);
+  const { entries } = await (await fetch(`http://localhost:${PORT}/api/library`)).json();
+  assert.ok(entries.some(({ note }) => note === 'note de derniere seconde'), 'la note est enregistrée');
   let rest;
   await until('la fin des processus de la fenêtre', async () => {
     rest = (await run('pgrep', ['-af', 'mnesie-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }))).stdout.trim();
