@@ -86,7 +86,7 @@ const pictured = (pictures = [], withPaths) => {
   return [heading, ...(withPaths ? pictures.map(({ path }) => (/\s/.test(path) ? `@"${path}"` : `@${path}`)) : [])].join('\n');
 };
 
-export const FROM = { said: 'Dit', written: "Écrit à l'écran", shown: "Montré à l'écran" };
+export const FROM = { said: 'Dit ou en légende', written: "Écrit à l'écran" };
 
 /** Où voir un élément dans la Source : un instant de la vidéo, ou une image du post. */
 export const placeOf = ({ artifact_id: id, time_secs: at }) => {
@@ -101,7 +101,7 @@ const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image dé
 const detailText = ({ detail }) => {
   if (!detail) return null;
   const line = (item) => {
-    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[item.origin].toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
+    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[item.origin]?.toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
     return `- ${item.text} (${facts.filter(Boolean).join(' ; ')})`;
   };
   return [

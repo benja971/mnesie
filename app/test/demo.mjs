@@ -38,7 +38,7 @@ export const REELS = [
       sections: [
         { title: 'Hiérarchie', items: [
           { text: "Un seul chiffre domine l'écran, deux fois plus grand que les autres.", values: ['92 px', '48 px'], reason: "L'œil sait où commencer.", origin: 'written', frame: 2 },
-          { text: 'La variation est à côté du chiffre.', values: ['+12,4 %'], reason: null, origin: 'shown', frame: 4 },
+          { text: 'La variation est à côté du chiffre.', values: ['+12,4 %'], reason: null, origin: null, frame: 4 },
         ] },
         { title: 'Espacements', items: [{ text: 'Le même écart sépare toutes les tuiles.', values: ['gap: 12px'], reason: null, origin: 'said', frame: null }] },
       ],
