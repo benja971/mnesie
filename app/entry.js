@@ -94,7 +94,7 @@ export const placeOf = ({ artifact_id: id, time_secs: at }) => {
   return rank === undefined ? null : `Image ${Number(rank) + 1}`;
 };
 
-const screenText = (screen) => `${placeOf(screen)} : ${screen.shows}\n${screen.text.replace(/^/gm, '> ')}`;
+const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image décrite automatiquement : ${screen.shows})`}\n${screen.text.replace(/^/gm, '> ')}`;
 
 /** Le détail en Markdown, pour Claude. */
 const detailText = ({ detail }) => {
@@ -105,7 +105,7 @@ const detailText = ({ detail }) => {
   };
   return [
     ...detail.sections.map(({ title, items }) => `### ${title}\n${items.map(line).join('\n')}`),
-    detail.screens.length > 0 && `### Texte lu sur les images\nLecture automatique : en cas de doute, l'image fait foi.\n\n${detail.screens.map(screenText).join('\n\n')}`,
+    detail.screens.length > 0 && `### Texte lu sur les images\nLecture automatique, parfois fausse : vérifie sur l'image les chiffres et les identifiants.\n\n${detail.screens.map(screenText).join('\n\n')}`,
     detail.unspecified.length > 0 && `### Ce que la source ne précise pas\n${detail.unspecified.map((text) => `- ${text}`).join('\n')}`,
   ]
     .filter(Boolean)
