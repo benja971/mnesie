@@ -5,9 +5,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const rendererModule = process.env.SCRIPTOR_PAGE_RENDERER_MODULE ?? "./page-renderer.mjs";
+const rendererModule = process.env.MNESIE_PAGE_RENDERER_MODULE ?? "./page-renderer.mjs";
 const { createPinnedProxy, launchBrowser, launchOptions, privateIp, protectContext, render, sameNetwork } = await import(rendererModule);
-const acquirerModule = process.env.SCRIPTOR_BINARY_ACQUIRER_MODULE ?? "./binary-acquirer.mjs";
+const acquirerModule = process.env.MNESIE_BINARY_ACQUIRER_MODULE ?? "./binary-acquirer.mjs";
 const { acquire } = await import(acquirerModule);
 
 assert.equal(privateIp("100.64.0.1"), true);
@@ -89,7 +89,7 @@ const binaryRedirectServer = createServer((_request, response) => {
 await new Promise((resolve) => binaryRedirectServer.listen(0, "127.0.0.1", resolve));
 const binaryRedirectAddress = binaryRedirectServer.address();
 assert.ok(binaryRedirectAddress && typeof binaryRedirectAddress !== "string");
-const binaryOutput = await mkdtemp(join(tmpdir(), "scriptor-acquirer-private-"));
+const binaryOutput = await mkdtemp(join(tmpdir(), "mnesie-acquirer-private-"));
 try {
   const publicOnly = async (value) => {
     if (new URL(value).hostname !== "public.test") throw new Error("web_private_target_refused");
@@ -117,7 +117,7 @@ const pageServer = createServer((request, response) => {
   response.writeHead(200, { "content-type": "text/html" }).end("<html></html>");
 });
 await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
-const pageOutput = await mkdtemp(join(tmpdir(), "scriptor-acquirer-page-"));
+const pageOutput = await mkdtemp(join(tmpdir(), "mnesie-acquirer-page-"));
 try {
   for (const flags of [["--as-page"], []]) {
     await acquire(["--url", `http://public.test:${pageServer.address().port}/`, "--output-dir", pageOutput, "--max-download-bytes", "1024", ...flags], {
@@ -132,7 +132,7 @@ try {
   await new Promise((resolve) => pageServer.close(resolve));
 }
 
-const rebindingOutput = await mkdtemp(join(tmpdir(), "scriptor-acquirer-rebinding-"));
+const rebindingOutput = await mkdtemp(join(tmpdir(), "mnesie-acquirer-rebinding-"));
 let preflightChecks = 0;
 try {
   await assert.rejects(
@@ -201,7 +201,7 @@ const fixtureAddress = fixtureServer.address();
 assert.ok(fixtureAddress && typeof fixtureAddress !== "string");
 const fixtureUrl = `http://public.test:${fixtureAddress.port}/`;
 for (const browserName of ["firefox", "chromium"]) {
-  const outputDir = await mkdtemp(join(tmpdir(), `scriptor-render-${browserName}-`));
+  const outputDir = await mkdtemp(join(tmpdir(), `mnesie-render-${browserName}-`));
   try {
     await render(["--output-dir", outputDir, "--url", fixtureUrl, "--browser", browserName, "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], {
       assertPublic: async () => undefined,
@@ -224,7 +224,7 @@ for (const browserName of ["firefox", "chromium"]) {
     await rm(outputDir, { recursive: true, force: true });
   }
 }
-const lightpandaOutput = await mkdtemp(join(tmpdir(), "scriptor-render-lightpanda-"));
+const lightpandaOutput = await mkdtemp(join(tmpdir(), "mnesie-render-lightpanda-"));
 try {
   await render(["--output-dir", lightpandaOutput, "--url", fixtureUrl, "--browser", "lightpanda", "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], {
     assertPublic: async () => undefined,
@@ -265,7 +265,7 @@ const hostileServer = createServer((request, response) => {
 await new Promise((resolve) => hostileServer.listen(0, "127.0.0.1", resolve));
 for (const browserName of ["firefox", "chromium"]) {
   const visit = async (path) => {
-    const outputDir = await mkdtemp(join(tmpdir(), "scriptor-render-hostile-"));
+    const outputDir = await mkdtemp(join(tmpdir(), "mnesie-render-hostile-"));
     try {
       await render(["--output-dir", outputDir, "--url", `http://public.test:${hostileServer.address().port}${path}`, "--browser", browserName, "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], guarded);
       return {
@@ -289,7 +289,7 @@ for (const server of [privateServer, hostileServer]) {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 }
-const failedOutput = await mkdtemp(join(tmpdir(), "scriptor-render-failure-"));
+const failedOutput = await mkdtemp(join(tmpdir(), "mnesie-render-failure-"));
 try {
   await assert.rejects(
     render(["--output-dir", failedOutput, "--url", `${fixtureUrl}failure`, "--browser", "firefox", "--max-output-bytes", "1048576", "--max-download-bytes", "1048576"], {

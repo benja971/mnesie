@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.content.ContentResolver;
 import android.content.Context;
@@ -51,7 +51,7 @@ final class Shares {
     String name = nameOf(uri);
     String mime = mimeOf(name, declared);
     if (mime == null) {
-      put(id, json("error", "Scriptor garde les liens, les PDF et les textes, pas ce type de fichier."));
+      put(id, json("error", "Mnésie garde les liens, les PDF et les textes, pas ce type de fichier."));
       return;
     }
     files.prepare();
@@ -135,7 +135,7 @@ final class Shares {
     return last == null ? "Document" : last;
   }
 
-  /** Rend `null` si Scriptor ne sait pas lire ce fichier. */
+  /** Rend `null` si Mnésie ne sait pas lire ce fichier. */
   private static String mimeOf(String name, String declared) {
     String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
     String type = declared == null ? "" : declared.toLowerCase(Locale.ROOT);

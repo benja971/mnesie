@@ -37,7 +37,7 @@ fn render(size: Size) -> String {
 }
 
 fn path() -> PathBuf {
-    glib::user_state_dir().join("scriptor").join("desktop.ini")
+    glib::user_state_dir().join("mnesie").join("desktop.ini")
 }
 
 /// Une taille absente ou illisible laisse la taille par défaut.

@@ -106,6 +106,8 @@ const checks = {
     assert.equal(hidden, 0);
     await page.fill('input', 'tram jaune');
     await page.waitForFunction(() => document.querySelector('.lit').getAttribute('src').includes('tram'));
+    const project = await open({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' }, '/le-projet.html');
+    assert.equal(await project.locator('.tell:visible').count(), 4);
   },
   'sans JavaScript, la page se lit': async () => {
     const page = await open({ javaScriptEnabled: false });
@@ -134,12 +136,54 @@ const checks = {
       }
     }
   },
-  'Télécharger met en avant l’appareil du visiteur': async () => {
-    const agents = { linux: 'X11; Linux x86_64', android: 'Linux; Android 15; Pixel 7', web: 'iPhone; CPU iPhone OS 18_0 like Mac OS X' };
+  'le champ de recherche se distingue des boutons et prend le clic': async () => {
+    const page = await open({ viewport: { width: 1440, height: 810 } });
+    await page.locator('.ask').click({ position: { x: 20, y: 30 } });
+    assert.ok(await page.locator('.ask input').evaluate((input) => input === document.activeElement));
+    const radius = (name) => page.locator(name).first().evaluate((node) => parseFloat(getComputedStyle(node).borderRadius));
+    assert.ok(await radius('.ask input') < 20 && await radius('.button') > 50);
+  },
+  'Télécharger propose un seul fichier, celui de l’appareil du visiteur': async () => {
+    const agents = { linux: 'X11; Linux x86_64', android: 'Linux; Android 15; Pixel 7', autre: 'iPhone; CPU iPhone OS 18_0 like Mac OS X' };
     for (const [device, system] of Object.entries(agents)) {
       const page = await open({ userAgent: `Mozilla/5.0 (${system})` }, '/telecharger.html');
-      assert.equal(await page.locator('.mine').getAttribute('data-device'), device);
-      assert.equal(await page.locator('.note').isVisible(), device === 'web');
+      assert.deepEqual(await page.locator('[data-device]:visible').evaluateAll((offers) => offers.map((offer) => offer.dataset.device)), [device]);
+      assert.equal(await page.locator('.button.main:visible').count(), 1);
+    }
+  },
+  'Télécharger ne demande aucune commande': async () => {
+    const page = await open({}, '/telecharger.html');
+    assert.equal(await page.locator('.steps li').count(), 6);
+    assert.doesNotMatch(await page.locator('main').textContent(), /chmod|--\w|mnesie [a-z]/);
+  },
+  'Le projet montre un temps de l’histoire à la fois, sans sortir de l’écran': async () => {
+    for (const viewport of [{ width: 1440, height: 810 }, { width: 390, height: 844 }]) {
+      const page = await open({ viewport }, '/le-projet.html');
+      for (const [at, name] of [[0.02, 't1'], [0.35, 't2'], [0.58, 't3'], [0.98, 't4']]) {
+        const { seen, out } = await page.evaluate(async (share) => {
+          scrollTo(0, (document.querySelector('.gather').offsetHeight - innerHeight) * share);
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const boxes = [...document.querySelectorAll('.thing')].map((node) => node.getBoundingClientRect());
+          return {
+            seen: [...document.querySelectorAll('.tell')].filter((node) => getComputedStyle(node).opacity > 0.5).map((node) => node.classList[1]),
+            out: boxes.filter(({ left, right, top, bottom }) => left < 0 || right > innerWidth || top < 0 || bottom > innerHeight).length,
+          };
+        }, at);
+        assert.deepEqual(seen, [name]);
+        // Au début, les souvenirs débordent exprès.
+        if (name !== 't1') assert.equal(out, 0, `${name} à ${viewport.width}`);
+      }
+    }
+  },
+  'le menu ramène à l’accueil depuis chaque page': async () => {
+    for (const viewport of [{ width: 1440, height: 810 }, { width: 360, height: 740 }]) {
+      for (const path of ['/fonctionnement.html', '/le-projet.html', '/telecharger.html']) {
+        const page = await open({ viewport }, path);
+        await page.locator('nav').getByText('Accueil', { exact: true }).click();
+        await page.waitForSelector('.story');
+        assert.equal(await page.locator('nav [aria-current]').innerText(), 'Accueil');
+        await page.close();
+      }
     }
   },
   'le relais ouvert à tous et sa page vont ensemble': async () => {

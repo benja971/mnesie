@@ -1,4 +1,4 @@
-# scriptor-relay
+# mnesie-relay
 
 Le relais transmet des enveloppes chiffrées entre un laptop, qui garde les
 Captures, et ses téléphones. Il ne peut pas lire leur contenu. Il garde une
@@ -30,26 +30,26 @@ son code et n'a pas cette limite.
 
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
-| `SCRIPTOR_RELAY_SIGNUP` | Qui peut inscrire un PC : voir ci-dessous | `closed` |
-| `SCRIPTOR_RELAY_SIGNUP_CODE` | Code demandé par `code`, 16 caractères au moins | aucun |
-| `SCRIPTOR_RELAY_INFORMATION_URL` | Page qui dit qui tient ce relais et ce qu'il garde, montrée à l'inscription | aucune |
-| `SCRIPTOR_RELAY_PROXIED` | `true` derrière un proxy : l'adresse du client est la dernière de `X-Forwarded-For` | `false` |
-| `SCRIPTOR_RELAY_LISTEN` | Adresse d'écoute | `127.0.0.1:8080`, `0.0.0.0:8080` dans l'image |
-| `SCRIPTOR_RELAY_DATABASE` | Fichier SQLite | `relay.db`, `/data/relay.db` dans l'image |
-| `SCRIPTOR_RELAY_APP` | Dossier des fichiers statiques de l'app | aucun, `/app` dans l'image |
-| `SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256` | Empreinte SHA-256, en hexadécimal, du jeton du propriétaire | aucun propriétaire |
-| `SCRIPTOR_RELAY_MAILBOX_BYTES` | Messages en attente, par Appareil du propriétaire | 500 Mio |
-| `SCRIPTOR_RELAY_GUEST_MAILBOX_BYTES` | Messages en attente, par Appareil invité | 100 Mio |
-| `SCRIPTOR_RELAY_GUEST_ACCOUNT_BYTES` | Tout ce que garde un Compte invité | 250 Mio |
-| `SCRIPTOR_RELAY_GUESTS_BYTES` | Tout ce que gardent les invités ensemble | 5 Gio |
-| `SCRIPTOR_RELAY_GUEST_ACCOUNTS` | Nombre de Comptes invités | 500 |
-| `SCRIPTOR_RELAY_GUEST_DEVICES` | Appareils par Compte invité, sans le PC | 5 |
+| `MNESIE_RELAY_SIGNUP` | Qui peut inscrire un PC : voir ci-dessous | `closed` |
+| `MNESIE_RELAY_SIGNUP_CODE` | Code demandé par `code`, 16 caractères au moins | aucun |
+| `MNESIE_RELAY_INFORMATION_URL` | Page qui dit qui tient ce relais et ce qu'il garde, montrée à l'inscription | aucune |
+| `MNESIE_RELAY_PROXIED` | `true` derrière un proxy : l'adresse du client est la dernière de `X-Forwarded-For` | `false` |
+| `MNESIE_RELAY_LISTEN` | Adresse d'écoute | `127.0.0.1:8080`, `0.0.0.0:8080` dans l'image |
+| `MNESIE_RELAY_DATABASE` | Fichier SQLite | `relay.db`, `/data/relay.db` dans l'image |
+| `MNESIE_RELAY_APP` | Dossier des fichiers statiques de l'app | aucun, `/app` dans l'image |
+| `MNESIE_RELAY_LAPTOP_TOKEN_SHA256` | Empreinte SHA-256, en hexadécimal, du jeton du propriétaire | aucun propriétaire |
+| `MNESIE_RELAY_MAILBOX_BYTES` | Messages en attente, par Appareil du propriétaire | 500 Mio |
+| `MNESIE_RELAY_GUEST_MAILBOX_BYTES` | Messages en attente, par Appareil invité | 100 Mio |
+| `MNESIE_RELAY_GUEST_ACCOUNT_BYTES` | Tout ce que garde un Compte invité | 250 Mio |
+| `MNESIE_RELAY_GUESTS_BYTES` | Tout ce que gardent les invités ensemble | 5 Gio |
+| `MNESIE_RELAY_GUEST_ACCOUNTS` | Nombre de Comptes invités | 500 |
+| `MNESIE_RELAY_GUEST_DEVICES` | Appareils par Compte invité, sans le PC | 5 |
 
 Le propriétaire est facultatif. Son Compte n'a ni limite de débit ni effacement
 automatique, et les invités ne peuvent pas prendre sa place. Tous les autres sont
 des invités.
 
-| `SCRIPTOR_RELAY_SIGNUP` | Nouveaux PC | Invités déjà inscrits |
+| `MNESIE_RELAY_SIGNUP` | Nouveaux PC | Invités déjà inscrits |
 | --- | --- | --- |
 | `closed` | refusés | servis |
 | `code` | avec le code | servis |
@@ -80,16 +80,16 @@ réessaient seuls après 15 secondes.
 | Compte invité dont le PC ne passe plus | 90 jours |
 | Compte invité sans aucun téléphone relié | 2 jours sans passage du PC |
 
-`scriptor relay leave`, sur le PC, efface tout de suite le Compte et ses messages.
+`mnesie relay leave`, sur le PC, efface tout de suite le Compte et ses messages.
 
 ## Administration
 
 ```console
-scriptor-relay accounts          # un Compte par ligne : dates, nombre d'appareils, place
-scriptor-relay erase <compte>    # efface un Compte
+mnesie-relay accounts          # un Compte par ligne : dates, nombre d'appareils, place
+mnesie-relay erase <compte>    # efface un Compte
 ```
 
-Les deux marchent pendant que le relais tourne. `scriptor relay status`, sur le PC
+Les deux marchent pendant que le relais tourne. `mnesie relay status`, sur le PC
 d'une personne, lui donne l'identifiant de son Compte.
 
 ## Appairage
@@ -242,7 +242,7 @@ Exemple :
 
 ## Côté laptop
 
-`scriptor relay join <adresse>` inscrit ce PC, avec `--code <code>` si le relais en
+`mnesie relay join <adresse>` inscrit ce PC, avec `--code <code>` si le relais en
 demande un. Sans adresse, il choisit le relais ouvert du projet. `relay status`
 montre le Compte, `relay leave` l'efface. Le lien d'appairage porte l'adresse du
 relais : l'APK et le navigateur la suivent, sans autre réglage.
@@ -251,29 +251,30 @@ Le propriétaire d'un relais écrit plutôt son jeton dans la configuration, qui
 avant l'inscription :
 
 ```toml
-# ~/.config/scriptor/config.toml
+# ~/.config/mnesie/config.toml
 [relay]
 url = "https://<relais>"
-token_file = "/home/<nom>/.config/scriptor/relay.token"
+token_file = "/home/<nom>/.config/mnesie/relay.token"
 ```
 
-- `scriptor sync` reçoit les partages, lance leur capture et tient les téléphones
-  à jour. Il doit tourner en permanence, dans un service utilisateur.
-- `scriptor device pair <nom>` affiche un QR code pour un téléphone, et le même
+- `mnesie sync` reçoit les partages, lance leur capture et tient les téléphones
+  à jour. Il doit tourner en permanence, dans un service utilisateur. L'AppImage s'en
+  charge seule dès qu'un téléphone est relié depuis l'app.
+- `mnesie device pair <nom>` affiche un QR code pour un téléphone, et le même
   lien à ouvrir dans un navigateur de PC. `device list` et `device revoke`
   gèrent les appareils appairés. Chacun a sa boîte, son jeton et sa clé :
-  en couper un ne touche pas les autres. `scriptor phone` reste accepté.
+  en couper un ne touche pas les autres. `mnesie phone` reste accepté.
 
 Un partage est écrit sur le disque du laptop avant son accusé de réception. Une
 capture échouée ou coupée par l'arrêt du PC est relancée après 1 minute, puis
 10 minutes, avant d'être signalée en échec. Les captures passent une par une. Un
 reel déjà décrit n'est pas capturé de nouveau. Les clés des téléphones restent
-dans `~/.local/share/scriptor/relay/`, lisible par toi seul.
+dans `~/.local/share/mnesie/relay/`, lisible par toi seul.
 
 ## Développement
 
 ```console
 cd relay
 cargo test
-docker build -f Dockerfile -t scriptor-relay ..
+docker build -f Dockerfile -t mnesie-relay ..
 ```

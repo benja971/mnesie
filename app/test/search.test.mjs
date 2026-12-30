@@ -1,6 +1,6 @@
-// La recherche de l'app et celle de `scriptor knowledge search` rendent les mêmes
+// La recherche de l'app et celle de `mnesie knowledge search` rendent les mêmes
 // posts, dans le même ordre, pour les mêmes raisons.
-// Lancer avec `scriptor-app-test`, après `cargo build`.
+// Lancer avec `mnesie-app-test`, après `cargo build`.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,12 +9,12 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { buildIndex, search } from '../search.js';
-import { REELS, writeLibrary } from './demo.mjs';
+import { REELS, ownModel, writeLibrary } from './demo.mjs';
 
 const run = promisify(execFile);
-const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
+const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
 const PORT = 8452;
-const home = mkdtempSync(join(tmpdir(), 'scriptor-search-'));
+const home = mkdtempSync(join(tmpdir(), 'mnesie-search-'));
 const env = { ...process.env, XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') };
 const images = Object.fromEntries(REELS.map(({ screen }) => [screen, Buffer.from(screen)]));
 
@@ -31,19 +31,20 @@ const text = (longest) => Array.from({ length: 3 + Math.floor(draw() * longest) 
 let server;
 let index;
 const library = async () => (await (await fetch(`http://localhost:${PORT}/api/library`)).json()).entries;
-const ask = async (query) => JSON.parse((await run(SCRIPTOR, ['knowledge', 'search', query, '--limit', '20'], { env })).stdout).results;
+const ask = async (query) => JSON.parse((await run(MNESIE, ['knowledge', 'search', query, '--limit', '20'], { env })).stdout).results;
 
 before(async () => {
+  ownModel(env.XDG_CONFIG_HOME);
   const reels = Array.from({ length: 60 }, (_, rank) => ({
     ...REELS[0], post: `RANDOM${rank}`, video: false, ago: rank, title: text(5), caption: text(40), transcript: text(300), summary: text(20), points: [text(8), text(8)], visual: text(20), tools: [], terms: [text(2), text(2)],
     handle: `${pick()}.${pick()}`, ocr: rank % 3 ? undefined : text(30),
   }));
   writeLibrary(join(home, 'data'), images, [...REELS.map((reel) => ({ ...reel, video: false })), ...reels]);
-  execFileSync(SCRIPTOR, ['knowledge', 'index', 'rebuild'], { env });
-  server = spawn(SCRIPTOR, ['serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  execFileSync(MNESIE, ['knowledge', 'index', 'rebuild'], { env });
+  server = spawn(MNESIE, ['serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ready, failed) => {
     server.stdout.once('data', ready);
-    server.once('exit', (code) => failed(new Error(`scriptor serve s'est arrêté (${code})`)));
+    server.once('exit', (code) => failed(new Error(`mnesie serve s'est arrêté (${code})`)));
   });
   const entries = await library();
   assert.equal(entries.length, REELS.length + reels.length);
@@ -61,7 +62,7 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-test('la recherche classe et explique comme `scriptor knowledge search`', async () => {
+test('la recherche classe et explique comme `mnesie knowledge search`', async () => {
   const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets', 'studio nord', 'zanzibar', 'violette zzz yyy xxx www'];
   const queries = [...known, ...Array.from({ length: 80 }, (_, rank) => [...Array.from({ length: 1 + Math.floor(draw() * 5) }, pick), ...(rank % 4 ? [] : ['zzz', 'yyy', 'xxx'])].join(' '))];
   const answers = new Map();

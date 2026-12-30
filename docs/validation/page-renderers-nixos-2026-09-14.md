@@ -6,7 +6,7 @@ l'utilisateur. Les URLs canoniques ont été conservées ici sans leurs paramèt
 de partage.
 
 Ce test concernait directement `nix develop --command
-scriptor-page-renderer`. Les temps et mémoires incluent donc le faible surcoût
+mnesie-page-renderer`. Les temps et mémoires incluent donc le faible surcoût
 du shell Nix. Chaque invocation utilisait une limite de téléchargement de 2 GiB
 et une limite de sortie de 1 GiB.
 
@@ -54,7 +54,7 @@ Source : `https://www.instagram.com/reel/DdKRcHJOeP3/`
 
 Les deux screenshots sont lisibles et montrent la publication demandée en
 arrière-plan. La boîte de consentement aux cookies Instagram masque toutefois
-la majeure partie du contenu. Scriptor n'accepte ni cookie ni interaction
+la majeure partie du contenu. Mnésie n'accepte ni cookie ni interaction
 métier, donc le renderer ne ferme pas cette boîte. Le succès prouve le contrat
 technique DOM, Markdown, screenshot, provenance et Découvertes, mais pas une
 Extraction complète du contenu de la publication.
@@ -71,7 +71,7 @@ Lightpanda est disponible seulement par sélection explicite : `capture <URL>
 --policy safe-web@1 --renderer lightpanda`. Il produit le DOM et le Markdown
 depuis une unique session CDP via `LP.getMarkdown`, sans screenshot, inventaire
 ni acquisition secondaire de ressources. La suite déterministe
-`nix develop --command scriptor-page-renderer-test` valide ce périmètre avec le
+`nix develop --command mnesie-page-renderer-test` valide ce périmètre avec le
 proxy épinglé, une fixture locale et l'absence des deux artefacts interdits.
 Cette validation n'est pas une mesure live comparable aux résultats Firefox et
 Chromium ci-dessus : elle ne leur attribue donc ni durée, ni mémoire, ni CPU.

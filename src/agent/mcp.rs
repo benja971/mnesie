@@ -17,7 +17,7 @@ const MAX_SEARCH_LIMIT: usize = 20;
 const READ_LENGTH: usize = 20_000;
 
 const INSTRUCTIONS: &str = "\
-Scriptor is the user's local library of saved posts: Instagram reels, carousels and profiles, \
+Mnésie is the user's local library of saved posts: Instagram reels, carousels and profiles, \
 LinkedIn posts, web pages, videos and documents. Use it when the user asks to find, recall \
 or compare something they saved, such as a reel about a tool, an interface or a method.
 
@@ -126,7 +126,7 @@ impl KnowledgeServer {
 impl ServerHandler for KnowledgeServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("scriptor", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("mnesie", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
     }
 }
@@ -152,7 +152,7 @@ fn answer<T>(result: Result<T>) -> Result<Json<T>, String> {
     result.map(Json).map_err(|error| {
         let error = agent_error(&error);
         let advice = if error.code.starts_with("index_") {
-            ". Ask the user to run `scriptor knowledge index rebuild`."
+            ". Ask the user to run `mnesie knowledge index rebuild`."
         } else {
             ""
         };

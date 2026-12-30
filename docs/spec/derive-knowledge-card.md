@@ -2,7 +2,7 @@
 
 ## Problem Statement
 
-Scriptor conserve déjà des Captures locales et Web avec leurs Preuves,
+Mnésie conserve déjà des Captures locales et Web avec leurs Preuves,
 Extractions, Artefacts, hashes et provenance. Un Dérivé peut être publié de
 façon immuable, mais aucun moteur sémantique n'est livré : les Recettes
 actuelles ne sont que des noms partageant une liste générique de claims.
@@ -12,7 +12,7 @@ mais ce problème dépasse ce domaine : un post social, une page, un document ou
 une vidéo restent difficiles à réemployer lorsqu'ils ne sont qu'archivés. Il
 faut pouvoir transformer explicitement une Capture en connaissances
 structurées, retrouvables par un Agent et vérifiables par un humain, sans
-confondre le contenu d'une Source avec une vérité établie par Scriptor.
+confondre le contenu d'une Source avec une vérité établie par Mnésie.
 
 Un carrousel social rend le manque concret : sa caption et ses images sont
 conservées, mais sans un Dérivé multimodal il faut relire toutes les slides
@@ -22,7 +22,7 @@ fact-checking, de réponse à une question ou de recommandation autonome.
 
 ## Solution
 
-Scriptor ajoute la Recette locale explicite `knowledge-card`. Elle publie une
+Mnésie ajoute la Recette locale explicite `knowledge-card`. Elle publie une
 Fiche de connaissance sourcée JSON depuis une Capture unique et une sélection
 vérifiée de ses Artefacts. La Fiche contient un Noyau de connaissance stable :
 sa Couverture du Dérivé et des Énoncés attribués atomiques, typés et reliés à
@@ -54,9 +54,9 @@ projet, comme Kodo, mais ne propose pas lui-même une modification du projet.
 8. En tant qu'utilisateur, je veux que le texte des images statiques puisse être extrait localement, y compris pour des slides sociales, afin de retrouver et réemployer les informations qu'elles portent.
 9. En tant qu'utilisateur, je veux qu'une vidéo contribue par sa transcription et ses Frames, afin d'exploiter sa parole et son contenu visuel sans transmettre le fichier vidéo brut.
 10. En tant qu'utilisateur, je veux voir quels Artefacts ont été examinés, exclus ou n'ont pas pu être exploités, afin de connaître les limites de la Fiche.
-11. En tant qu'Agent, je veux recevoir des Déclarations attribuées, afin de distinguer ce que la Source affirme de ce que Scriptor établit.
+11. En tant qu'Agent, je veux recevoir des Déclarations attribuées, afin de distinguer ce que la Source affirme de ce que Mnésie établit.
 12. En tant qu'Agent, je veux recevoir des Observations, afin de distinguer ce qui est directement présent dans un Artefact de toute interprétation.
-13. En tant qu'Agent, je veux recevoir des Recommandations attribuées, afin de réemployer les conseils d'une Source sans les présenter comme des conseils de Scriptor.
+13. En tant qu'Agent, je veux recevoir des Recommandations attribuées, afin de réemployer les conseils d'une Source sans les présenter comme des conseils de Mnésie.
 14. En tant qu'Agent, je veux recevoir des Interprétations avec leurs prémisses, afin de pouvoir séparer un raisonnement du Dérivé des déclarations de la Source.
 15. En tant qu'Agent, je veux recevoir des Incertitudes explicites, afin de ne pas transformer un Artefact illisible, absent ou ambigu en information inventée.
 16. En tant qu'humain, je veux que chaque Énoncé attribué pointe vers au moins un Artefact pertinent, afin de pouvoir revenir au matériau conservé.
@@ -67,7 +67,7 @@ projet, comme Kodo, mais ne propose pas lui-même une modification du projet.
 21. En tant qu'utilisateur, je veux que plusieurs tentatives créent plusieurs Dérivés immuables, afin de comparer des résultats sans modifier une connaissance déjà publiée.
 22. En tant qu'utilisateur, je veux qu'un échec d'OCR ou de moteur reste un état de Job structuré, afin de savoir ce qui manque sans publier une Fiche incomplète comme un succès.
 23. En tant qu'utilisateur, je veux que le Noyau de connaissance reste indépendant d'un domaine comme l'UI/UX, afin qu'il serve aussi à l'apprentissage, aux articles techniques ou à d'autres usages.
-24. En tant qu'utilisateur, je veux que le Noyau de connaissance puisse plus tard être organisé par un Profil de dérivation local, afin que des besoins métier récurrents n'exigent pas de modifier le coeur de Scriptor.
+24. En tant qu'utilisateur, je veux que le Noyau de connaissance puisse plus tard être organisé par un Profil de dérivation local, afin que des besoins métier récurrents n'exigent pas de modifier le coeur de Mnésie.
 25. En tant qu'utilisateur de Kodo, je veux qu'un Agent puisse utiliser une Fiche de veille avec le contexte réel du projet, afin de proposer ensuite une amélioration contextualisée sans que le Dérivé n'invente ce contexte.
 
 ## Implementation Decisions
@@ -75,13 +75,13 @@ projet, comme Kodo, mais ne propose pas lui-même une modification du projet.
 - La première capacité s'appelle `knowledge-card`. Elle remplace le rôle de premier flux sémantique précédemment attribué à la synthèse structurée, sans modifier les invariants d'ADR-0003 concernant la sélection de Contexte d'inférence, les budgets, les Artefacts transmis et la publication immuable.
 - La sortie de `knowledge-card` est une Fiche de connaissance sourcée JSON versionnée. Elle contient un Noyau de connaissance et ne réutilise pas le conteneur générique de claims des Recettes actuelles.
 - Le Noyau de connaissance expose la Couverture du Dérivé et une collection d'Énoncés attribués atomiques. Un Énoncé porte un identifiant stable dans la Fiche, son type, son texte, ses Ancrages de preuve et, pour une Interprétation, ses prémisses par identifiant d'Énoncé.
-- Les seuls types du premier jalon sont Déclaration attribuée, Observation, Recommandation attribuée, Interprétation et Incertitude. Une citation directe est une forme d'Ancrage de preuve, pas un type d'Énoncé. Aucun type ne signifie que Scriptor a validé la vérité externe de la Source.
+- Les seuls types du premier jalon sont Déclaration attribuée, Observation, Recommandation attribuée, Interprétation et Incertitude. Une citation directe est une forme d'Ancrage de preuve, pas un type d'Énoncé. Aucun type ne signifie que Mnésie a validé la vérité externe de la Source.
 - Tout Énoncé autre qu'une Incertitude doit porter au moins un Ancrage de preuve vers un Artefact effectivement sélectionné dans le Contexte d'inférence. Une Incertitude porte la limite concrète qui empêche d'établir sa proposition et référence l'Artefact concerné lorsqu'il existe.
 - L'Ancrage minimal du premier jalon réutilise une Référence d'Artefact et le meilleur Locator déjà conservé, comme une page PDF, une Frame horodatée ou une slide ordonnée. Les extraits textuels avec offsets, les sélecteurs de citation et les régions image par Énoncé restent une extension ultérieure.
 - La Couverture du Dérivé déclare les Artefacts réellement examinés, exclus ou non exploitables et le motif correspondant. Une Fiche ne prétend jamais couvrir un Artefact exclu ou illisible.
 - Le constructeur de Contexte demeure multimodal et borné : textes et images sélectionnés sont transmis, tandis que les binaires vidéo, audio et document bruts restent exclus. Les Dérivés antérieurs ne deviennent jamais des entrées implicites.
 - Les images statiques sont traitées comme une modalité transverse. L'OCR local est appliqué de façon homogène aux images pertinentes, notamment aux médias sociaux et aux Frames, et publie une Extraction avec sa provenance. Une image peut cependant rester utile comme Observation même sans texte OCR fiable.
-- Le moteur local `scriptor-local-derive` est livré comme Provider de la Recette. Il ne réalise aucun appel distant et retourne une Fiche conforme au contrat versionné ; Scriptor refuse toute sortie, Référence ou type non conforme avant publication.
+- Le moteur local `mnesie-local-derive` est livré comme Provider de la Recette. Il ne réalise aucun appel distant et retourne une Fiche conforme au contrat versionné ; Mnésie refuse toute sortie, Référence ou type non conforme avant publication.
 - Le Contrat agent conserve le cycle de vie asynchrone existant de `derive`, le snapshot de Policy, la validation des paramètres non secrets, l'immuabilité, les reprises explicites, la lecture bornée et l'indexation des Dérivés publiés.
 - Un Profil de dérivation est réservé comme extension : il organisera une projection métier versionnée à partir du même Noyau de connaissance, sans remplacer ce Noyau ni contourner la provenance. Le premier jalon ne charge ni n'exécute de Profil utilisateur.
 - Une vérification externe est un flux distinct sur un corpus de Sources supplémentaire. Elle ne fait pas partie de `knowledge-card` et ne modifie pas rétroactivement les Énoncés attribués publiés.

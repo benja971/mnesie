@@ -332,7 +332,7 @@ fn acquire_linkedin(
         version: "1".to_string(),
         parameters: json!({"anonymous_get":true, "structured_data":"json-ld"}),
         dependencies: vec![ProviderDependency {
-            name: "scriptor-binary-acquirer".to_string(),
+            name: "mnesie-binary-acquirer".to_string(),
             version: "1".to_string(),
         }],
     };

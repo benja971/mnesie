@@ -63,7 +63,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     role: 'combobox',
     'aria-expanded': 'true',
     'aria-controls': 'found',
-    'aria-label': 'Rechercher dans Scriptor',
+    'aria-label': 'Rechercher dans Mnésie',
     value: query,
   });
   const asked = () => input.value.trim();

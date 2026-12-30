@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.app.Activity;
 import android.content.ClipData;
@@ -13,9 +13,9 @@ import java.io.IOException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Ce que l'app web demande à Android, sous le nom `ScriptorAndroid`. */
+/** Ce que l'app web demande à Android, sous le nom `MnesieAndroid`. */
 final class Bridge {
-  static final String NAME = "ScriptorAndroid";
+  static final String NAME = "MnesieAndroid";
 
   private final Activity activity;
   private volatile double top;
@@ -90,7 +90,7 @@ final class Bridge {
   public boolean copy(String text) {
     activity
         .getSystemService(ClipboardManager.class)
-        .setPrimaryClip(ClipData.newPlainText("Scriptor", text));
+        .setPrimaryClip(ClipData.newPlainText("Mnésie", text));
     return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
   }
 

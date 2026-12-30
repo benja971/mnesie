@@ -7,11 +7,11 @@ DOM rendu, sans cookie, endpoint privé ni URL de collection persistée.
 ## Commande
 
 ```console
-scriptor knowledge batch --source-file /tmp/instagram-saas-links.txt \
+mnesie knowledge batch --source-file /tmp/instagram-saas-links.txt \
   --capture-policy safe-web@1 \
   --derive-policy safe-local@1 \
   --recipe knowledge-card \
-  --provider scriptor-local-derive
+  --provider mnesie-local-derive
 ```
 
 Job parent : `job-3170862-1790035728307829927`.

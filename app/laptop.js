@@ -1,4 +1,4 @@
-// Source de données du PC : le serveur local `scriptor serve`.
+// Source de données du PC : le serveur local `mnesie serve`.
 const LIBRARY_DELAY = 60_000;
 const ACTIVE = new Set(['queued', 'capturing', 'describing']);
 
@@ -6,7 +6,7 @@ const request = async (path, options) => {
   const response = await fetch(path, options);
   if (response.ok) return response;
   const body = await response.json().catch(() => null);
-  throw new Error(body?.error?.message ?? `Scriptor a répondu ${response.status}`);
+  throw new Error(body?.error?.message ?? `Mnésie a répondu ${response.status}`);
 };
 
 const write = (method, path, body) =>
@@ -28,7 +28,7 @@ export const openLaptop = () => {
   let timer;
   let readAt = 0;
   const seen = {};
-  const state = { kind: 'laptop', entries: [], themes: [], sends: [], online: true, loaded: false };
+  const state = { kind: 'laptop', entries: [], themes: [], sends: [], setup: null, online: true, loaded: false };
 
   // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.
   const read = async (path) => {
@@ -45,6 +45,8 @@ export const openLaptop = () => {
     return moved;
   };
 
+  const isDownloading = () => state.setup?.model.state === 'downloading';
+
   const refresh = async () => {
     clearTimeout(timer);
     let moved = false;
@@ -55,7 +57,8 @@ export const openLaptop = () => {
       const libraryFirst = wanted && (await readLibrary());
       const sendsMoved = await read('/api/sends');
       const libraryMoved = libraryFirst || (sendsMoved && !wanted && (await readLibrary()));
-      moved = sendsMoved || libraryMoved || !state.online || !state.loaded;
+      const setupMoved = await read('/api/setup');
+      moved = sendsMoved || libraryMoved || setupMoved || !state.online || !state.loaded;
       state.online = true;
       state.loaded = true;
       state.failure = null;
@@ -66,7 +69,7 @@ export const openLaptop = () => {
     }
     if (moved) changed();
     const active = state.sends.some((send) => ACTIVE.has(send.state));
-    timer = setTimeout(refresh, document.hidden ? 60_000 : active ? 2_000 : 10_000);
+    timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() ? 2_000 : 10_000);
   };
 
   return {
@@ -87,6 +90,15 @@ export const openLaptop = () => {
     },
     send: async (text) => {
       await write('POST', '/api/sends', { url: text });
+      await refresh();
+    },
+    invite: async (relay) => {
+      const invitation = await (await write('POST', '/api/devices', relay)).json();
+      await refresh();
+      return invitation;
+    },
+    revoke: async (name) => {
+      await request(`/api/devices/${name}`, { method: 'DELETE' });
       await refresh();
     },
     retry: async (send) => {

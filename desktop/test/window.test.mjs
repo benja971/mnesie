@@ -1,5 +1,5 @@
 // Tests de la fenêtre du PC, vue de l'extérieur : souris, clavier et image de l'écran.
-// Lancer avec `scriptor-desktop-test`, après `cargo build`.
+// Lancer avec `mnesie-desktop-test`, après `cargo build`.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,19 +10,19 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { drawScreens, writeLibrary, writeSends } from '../../app/test/demo.mjs';
+import { drawScreens, ownModel, writeLibrary, writeSends } from '../../app/test/demo.mjs';
 
 const run = promisify(execFile);
 const { chromium } = createRequire(import.meta.url)('playwright');
-const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
-const DESKTOP = resolve(process.env.SCRIPTOR_DESKTOP_BIN);
-const SHOTS = resolve(process.env.SCRIPTOR_SHOTS ?? 'target/desktop');
+const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
+const DESKTOP = resolve(process.env.MNESIE_DESKTOP_BIN);
+const SHOTS = resolve(process.env.MNESIE_SHOTS ?? 'target/desktop');
 const PORT = 8433;
 const DELAY = 30_000;
 const RED = 'srgb(254,0,0)';
 const BLUE = 'srgb(0,0,254)';
 
-const home = mkdtempSync(join(tmpdir(), 'scriptor-desktop-'));
+const home = mkdtempSync(join(tmpdir(), 'mnesie-desktop-'));
 const opened = join(home, 'opened');
 const env = {
   ...process.env,
@@ -91,14 +91,14 @@ const channels = (value) => value.match(/[\d.]+/g).slice(0, 3).map(Number);
 const near = (value, expected) => channels(value).every((channel, rank) => Math.abs(channel - channels(expected)[rank]) < 40);
 
 const serve = async () => {
-  server = start(SCRIPTOR, ['serve', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  server = start(MNESIE, ['serve', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ready) => server.stdout.once('data', ready));
 };
 const desktop = () => start(DESKTOP, ['--port', String(PORT)]);
 
 // La vidéo d'un vrai reel : H.264 et AAC dans un MP4. Rouge puis bleue, pour la voir avancer.
 const useReelVideo = () => {
-  const captures = join(env.XDG_DATA_HOME, 'scriptor', 'v2', 'captures');
+  const captures = join(env.XDG_DATA_HOME, 'mnesie', 'v2', 'captures');
   const id = `capture-${parseInt(createHash('sha256').update('DEMO1').digest('hex').slice(0, 12), 16)}`;
   const file = join(captures, id, 'proofs', 'media-0.mp4');
   const colors = ['red', 'blue'].flatMap((name) => ['-f', 'lavfi', '-i', `color=${name}:s=540x960:r=30:d=4`]);
@@ -122,6 +122,7 @@ const useFakeBrowser = () => {
 };
 
 before(async () => {
+  ownModel(env.XDG_CONFIG_HOME);
   mkdirSync(SHOTS, { recursive: true });
   mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
   const chrome = await chromium.launch();
@@ -148,7 +149,7 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
 
   await serve();
   await see(/Biblioth/);
-  const { stdout } = await xdotool('search', '--class', 'dev.niddam.scriptor');
+  const { stdout } = await xdotool('search', '--class', 'dev.niddam.mnesie');
   assert.ok(stdout.trim(), 'la fenêtre porte le nom de son entrée dans le lanceur');
   await see(/^Dashboard/);
   await sleep(1000);
@@ -198,7 +199,7 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
 
   // Le raccourci du bureau ouvre la recherche seule. Copier l'efface, Entrée ouvre la fiche.
   const search = async () => assert.equal(await start(DESKTOP, ['--search']).ended, 0);
-  const isSearching = async () => Boolean((await xdotool('search', '--onlyvisible', '--name', '^Recherche Scriptor$').catch(() => ({ stdout: '' }))).stdout.trim());
+  const isSearching = async () => Boolean((await xdotool('search', '--onlyvisible', '--name', '^Recherche Mnésie$').catch(() => ({ stdout: '' }))).stdout.trim());
   await search();
   await until('la fenêtre de recherche', isSearching);
   await see(/Derni/);
@@ -220,10 +221,10 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   assert.equal(await app.ended, 0);
   let rest;
   await until('la fin des processus de la fenêtre', async () => {
-    rest = (await run('pgrep', ['-af', 'scriptor-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }))).stdout.trim();
+    rest = (await run('pgrep', ['-af', 'mnesie-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }))).stdout.trim();
     return !rest;
   }).catch((error) => {
     throw new Error(`${error.message}\n${rest}`);
   });
-  assert.match(readFileSync(join(env.XDG_STATE_HOME, 'scriptor', 'desktop.ini'), 'utf8'), /width=\d+/);
+  assert.match(readFileSync(join(env.XDG_STATE_HOME, 'mnesie', 'desktop.ini'), 'utf8'), /width=\d+/);
 });

@@ -109,7 +109,7 @@ def main(store_paths: str, launcher: str, destination: str) -> None:
     known = frozenset(name[:HASH_LENGTH].encode() for name in names)
     store = Path(destination)
     store.mkdir(parents=True)
-    (store / ".scriptor-store").touch()
+    (store / ".mnesie-store").touch()
     shared = store / ".launcher"
     shutil.copy(launcher, shared)
     shared.chmod(0o755)

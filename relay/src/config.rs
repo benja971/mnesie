@@ -23,26 +23,26 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self> {
-        let owner = text("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256")?
+        let owner = text("MNESIE_RELAY_LAPTOP_TOKEN_SHA256")?
             .map(|digest| {
                 Sha256Digest::from_hex(&digest).context(
-                    "SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256 doit contenir 64 chiffres hexadécimaux",
+                    "MNESIE_RELAY_LAPTOP_TOKEN_SHA256 doit contenir 64 chiffres hexadécimaux",
                 )
             })
             .transpose()?;
         Ok(Self {
-            listen: text("SCRIPTOR_RELAY_LISTEN")?.unwrap_or_else(|| "127.0.0.1:8080".into()),
-            app: env::var_os("SCRIPTOR_RELAY_APP")
+            listen: text("MNESIE_RELAY_LISTEN")?.unwrap_or_else(|| "127.0.0.1:8080".into()),
+            app: env::var_os("MNESIE_RELAY_APP")
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
             owner,
             service: Service {
                 admission: admission()?,
-                information: text("SCRIPTOR_RELAY_INFORMATION_URL")?,
-                is_proxied: match text("SCRIPTOR_RELAY_PROXIED")?.as_deref() {
+                information: text("MNESIE_RELAY_INFORMATION_URL")?,
+                is_proxied: match text("MNESIE_RELAY_PROXIED")?.as_deref() {
                     None | Some("false") => false,
                     Some("true") => true,
-                    Some(_) => bail!("SCRIPTOR_RELAY_PROXIED doit valoir true ou false"),
+                    Some(_) => bail!("MNESIE_RELAY_PROXIED doit valoir true ou false"),
                 },
             },
         })
@@ -50,24 +50,24 @@ impl Config {
 }
 
 pub fn database() -> PathBuf {
-    env::var_os("SCRIPTOR_RELAY_DATABASE").map_or_else(|| PathBuf::from("relay.db"), PathBuf::from)
+    env::var_os("MNESIE_RELAY_DATABASE").map_or_else(|| PathBuf::from("relay.db"), PathBuf::from)
 }
 
 pub fn quotas() -> Result<Quotas> {
     let bytes = |name, mebibytes: u64| number(name, mebibytes.saturating_mul(MIB));
     Ok(Quotas {
-        owner_mailbox_bytes: bytes("SCRIPTOR_RELAY_MAILBOX_BYTES", 500)?,
-        guest_mailbox_bytes: bytes("SCRIPTOR_RELAY_GUEST_MAILBOX_BYTES", 100)?,
-        guest_account_bytes: bytes("SCRIPTOR_RELAY_GUEST_ACCOUNT_BYTES", 250)?,
-        guests_bytes: bytes("SCRIPTOR_RELAY_GUESTS_BYTES", 5 * 1024)?,
-        guest_accounts: number("SCRIPTOR_RELAY_GUEST_ACCOUNTS", 500)?,
-        guest_devices: number("SCRIPTOR_RELAY_GUEST_DEVICES", 5)?,
+        owner_mailbox_bytes: bytes("MNESIE_RELAY_MAILBOX_BYTES", 500)?,
+        guest_mailbox_bytes: bytes("MNESIE_RELAY_GUEST_MAILBOX_BYTES", 100)?,
+        guest_account_bytes: bytes("MNESIE_RELAY_GUEST_ACCOUNT_BYTES", 250)?,
+        guests_bytes: bytes("MNESIE_RELAY_GUESTS_BYTES", 5 * 1024)?,
+        guest_accounts: number("MNESIE_RELAY_GUEST_ACCOUNTS", 500)?,
+        guest_devices: number("MNESIE_RELAY_GUEST_DEVICES", 5)?,
     })
 }
 
 fn admission() -> Result<Admission> {
-    let code = text("SCRIPTOR_RELAY_SIGNUP_CODE")?;
-    match text("SCRIPTOR_RELAY_SIGNUP")?.as_deref() {
+    let code = text("MNESIE_RELAY_SIGNUP_CODE")?;
+    match text("MNESIE_RELAY_SIGNUP")?.as_deref() {
         None | Some("closed") => Ok(Admission::Closed),
         Some("open") => Ok(Admission::Open),
         Some("paused") => Ok(Admission::Paused),
@@ -76,12 +76,12 @@ fn admission() -> Result<Admission> {
                 .filter(|code| code.len() >= CODE_MIN_CHARS)
                 .with_context(|| {
                     format!(
-                        "SCRIPTOR_RELAY_SIGNUP_CODE doit contenir {CODE_MIN_CHARS} caractères au moins"
+                        "MNESIE_RELAY_SIGNUP_CODE doit contenir {CODE_MIN_CHARS} caractères au moins"
                     )
                 })?;
             Ok(Admission::Code(Sha256Digest::of(code.as_bytes())))
         }
-        Some(_) => bail!("SCRIPTOR_RELAY_SIGNUP doit valoir closed, code, open ou paused"),
+        Some(_) => bail!("MNESIE_RELAY_SIGNUP doit valoir closed, code, open ou paused"),
     }
 }
 

@@ -23,7 +23,7 @@ Parakeet lit 25 langues d'Europe : allemand, anglais, bulgare, croate, danois, e
 
 Limite connue : le contrôle de langue ne reconnaît pas toute lecture fausse. Sur des voix de synthèse, il signale l'arabe, le chinois et le turc, mais laisse passer le coréen et le vietnamien, que Parakeet ne lit pas. Il laisse aussi passer un grec et un finnois mal lus. Il signale parfois à tort une vidéo anglaise faite d'une liste de conseils sans mots de liaison.
 
-Le Modèle est sous licence CC-BY-4.0, qui demande de citer NVIDIA. Il n'est ni dans le dépôt, ni dans l'AppImage. `scriptor --download-model` le prend à une révision figée, reprend un téléchargement coupé et vérifie son empreinte.
+Le Modèle est sous licence CC-BY-4.0, qui demande de citer NVIDIA. Il n'est ni dans le dépôt, ni dans l'AppImage. L'app, ou `mnesie --download-model`, le prend à une révision figée, reprend un téléchargement coupé et vérifie son empreinte.
 
 Une ancienne configuration qui nomme un Modèle de Whisper utilise Parakeet et l'annonce. Le réglage `language` n'a plus d'effet : Parakeet reconnaît la langue seul. Les transcriptions déjà faites restent lisibles, car une Capture est immuable. Une Policy écrite à la main doit nommer `parakeet-cli` au lieu de `whisper-cli`.
 

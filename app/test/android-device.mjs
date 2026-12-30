@@ -11,7 +11,7 @@ import { startRelay } from './relay.mjs';
 
 const { _android, chromium } = createRequire(import.meta.url)('playwright');
 const [apk, screenshots] = process.argv.slice(2);
-const APP = 'dev.niddam.scriptor';
+const APP = 'dev.niddam.mnesie';
 const ACTIVITY = `${APP}/.MainActivity`;
 const LINK = 'https://www.instagram.com/reel/NATIF/';
 
@@ -29,11 +29,11 @@ const until = async (what, check) => {
   }
   throw new Error(`Toujours pas : ${what}`);
 };
-const isInFront = () => /topResumedActivity=.*dev\.niddam\.scriptor/.test(shell('dumpsys activity activities'));
+const isInFront = () => /topResumedActivity=.*dev\.niddam\.mnesie/.test(shell('dumpsys activity activities'));
 // Arrêt brutal, comme quand Android manque de mémoire. `am force-stop` annulerait les envois.
 const kill = async () => {
   shell(`run-as ${APP} kill -9 $(pidof ${APP})`);
-  await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
+  await until('Mnésie est fermée', () => !shell(`pidof ${APP} || true`).trim());
 };
 // Une image chargée n'est pas forcément peinte : seule la capture de l'écran le prouve.
 const paintedThumbnails = async (page) => {
@@ -114,7 +114,7 @@ const relay = await startRelay();
 adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
 adb('install', '-r', apk);
 shell('settings put secure show_ime_with_hard_keyboard 1');
-// Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Scriptor.
+// Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Mnésie.
 shell('settings put global hide_error_dialogs 1');
 let device;
 // Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
@@ -128,14 +128,14 @@ const openPage = async () => {
 };
 
 try {
-  step('Scriptor est proposé pour un partage de texte');
-  assert.match(shell('cmd package query-activities --brief -a android.intent.action.SEND -t text/plain'), /dev\.niddam\.scriptor/);
+  step('Mnésie est proposée pour un partage de texte');
+  assert.match(shell('cmd package query-activities --brief -a android.intent.action.SEND -t text/plain'), /dev\.niddam\.mnesie/);
 
   step('la caméra du scan démarre, puis le lien collé relie le téléphone');
   shell(`pm grant ${APP} android.permission.CAMERA`);
   shell(`am start -W -n ${ACTIVITY}`);
   let page = await openPage();
-  await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+  await page.getByRole('heading', { name: 'Relie cet appareil à ton PC' }).waitFor();
   await screenshot('1-appairage');
   await page.getByRole('button', { name: 'Scanner le QR code' }).click();
   await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
@@ -143,12 +143,42 @@ try {
   await page.getByRole('button', { name: 'Relier' }).click();
   await page.getByText('En attente de ton PC').waitFor();
 
+  step('un lien scanné avec l’appareil photo demande un accord, puis relie');
+  const scan = async (command) => {
+    shell('input keyevent HOME');
+    await until("l'accueil est devant", () => !isInFront());
+    shell(`am start -W ${command}`);
+    await until('la demande est à l’écran', () => dialog().includes('Changer de PC'));
+  };
+  const dialog = () => {
+    shell('uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true');
+    return shell('cat /sdcard/window.xml 2>/dev/null || true');
+  };
+  const choose = async (label) => {
+    const [, left, top, right, bottom] = new RegExp(`text="${label}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'i').exec(dialog()).map(Number);
+    shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
+  };
+  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml`);
+  const before = paired();
+  const scanned = await relay.pair('tablette');
+  const byPage = `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d mnesie://relier/ --es link '${scanned}' -p ${APP}`;
+  await scan(byPage);
+  await screenshot('12-demande-de-liaison');
+  await choose('Annuler');
+  assert.equal(paired(), before, 'un refus ne change rien');
+  await scan(byPage);
+  await choose('Relier');
+  await until('la nouvelle clé est gardée', () => paired().includes(scanned.split('.')[2]));
+  await page.getByText('En attente de ton PC').waitFor();
+  // Le relais du projet : Android donne ce lien à l'app une fois le domaine vérifié.
+  assert.match(shell(`cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://app-mnesie.benjamin-niddam.dev/#pair=v1'`), /dev\.niddam\.mnesie/);
+
   step('les fiches arrivent, et un lien Instagram sort de l’app');
   const entries = REELS.map(entryOf);
   for (const [rank, entry] of entries.entries()) {
     const known = { record_id: entry.id, updated_at: new Date().toISOString() };
-    await relay.send('s22', { type: 'record', ...known, record: entry });
-    await relay.send('s22', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
+    await relay.send('tablette', { type: 'record', ...known, record: entry });
+    await relay.send('tablette', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
   }
   await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
   await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 6).every((image) => image.naturalWidth > 0));
@@ -175,7 +205,7 @@ try {
   // Chrome ouvre encore son écran d'accueil et repasserait devant.
   shell('am force-stop com.android.chrome');
   shell(`am start -W -n ${ACTIVITY}`);
-  await until('Scriptor est revenu devant', isInFront);
+  await until('Mnésie est revenue devant', isInFront);
   await page.waitForFunction(() => document.hasFocus());
   shell('input keyevent BACK');
   await page.locator('.row').first().waitFor();
@@ -233,9 +263,9 @@ try {
     await pause(700);
   }
   assert.ok(!isInFront(), "l'app est passée derrière");
-  assert.doesNotMatch(await page.evaluate(() => location.href), /scriptor\.invalid|chrome-error/);
+  assert.doesNotMatch(await page.evaluate(() => location.href), /mnesie\.invalid|chrome-error/);
   shell(`am start -W -n ${ACTIVITY}`);
-  await until('Scriptor est revenu devant', isInFront);
+  await until('Mnésie est revenue devant', isInFront);
   await page.locator('.tabs').waitFor();
 
   step('sans relais, un partage est gardé et rend la main');
@@ -243,7 +273,7 @@ try {
   shell('input keyevent HOME');
   await until("l'accueil est devant", () => !isInFront());
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
-  await page.getByText('Envoyé à Scriptor').waitFor();
+  await page.getByText('Envoyé à Mnésie').waitFor();
   await screenshot('4-partage');
   const height = await page.evaluate(() => innerHeight);
   await tap(page.getByRole('textbox'));
@@ -252,7 +282,7 @@ try {
   await screenshot('5-clavier');
   await page.getByRole('textbox').fill('Pour ma page de tarifs');
   await page.getByRole('button', { name: 'Terminé' }).click();
-  await until('Scriptor passe derrière', () => !isInFront());
+  await until('Mnésie passe derrière', () => !isInFront());
 
   step('Android envoie le partage et sa note, app fermée');
   await kill();

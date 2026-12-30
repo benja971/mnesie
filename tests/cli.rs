@@ -1,4 +1,4 @@
-//! Tests d'intégration du contrat `capture` du binaire `scriptor`. Les
+//! Tests d'intégration du contrat `capture` du binaire `mnesie`. Les
 //! Providers externes sont remplacés par des scripts shell injectés dans le
 //! `PATH` du test.
 
@@ -27,7 +27,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 fn unique_temp_dir(label: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "scriptor-test-cli-{label}-{}-{n}",
+        "mnesie-test-cli-{label}-{}-{n}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).expect("création du répertoire temporaire de test");
@@ -224,7 +224,7 @@ const FAKE_PAGE_RENDERER_PRIVATE_TARGET: &str =
 
 const FAKE_PAGE_RENDERER_REJECTS_SECRET_ENV: &str = r#"#!/bin/sh
 set -eu
-[ -z "${SCRIPTOR_TEST_SECRET-}" ]
+[ -z "${MNESIE_TEST_SECRET-}" ]
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --output-dir) out="$2"; shift 2 ;;
@@ -568,7 +568,7 @@ impl TestEnv {
     }
 
     fn write_config(&self, _output_dir: &Path) {
-        let config_dir = self.xdg_config.join("scriptor");
+        let config_dir = self.xdg_config.join("mnesie");
         fs::create_dir_all(&config_dir).expect("création du répertoire de config de test");
         let config = format!(
             "models_dir = \"{}\"\nthreads = 1\n",
@@ -585,12 +585,13 @@ impl TestEnv {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::cargo_bin("scriptor").expect("binaire scriptor introuvable");
+        let mut command = Command::cargo_bin("mnesie").expect("binaire mnesie introuvable");
         command
             .env("PATH", &self.bin_dir)
             .env("XDG_CONFIG_HOME", &self.xdg_config)
             .env("XDG_CACHE_HOME", &self.xdg_cache)
-            .env("XDG_DATA_HOME", &self.xdg_data);
+            .env("XDG_DATA_HOME", &self.xdg_data)
+            .env("XDG_STATE_HOME", self.work_dir.join("state"));
         command
     }
 
@@ -626,7 +627,7 @@ fn write_capture_worker_job(
         .duration_since(UNIX_EPOCH)
         .expect("horloge système après l'époque Unix")
         .as_secs();
-    let jobs_dir = env.xdg_data.join("scriptor/v2/jobs");
+    let jobs_dir = env.xdg_data.join("mnesie/v2/jobs");
     fs::create_dir_all(&jobs_dir).expect("création du répertoire de Jobs");
     let job = serde_json::json!({
         "job_id": job_id,
@@ -780,7 +781,7 @@ printf '{{"mime":"application/json","effective_parameters":{{"style":"concise"}}
 }
 
 fn run_derive(env: &TestEnv, capture_id: &str, recipe: &str, output: &Value) -> Value {
-    env.install_binary("scriptor-local-derive", &structured_derive_provider(output));
+    env.install_binary("mnesie-local-derive", &structured_derive_provider(output));
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -789,7 +790,7 @@ fn run_derive(env: &TestEnv, capture_id: &str, recipe: &str, output: &Value) -> 
                 "--recipe",
                 recipe,
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -815,7 +816,7 @@ fn run_derive_reference(
     reference: &Value,
     output: &Value,
 ) -> Value {
-    env.install_binary("scriptor-local-derive", &structured_derive_provider(output));
+    env.install_binary("mnesie-local-derive", &structured_derive_provider(output));
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -824,7 +825,7 @@ fn run_derive_reference(
                 "--recipe",
                 recipe,
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--reference",
@@ -1097,7 +1098,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("scriptor 0.6.0\n")
+        .stdout("mnesie 0.7.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -1258,11 +1259,87 @@ fn queued_job_without_worker_is_reconciled_as_interrupted() {
 }
 
 #[test]
+fn a_library_from_before_the_new_name_is_adopted() {
+    let env = TestEnv::new("former-name");
+    env.write_config(&env.work_dir);
+    let received = env.xdg_data.join("mnesie/relay/files/envoi-1");
+    fs::create_dir_all(&received).expect("dossier d'un fichier partagé");
+    let source = received.join("note.txt");
+    fs::write(&source, "Une note gardée sous l'ancien nom.").expect("écriture de la Source");
+    let run = |arguments: &[&str]| -> Value {
+        let output = env.command().args(arguments).assert().success();
+        serde_json::from_slice(&output.get_output().stdout).expect("réponse JSON valide")
+    };
+    let captured = run(&[
+        "capture",
+        source.to_str().expect("chemin UTF-8"),
+        "--policy",
+        "safe-local@1",
+    ]);
+    let capture_job = captured["job"]["job_id"].as_str().expect("identifiant Job");
+    let captured = wait_for_agent_job(&env, capture_job);
+    let capture_id = captured["capture_id"].as_str().expect("identifiant");
+    let derived = run(&[
+        "derive",
+        capture_id,
+        "--recipe",
+        "knowledge-card",
+        "--provider",
+        "mnesie-local-derive",
+        "--policy",
+        "safe-local@1",
+        "--whole-capture",
+    ]);
+    let derive_job = derived["job"]["job_id"].as_str().expect("identifiant Job");
+    let derived = wait_for_agent_job(&env, derive_job);
+    assert_eq!(derived["state"], "succeeded", "{derived}");
+
+    // Remet tout comme une version nommée Scriptor l'aurait écrit.
+    for job in [capture_job, derive_job] {
+        let path = env.xdg_data.join(format!("mnesie/v2/jobs/{job}.json"));
+        let content = fs::read_to_string(&path).expect("lecture du Job");
+        let content = content
+            .replace("/mnesie/", "/scriptor/")
+            .replace("\"mnesie-", "\"scriptor-");
+        fs::write(&path, content).expect("écriture du Job");
+    }
+    let config = env.xdg_config.join("mnesie/config.toml");
+    fs::write(
+        &config,
+        format!(
+            "models_dir = \"{}/scriptor/models\"\n",
+            env.xdg_data.display()
+        ),
+    )
+    .expect("écriture de la configuration");
+    for parent in [&env.xdg_data, &env.xdg_config] {
+        fs::rename(parent.join("mnesie"), parent.join("scriptor")).expect("ancien dossier");
+    }
+
+    let job = run(&["job", "get", derive_job]);
+    assert_eq!(job["operation"]["provider"], "mnesie-local-derive", "{job}");
+    let job = run(&["job", "get", capture_job]);
+    assert_eq!(job["source"], source.to_str().expect("chemin UTF-8"));
+    assert!(!job.to_string().contains("scriptor"), "{job}");
+    let found = run(&["knowledge", "search", "gardée"]);
+    assert_eq!(
+        found["results"].as_array().map(Vec::len),
+        Some(1),
+        "{found}"
+    );
+    let config = fs::read_to_string(config).expect("configuration reprise");
+    assert!(config.contains("/mnesie/models"), "{config}");
+    for parent in [&env.xdg_data, &env.xdg_config] {
+        assert!(!parent.join("scriptor").exists());
+    }
+}
+
+#[test]
 fn source_instructions_do_not_trigger_follow_up_operations() {
     let env = TestEnv::new("source-instructions");
     let marker = env.work_dir.join("unexpected-provider-call");
     env.install_binary(
-        "scriptor-local-derive",
+        "mnesie-local-derive",
         &format!("#!/bin/sh\nprintf invoked > '{}'\n", marker.display()),
     );
     let source = env.work_dir.join("instructions.txt");
@@ -1432,7 +1509,7 @@ fn capture_budget_failure_is_reported_as_a_structured_job_error() {
             .as_str()
             .is_some_and(|message| message.contains("disk budget"))
     );
-    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let captures = env.xdg_data.join("mnesie/v2/captures");
     assert!(
         !captures.exists()
             || fs::read_dir(captures)
@@ -1474,7 +1551,7 @@ fn capture_rejects_a_proof_that_leaves_no_disk_budget_for_its_metadata() {
             .is_some_and(|message| message.contains("disk budget"))
     );
     assert!(
-        fs::read_dir(env.xdg_data.join("scriptor/v2/captures"))
+        fs::read_dir(env.xdg_data.join("mnesie/v2/captures"))
             .expect("lecture des Captures")
             .next()
             .is_none(),
@@ -1485,7 +1562,7 @@ fn capture_rejects_a_proof_that_leaves_no_disk_budget_for_its_metadata() {
 #[test]
 fn safe_web_publishes_a_portable_capture() {
     let env = TestEnv::new("safe-web");
-    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER);
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER);
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -1578,7 +1655,7 @@ fn safe_web_publishes_a_portable_capture() {
 #[test]
 fn lightpanda_capture_is_explicit_and_text_only() {
     let env = TestEnv::new("lightpanda");
-    env.install_binary("scriptor-page-renderer", FAKE_LIGHTPANDA_RENDERER);
+    env.install_binary("mnesie-page-renderer", FAKE_LIGHTPANDA_RENDERER);
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -1638,8 +1715,8 @@ fn lightpanda_capture_is_explicit_and_text_only() {
 fn capture_instagram_photo_preserves_caption_and_media_without_renderer() {
     let env = TestEnv::new("instagram-photo");
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
-    env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -1713,7 +1790,7 @@ fn capture_instagram_carousel_keeps_first_media_when_download_budget_is_exhauste
     let env = TestEnv::new("instagram-download-budget");
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_CAROUSEL_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_BUDGET_BINARY_ACQUIRER,
     );
     let source = env.work_dir.join("unused");
@@ -1726,7 +1803,7 @@ fn capture_instagram_carousel_keeps_first_media_when_download_budget_is_exhauste
     job["policy"]["id"] = Value::String("safe-web".to_string());
     job["policy"]["snapshot"]["allows_remote_calls"] = Value::Bool(true);
     job["policy"]["snapshot"]["allowed_providers"] =
-        serde_json::json!(["instagram-provider", "scriptor-binary-acquirer", "yt-dlp"]);
+        serde_json::json!(["instagram-provider", "mnesie-binary-acquirer", "yt-dlp"]);
     job["policy"]["snapshot"]["limits"]["max_download_bytes"] = Value::from(5);
     fs::write(
         &job_path,
@@ -1783,10 +1860,10 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
     env.write_config(&env.work_dir.join("unused"));
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
     );
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -1856,7 +1933,7 @@ fn a_video_without_sound_is_complete_without_a_transcription() {
     env.write_config(&env.work_dir.join("unused"));
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
     );
     env.install_binary(
@@ -1925,7 +2002,7 @@ fn reextract_replaces_the_card_of_a_social_video_without_network() {
     env.write_config(&env.work_dir.join("unused"));
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
     );
     let run = |arguments: &[&str]| -> Value {
@@ -1965,12 +2042,12 @@ fn reextract_replaces_the_card_of_a_social_video_without_network() {
     let url = "https://www.instagram.com/reel/video-1/";
     let first_id = finish(&run(&["capture", url, "--policy", "safe-web@1"]));
     publish(&first_id, "Fiche needle tronquée.");
-    let first_dir = env.xdg_data.join("scriptor/v2/captures").join(&first_id);
+    let first_dir = env.xdg_data.join("mnesie/v2/captures").join(&first_id);
     let before = directory_hashes(&first_dir);
 
     // Aucun accès à Instagram : les médias conservés suffisent.
     env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
-    env.install_binary("scriptor-binary-acquirer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-binary-acquirer", "#!/bin/sh\nexit 99\n");
     env.install_binary(
         "parakeet-cli",
         &FAKE_PARAKEET_CLI.replace("faux contenu transcrit", "paroles enfin complètes"),
@@ -2022,6 +2099,83 @@ fn reextract_replaces_the_card_of_a_social_video_without_network() {
 }
 
 #[test]
+fn videos_received_before_the_model_are_transcribed_when_it_arrives() {
+    let env = TestEnv::new("late-model");
+    env.write_config(&env.work_dir.join("unused"));
+    let model = env
+        .work_dir
+        .join("models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin");
+    fs::remove_file(&model).expect("retrait du Modèle");
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
+    env.install_binary(
+        "mnesie-binary-acquirer",
+        FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
+    );
+    let run = |arguments: &[&str]| -> Value {
+        let output = env.command().args(arguments).assert().success();
+        serde_json::from_slice(&output.get_output().stdout).expect("réponse JSON valide")
+    };
+    let created = run(&[
+        "knowledge",
+        "batch",
+        "--source",
+        "https://www.instagram.com/reel/video-1/",
+        "--capture-policy",
+        "safe-web@1",
+        "--derive-policy",
+        "safe-local@1",
+        "--recipe",
+        "knowledge-card",
+        "--provider",
+        "mnesie-local-derive",
+    ]);
+    let job = wait_for_agent_job(
+        &env,
+        created["job"]["job_id"]
+            .as_str()
+            .expect("identifiant de Job"),
+    );
+    let first_id = job["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("la vidéo a sa Fiche sans attendre le Modèle")
+        .to_string();
+    assert!(job["batch_items"][0]["reference"].is_object(), "{job}");
+    let first = inspect_agent_capture(&env, &first_id);
+    assert!(
+        first["manifest"]["capabilities"]
+            .to_string()
+            .contains("transcription_model_missing")
+    );
+
+    env.install_binary("yt-dlp", "#!/bin/sh\nexit 99\n");
+    fs::write(&model, b"fake model").expect("arrivée du Modèle");
+    let _serve = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .args(["serve", "--port", "0"])
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("démarrage du service"),
+    );
+    let started = Instant::now();
+    loop {
+        let results = search_knowledge(&env, "faux contenu transcrit");
+        if let Some(card) = results.first() {
+            assert_ne!(card["reference"]["capture_id"], first_id);
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_mins(1),
+            "la Fiche n'a jamais reçu les paroles"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[test]
 fn reextract_refuses_a_capture_that_is_not_social() {
     let env = TestEnv::new("reextract-text");
     let capture_id = create_text_capture(&env);
@@ -2040,8 +2194,8 @@ fn reextract_refuses_a_capture_that_is_not_social() {
 #[test]
 fn capture_linkedin_photo_preserves_caption_and_media_without_renderer() {
     let env = TestEnv::new("linkedin-photo");
-    env.install_binary("scriptor-binary-acquirer", FAKE_LINKEDIN_BINARY_ACQUIRER);
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-binary-acquirer", FAKE_LINKEDIN_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -2092,11 +2246,8 @@ fn capture_linkedin_photo_preserves_caption_and_media_without_renderer() {
 #[allow(clippy::too_many_lines)]
 fn capture_continue_publishes_a_discovered_pdf_without_mutating_its_parent() {
     let env = TestEnv::new("continue-web-discovery");
-    env.install_binary(
-        "scriptor-page-renderer",
-        FAKE_PAGE_RENDERER_SKIPPED_DISCOVERY,
-    );
-    env.install_binary("scriptor-binary-acquirer", FAKE_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_SKIPPED_DISCOVERY);
+    env.install_binary("mnesie-binary-acquirer", FAKE_BINARY_ACQUIRER);
     env.install_binary("pdfinfo", FAKE_PDFINFO);
     env.install_binary("pdftotext", FAKE_PDFTOTEXT);
     let root: Value = serde_json::from_slice(
@@ -2263,7 +2414,7 @@ fn capture_continue_publishes_a_discovered_pdf_without_mutating_its_parent() {
 #[allow(clippy::too_many_lines)]
 fn capture_continue_walks_web_discoveries_breadth_first_with_remote_provenance() {
     let env = TestEnv::new("continue-web-tree");
-    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER_TREE);
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_TREE);
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -2328,7 +2479,7 @@ fn capture_continue_walks_web_discoveries_breadth_first_with_remote_provenance()
         .map(|capture_id| {
             fs::read_to_string(
                 env.xdg_data
-                    .join("scriptor/v2/captures")
+                    .join("mnesie/v2/captures")
                     .join(capture_id)
                     .join("renderer-order"),
             )
@@ -2370,10 +2521,7 @@ fn capture_continue_walks_web_discoveries_breadth_first_with_remote_provenance()
 #[test]
 fn capture_continue_marks_a_web_final_url_cycle_without_publishing_a_child() {
     let env = TestEnv::new("continue-web-cycle");
-    env.install_binary(
-        "scriptor-page-renderer",
-        FAKE_PAGE_RENDERER_RESOLUTION_CASES,
-    );
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_RESOLUTION_CASES);
     let created = create_safe_web_capture(&env, "https://93.184.216.34/cycle-root");
     let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
@@ -2397,8 +2545,8 @@ fn capture_continue_marks_a_web_final_url_cycle_without_publishing_a_child() {
 #[test]
 fn capture_continue_rejects_lies_for_audio_and_video_mime_types() {
     let env = TestEnv::new("continue-web-mime-lies");
-    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER_MIME_LIES);
-    env.install_binary("scriptor-binary-acquirer", FAKE_BINARY_ACQUIRER_MIME_LIES);
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_MIME_LIES);
+    env.install_binary("mnesie-binary-acquirer", FAKE_BINARY_ACQUIRER_MIME_LIES);
     let created = create_safe_web_capture(&env, "https://93.184.216.34/mime-root");
     let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
@@ -2421,10 +2569,7 @@ fn capture_continue_rejects_lies_for_audio_and_video_mime_types() {
 #[test]
 fn capture_continue_stops_after_fifty_web_sources() {
     let env = TestEnv::new("continue-web-source-limit");
-    env.install_binary(
-        "scriptor-page-renderer",
-        FAKE_PAGE_RENDERER_RESOLUTION_CASES,
-    );
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_RESOLUTION_CASES);
     let created = create_safe_web_capture(&env, "https://93.184.216.34/many-root");
     let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
@@ -2448,7 +2593,7 @@ fn capture_continue_stops_after_fifty_web_sources() {
         .map(|capture_id| {
             fs::read_to_string(
                 env.xdg_data
-                    .join("scriptor/v2/captures")
+                    .join("mnesie/v2/captures")
                     .join(capture_id)
                     .join("renderer-order"),
             )
@@ -2465,10 +2610,7 @@ fn capture_continue_stops_after_fifty_web_sources() {
 #[test]
 fn capture_continue_fails_cleanly_when_a_child_acquisition_crashes() {
     let env = TestEnv::new("continue-web-crash");
-    env.install_binary(
-        "scriptor-page-renderer",
-        FAKE_PAGE_RENDERER_RESOLUTION_CASES,
-    );
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_RESOLUTION_CASES);
     let created = create_safe_web_capture(&env, "https://93.184.216.34/crash-root");
     let root = wait_for_agent_job(&env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
@@ -2481,7 +2623,7 @@ fn capture_continue_fails_cleanly_when_a_child_acquisition_crashes() {
     );
     assert_eq!(completed["state"], "failed", "{completed}");
     assert!(completed["worker_pid"].is_null());
-    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let captures = env.xdg_data.join("mnesie/v2/captures");
     assert_eq!(
         fs::read_dir(captures)
             .expect("Référentiel de Captures")
@@ -2494,10 +2636,7 @@ fn capture_continue_fails_cleanly_when_a_child_acquisition_crashes() {
 
 /// Lance une Capture enfant dont le renderer ne finit jamais.
 fn start_endless_web_child(env: &TestEnv) -> (String, String) {
-    env.install_binary(
-        "scriptor-page-renderer",
-        FAKE_PAGE_RENDERER_RESOLUTION_CASES,
-    );
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_RESOLUTION_CASES);
     let created = create_safe_web_capture(env, "https://93.184.216.34/slow-root");
     let root = wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job racine"));
     let root_capture = root["capture_id"].as_str().expect("Capture racine");
@@ -2505,7 +2644,7 @@ fn start_endless_web_child(env: &TestEnv) -> (String, String) {
     let continuation_id = continued["job"]["job_id"]
         .as_str()
         .expect("Job de continuation");
-    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let captures = env.xdg_data.join("mnesie/v2/captures");
     assert!(
         wait_for_capture_staging_file(&captures, "renderer-started", Duration::from_secs(2)),
         "le renderer enfant ne démarre pas"
@@ -2537,7 +2676,7 @@ fn an_unreadable_job_stops_its_running_web_renderer() {
     let (continuation_id, renderer) = start_endless_web_child(&env);
     fs::remove_file(
         env.xdg_data
-            .join("scriptor/v2/jobs")
+            .join("mnesie/v2/jobs")
             .join(format!("{continuation_id}.json")),
     )
     .expect("suppression du Job");
@@ -2562,7 +2701,7 @@ fn safe_web_preserves_renderer_failure_codes_in_the_job_contract() {
         ),
     ] {
         let env = TestEnv::new(&format!("safe-web-{name}"));
-        env.install_binary("scriptor-page-renderer", renderer);
+        env.install_binary("mnesie-page-renderer", renderer);
         let created: Value = serde_json::from_slice(
             &env.command()
                 .args([
@@ -2592,12 +2731,12 @@ fn safe_web_preserves_renderer_failure_codes_in_the_job_contract() {
 fn safe_web_renderer_does_not_inherit_caller_secrets() {
     let env = TestEnv::new("safe-web-secret-environment");
     env.install_binary(
-        "scriptor-page-renderer",
+        "mnesie-page-renderer",
         FAKE_PAGE_RENDERER_REJECTS_SECRET_ENV,
     );
     let created: Value = serde_json::from_slice(
         &env.command()
-            .env("SCRIPTOR_TEST_SECRET", "must-not-reach-renderer")
+            .env("MNESIE_TEST_SECRET", "must-not-reach-renderer")
             .args([
                 "capture",
                 "https://93.184.216.34/",
@@ -2670,7 +2809,7 @@ fn capture_admission_enforces_concurrency_before_launching_a_provider() {
         .expect("écriture du Job");
     }
 
-    let mut first_worker = std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+    let mut first_worker = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
         .env("PATH", &env.bin_dir)
         .env("XDG_CONFIG_HOME", &env.xdg_config)
         .env("XDG_CACHE_HOME", &env.xdg_cache)
@@ -2684,7 +2823,7 @@ fn capture_admission_enforces_concurrency_before_launching_a_provider() {
         Duration::from_secs(1)
     ));
     assert!(wait_for_file(&started, Duration::from_secs(1)));
-    let mut second_worker = std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+    let mut second_worker = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
         .env("PATH", &env.bin_dir)
         .env("XDG_CONFIG_HOME", &env.xdg_config)
         .env("XDG_CACHE_HOME", &env.xdg_cache)
@@ -2791,7 +2930,7 @@ fn cancelling_a_running_local_capture_stops_the_provider_without_publishing() {
     );
     let job_id = "job-64";
     let job_path = write_capture_worker_job(&env, job_id, &source, &["ffmpeg"], 30);
-    let mut worker = std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+    let mut worker = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
         .env("PATH", &env.bin_dir)
         .env("XDG_CONFIG_HOME", &env.xdg_config)
         .env("XDG_CACHE_HOME", &env.xdg_cache)
@@ -2820,7 +2959,7 @@ fn cancelling_a_running_local_capture_stops_the_provider_without_publishing() {
         .expect("Job JSON valide");
     assert_eq!(job["state"], "cancelled");
     assert!(job["capture_id"].is_null());
-    let captures = env.xdg_data.join("scriptor").join("v2").join("captures");
+    let captures = env.xdg_data.join("mnesie").join("v2").join("captures");
     assert!(
         fs::read_dir(captures)
             .expect("lecture des Captures")
@@ -3054,7 +3193,7 @@ fn an_unreadable_transcription_is_reported_and_ranked_below_clear_speech() {
             .args(["--capture-policy", "safe-local@1"])
             .args(["--derive-policy", "safe-local@1"])
             .args(["--recipe", "knowledge-card"])
-            .args(["--provider", "scriptor-local-derive"])
+            .args(["--provider", "mnesie-local-derive"])
             .assert()
             .success();
         let created: Value =
@@ -3085,7 +3224,7 @@ fn an_unreadable_transcription_is_reported_and_ranked_below_clear_speech() {
         .collect::<Vec<_>>();
     assert_eq!(origins, ["transcript", "uncertain_transcript"], "{found}");
 
-    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let captures = env.xdg_data.join("mnesie/v2/captures");
     let doubts = fs::read_dir(captures)
         .expect("dossier des Captures")
         .filter_map(|entry| fs::read(entry.ok()?.path().join("manifest.json")).ok())
@@ -3133,7 +3272,7 @@ fn a_policy_that_names_whisper_says_what_to_allow_instead() {
         .arg(&source)
         .args(["--policy", &policy])
         .output()
-        .expect("lancement de scriptor");
+        .expect("lancement de mnesie");
     let said = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -3415,7 +3554,7 @@ fn local_image_ocr_keeps_typed_regions_and_capability_failures() {
 #[allow(clippy::too_many_lines)]
 fn derive_whole_capture_publishes_a_readable_traced_derivative() {
     let env = TestEnv::new("derive-whole-capture");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
 
     let created: Value = serde_json::from_slice(
@@ -3426,7 +3565,7 @@ fn derive_whole_capture_publishes_a_readable_traced_derivative() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -3459,7 +3598,7 @@ fn derive_whole_capture_publishes_a_readable_traced_derivative() {
     assert_eq!(derivative["derive_id"], derive_id);
     assert_eq!(derivative["recipe"]["kind"], "markdown-note");
     assert_eq!(derivative["recipe"]["target"]["kind"], "capture");
-    assert_eq!(derivative["provider"]["name"], "scriptor-local-derive");
+    assert_eq!(derivative["provider"]["name"], "mnesie-local-derive");
     assert!(
         derivative["provider"]["version"]
             .as_str()
@@ -3497,10 +3636,7 @@ fn derive_whole_capture_publishes_a_readable_traced_derivative() {
     assert_eq!(recipe_output["format_version"], 1);
     assert_eq!(recipe_output["recipe"], "markdown-note");
     assert_eq!(read["artifact"]["mime"], "application/json");
-    assert_eq!(
-        read["artifact"]["provider"]["name"],
-        "scriptor-local-derive"
-    );
+    assert_eq!(read["artifact"]["provider"]["name"], "mnesie-local-derive");
     let context_reference = derivative["context_reference"].to_string();
     let context_read: Value = serde_json::from_slice(
         &env.command()
@@ -3530,7 +3666,7 @@ fn derive_whole_capture_publishes_a_readable_traced_derivative() {
 #[test]
 fn search_finds_derived_content_through_its_matching_reference() {
     let env = TestEnv::new("search-derived-content");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
     let unrelated = env.work_dir.join("unrelated.txt");
     fs::write(&unrelated, "unrelated content").expect("écriture Source non liée");
@@ -3564,7 +3700,7 @@ fn search_finds_derived_content_through_its_matching_reference() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -3585,7 +3721,7 @@ fn search_finds_derived_content_through_its_matching_reference() {
 
     let manifest_path = env
         .xdg_data
-        .join("scriptor/v2/captures")
+        .join("mnesie/v2/captures")
         .join(unrelated_capture)
         .join("manifest.json");
     let mut manifest: Value =
@@ -3634,7 +3770,7 @@ fn search_finds_derived_content_through_its_matching_reference() {
 fn derive_whole_capture_selects_multimodal_context_without_raw_video() {
     let env = TestEnv::new("derive-multimodal-context");
     env.write_config(&env.work_dir.join("out"));
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let source = env.write_media_file("interview.mp4");
     let capture_job: Value = serde_json::from_slice(
         &env.command()
@@ -3668,7 +3804,7 @@ fn derive_whole_capture_selects_multimodal_context_without_raw_video() {
                 "--recipe",
                 "structured-summary",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -4139,7 +4275,7 @@ fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
     env.write_config(&env.work_dir);
     let key = env.work_dir.join("llm.key");
     fs::write(&key, "clef-de-test\n").expect("écriture de la clé de test");
-    let config = env.xdg_config.join("scriptor/config.toml");
+    let config = env.xdg_config.join("mnesie/config.toml");
     let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
     let content = format!(
         "{base}\n[remote_derive]\nbase_url = \"https://llm.example/v1\"\nmodel = \"vision-test\"\napi_key_file = \"{}\"\n",
@@ -4180,7 +4316,7 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-remote-derive",
+                "mnesie-remote-derive",
                 "--policy",
                 "remote-derive@1",
                 "--whole-capture",
@@ -4218,7 +4354,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
     assert!(read("curl-arguments").contains("https://llm.example/v1/chat/completions"));
     assert!(read("curl-body").contains("Une preuve locale."));
 
-    let capture_dir = env.xdg_data.join("scriptor/v2/captures").join(&capture_id);
+    let capture_dir = env.xdg_data.join("mnesie/v2/captures").join(&capture_id);
     let derivative = capture_dir.join("derivatives").join(
         finished["derive_id"]
             .as_str()
@@ -4306,9 +4442,9 @@ fn remote_provider_requires_its_own_policy() {
     configure_remote_derive(&env, "0", &remote_response("stop"));
     let capture_id = create_text_capture(&env);
     for (provider, policy) in [
-        ("scriptor-remote-derive", "safe-local@1"),
-        ("scriptor-remote-derive", "safe-web@1"),
-        ("scriptor-local-derive", "remote-derive@1"),
+        ("mnesie-remote-derive", "safe-local@1"),
+        ("mnesie-remote-derive", "safe-web@1"),
+        ("mnesie-local-derive", "remote-derive@1"),
     ] {
         env.command()
             .args([
@@ -4352,7 +4488,7 @@ fn knowledge_batch_publishes_readable_cards_in_source_order() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4435,7 +4571,7 @@ fn knowledge_batch_reads_a_deduplicated_source_file() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4479,7 +4615,7 @@ fn knowledge_batch_keeps_a_published_card_when_another_source_is_rejected() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4506,7 +4642,7 @@ fn knowledge_batch_keeps_a_published_card_when_another_source_is_rejected() {
 #[test]
 fn knowledge_batch_keeps_its_capture_when_the_card_fails() {
     let env = TestEnv::new("knowledge-batch-derive-failure");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_FAILURE);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_FAILURE);
     let source = env.work_dir.join("source.txt");
     fs::write(&source, "Signal batchderivefailure.").expect("écriture Source");
     let created: Value = serde_json::from_slice(
@@ -4523,7 +4659,7 @@ fn knowledge_batch_keeps_its_capture_when_the_card_fails() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4566,7 +4702,7 @@ fn knowledge_batch_does_not_derive_a_partial_capture() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4593,7 +4729,7 @@ fn knowledge_batch_derives_a_partial_instagram_capture_with_a_caption() {
     let env = TestEnv::new("knowledge-batch-instagram-caption");
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_BINARY_ACQUIRER_FAILURE,
     );
     let created: Value = serde_json::from_slice(
@@ -4610,7 +4746,7 @@ fn knowledge_batch_derives_a_partial_instagram_capture_with_a_caption() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4637,7 +4773,7 @@ fn knowledge_batch_deduplicates_instagram_permalink_variants() {
     let env = TestEnv::new("knowledge-batch-instagram-permalinks");
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_BINARY_ACQUIRER_FAILURE,
     );
     let created: Value = serde_json::from_slice(
@@ -4656,7 +4792,7 @@ fn knowledge_batch_deduplicates_instagram_permalink_variants() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4694,7 +4830,7 @@ fn knowledge_batch_refuses_a_saved_collection_url() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4749,7 +4885,7 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
             ])
             .assert()
             .success()
@@ -4773,7 +4909,7 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
     assert_eq!(cancelled["state"], "cancelled");
     fs::write(&release, b"release").expect("libération du Provider");
     std::thread::sleep(Duration::from_millis(100));
-    let jobs_dir = env.xdg_data.join("scriptor/v2/jobs");
+    let jobs_dir = env.xdg_data.join("mnesie/v2/jobs");
     let sources = fs::read_dir(jobs_dir)
         .expect("lecture des Jobs")
         .filter_map(Result::ok)
@@ -4950,7 +5086,7 @@ fn knowledge_search_returns_structured_errors_for_unavailable_and_degraded_index
             &reference,
         )],
     );
-    let repository = env.xdg_data.join("scriptor/v2");
+    let repository = env.xdg_data.join("mnesie/v2");
     fs::remove_dir_all(repository.join("knowledge-index"))
         .expect("suppression contrôlée de l'Index de fixture");
     env.command()
@@ -4979,8 +5115,8 @@ fn knowledge_search_returns_structured_errors_for_unavailable_and_degraded_index
 fn knowledge_search_social_variants_supersede_only_when_their_proofs_match() {
     let env = TestEnv::new("knowledge-search-social-supersession");
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP_WITH_REQUESTED_URL);
-    env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
 
     let first_id = create_instagram_photo_capture(&env, "https://www.instagram.com/p/post-1/");
     let second_id =
@@ -5102,10 +5238,10 @@ fn knowledge_card_covers_social_video_modalities_without_raw_binary() {
     env.write_config(&env.work_dir.join("unused"));
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_VIDEO_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_VIDEO_BINARY_ACQUIRER,
     );
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
     let capture_job: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -5138,7 +5274,7 @@ fn knowledge_card_covers_social_video_modalities_without_raw_binary() {
     let frame = artifact_reference(capture_id, &capture, "extraction-media-0-frame-0000");
     let frame_ocr = artifact_reference(capture_id, &capture, "extraction-media-0-frame-0000-ocr");
     let raw_video = artifact_reference(capture_id, &capture, "media-0");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let refused: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -5147,7 +5283,7 @@ fn knowledge_card_covers_social_video_modalities_without_raw_binary() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--reference",
@@ -5312,7 +5448,7 @@ fn shipped_local_provider_derives_an_extractive_knowledge_card() {
                 "--recipe",
                 "knowledge-card",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -5496,7 +5632,7 @@ fn knowledge_card_rejects_invalid_core_contracts() {
 fn interrupted_derive_with_a_published_artifact_is_reconciled_as_succeeded() {
     let env = TestEnv::new("derive-reconciliation");
     env.install_binary(
-        "scriptor-local-derive",
+        "mnesie-local-derive",
         FAKE_LOCAL_DERIVE_PROVIDER_JOB_WRITE_FAILURE,
     );
     let capture_id = create_text_capture(&env);
@@ -5508,7 +5644,7 @@ fn interrupted_derive_with_a_published_artifact_is_reconciled_as_succeeded() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -5525,7 +5661,7 @@ fn interrupted_derive_with_a_published_artifact_is_reconciled_as_succeeded() {
     let worker_pid = created["job"]["worker_pid"]
         .as_u64()
         .expect("PID du Worker de Derive");
-    let jobs_dir = env.xdg_data.join("scriptor/v2/jobs");
+    let jobs_dir = env.xdg_data.join("mnesie/v2/jobs");
     assert!(wait_for_file(
         &env.xdg_cache.join("derive-job-write-blocked"),
         Duration::from_secs(5)
@@ -5585,7 +5721,7 @@ fn interrupted_derive_with_a_published_artifact_is_reconciled_as_succeeded() {
 #[allow(clippy::too_many_lines)]
 fn derive_transmits_only_selected_verified_references() {
     let env = TestEnv::new("derive-selected-reference");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     env.install_binary("pdfinfo", FAKE_PDFINFO);
     env.install_binary("pdftotext", FAKE_PDFTOTEXT);
     let source = env.work_dir.join("document.pdf");
@@ -5625,7 +5761,7 @@ fn derive_transmits_only_selected_verified_references() {
                 "--recipe",
                 "structured-summary",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--reference",
@@ -5691,7 +5827,7 @@ fn derive_transmits_only_selected_verified_references() {
                 "--recipe",
                 "structured-summary",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--reference",
@@ -5710,7 +5846,7 @@ fn derive_transmits_only_selected_verified_references() {
 #[test]
 fn derive_refuses_missing_policy_and_unauthorized_recipe_or_provider() {
     let env = TestEnv::new("derive-policy-refusals");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
     let cases = [
         (
@@ -5720,7 +5856,7 @@ fn derive_refuses_missing_policy_and_unauthorized_recipe_or_provider() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--whole-capture",
             ],
             "policy_required",
@@ -5732,7 +5868,7 @@ fn derive_refuses_missing_policy_and_unauthorized_recipe_or_provider() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-web@1",
                 "--whole-capture",
@@ -5772,7 +5908,7 @@ fn derive_refuses_missing_policy_and_unauthorized_recipe_or_provider() {
 #[test]
 fn rerunning_a_recipe_creates_distinct_immutable_derivatives() {
     let env = TestEnv::new("derive-rerun");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
     let run = |retry_of: Option<&str>| {
         let mut arguments = vec![
@@ -5781,7 +5917,7 @@ fn rerunning_a_recipe_creates_distinct_immutable_derivatives() {
             "--recipe".to_string(),
             "markdown-note".to_string(),
             "--provider".to_string(),
-            "scriptor-local-derive".to_string(),
+            "mnesie-local-derive".to_string(),
             "--policy".to_string(),
             "safe-local@1".to_string(),
             "--whole-capture".to_string(),
@@ -5813,7 +5949,7 @@ fn rerunning_a_recipe_creates_distinct_immutable_derivatives() {
     let (first_job, first_derive) = run(None);
     let first_path = env
         .xdg_data
-        .join("scriptor/v2/captures")
+        .join("mnesie/v2/captures")
         .join(&capture_id)
         .join("derivatives")
         .join(&first_derive)
@@ -5827,7 +5963,7 @@ fn rerunning_a_recipe_creates_distinct_immutable_derivatives() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -5871,7 +6007,7 @@ fn rerunning_a_recipe_creates_distinct_immutable_derivatives() {
 #[test]
 fn failed_derive_capability_is_structured_and_retry_is_a_distinct_attempt() {
     let env = TestEnv::new("derive-failure-retry");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_FAILURE);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_FAILURE);
     let capture_id = create_text_capture(&env);
     let create = |retry_of: Option<&str>| {
         let mut arguments = vec![
@@ -5880,7 +6016,7 @@ fn failed_derive_capability_is_structured_and_retry_is_a_distinct_attempt() {
             "--recipe".to_string(),
             "sourced-answer".to_string(),
             "--provider".to_string(),
-            "scriptor-local-derive".to_string(),
+            "mnesie-local-derive".to_string(),
             "--policy".to_string(),
             "safe-local@1".to_string(),
             "--whole-capture".to_string(),
@@ -5919,7 +6055,7 @@ fn failed_derive_capability_is_structured_and_retry_is_a_distinct_attempt() {
             .is_some_and(Vec::is_empty)
     );
 
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let retried = create(Some(failed_job_id));
     assert_eq!(retried["job"]["retry_of"], failed_job_id);
     let retry_job_id = retried["job"]["job_id"].as_str().expect("relance");
@@ -5932,7 +6068,7 @@ fn failed_derive_capability_is_structured_and_retry_is_a_distinct_attempt() {
 #[test]
 fn derive_never_persists_parameters_marked_as_sensitive() {
     let env = TestEnv::new("derive-sensitive-parameters");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
     let refused: Value = serde_json::from_slice(
         &env.command()
@@ -5942,7 +6078,7 @@ fn derive_never_persists_parameters_marked_as_sensitive() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -5958,7 +6094,7 @@ fn derive_never_persists_parameters_marked_as_sensitive() {
     assert_eq!(refused["error"]["code"], "sensitive_parameters");
     assert!(!env.xdg_cache.join("derive-request.json").exists());
 
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_SECRET);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_SECRET);
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -5967,7 +6103,7 @@ fn derive_never_persists_parameters_marked_as_sensitive() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -5993,7 +6129,7 @@ fn derive_never_persists_parameters_marked_as_sensitive() {
 #[test]
 fn cancelling_a_running_derive_never_publishes_it() {
     let env = TestEnv::new("derive-cancellation");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_BLOCKING);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_BLOCKING);
     let capture_id = create_text_capture(&env);
     let created: Value = serde_json::from_slice(
         &env.command()
@@ -6003,7 +6139,7 @@ fn cancelling_a_running_derive_never_publishes_it() {
                 "--recipe",
                 "markdown-note",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -6039,7 +6175,7 @@ fn cancelling_a_running_derive_never_publishes_it() {
 #[test]
 fn queued_derive_starts_after_a_concurrency_slot_is_released() {
     let env = TestEnv::new("derive-concurrency");
-    env.install_binary("scriptor-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
     let capture_id = create_text_capture(&env);
     let blocker_source = env.work_dir.join("blocker.txt");
     fs::write(&blocker_source, "blocker").expect("ecriture de la Source de blocage");
@@ -6062,7 +6198,7 @@ fn queued_derive_starts_after_a_concurrency_slot_is_released() {
                 "--recipe",
                 "checklist",
                 "--provider",
-                "scriptor-local-derive",
+                "mnesie-local-derive",
                 "--policy",
                 "safe-local@1",
                 "--whole-capture",
@@ -6075,18 +6211,15 @@ fn queued_derive_starts_after_a_concurrency_slot_is_released() {
     .expect("Job de Derive JSON valide");
     let job_id = created["job"]["job_id"].as_str().expect("Job de Derive");
     assert!(created["job"]["worker_pid"].is_u64(), "{created}");
-    let job_path = env.xdg_data.join(format!("scriptor/v2/jobs/{job_id}.json"));
+    let job_path = env.xdg_data.join(format!("mnesie/v2/jobs/{job_id}.json"));
     assert!(wait_for_job_state(
         &job_path,
         "queued",
         Duration::from_secs(1)
     ));
     for blocker in ["job-9001", "job-9002"] {
-        fs::remove_file(
-            env.xdg_data
-                .join(format!("scriptor/v2/jobs/{blocker}.json")),
-        )
-        .expect("liberation du slot de concurrence");
+        fs::remove_file(env.xdg_data.join(format!("mnesie/v2/jobs/{blocker}.json")))
+            .expect("liberation du slot de concurrence");
     }
     let finished = wait_for_agent_job(&env, job_id);
     assert_eq!(finished["state"], "succeeded", "{finished}");
@@ -6177,7 +6310,7 @@ fn mcp_finds_and_reads_a_record_without_writing_captures() {
             knowledge_statement("s3", "uncertainty", repeated, &reference),
         ],
     );
-    let captures = env.xdg_data.join("scriptor/v2/captures");
+    let captures = env.xdg_data.join("mnesie/v2/captures");
     let before = fs::read_dir(&captures).expect("Captures").count();
 
     let id = serde_json::json!(capture_id);
@@ -6197,7 +6330,7 @@ fn mcp_finds_and_reads_a_record_without_writing_captures() {
         ],
     );
 
-    assert_eq!(responses[0]["serverInfo"]["name"], "scriptor");
+    assert_eq!(responses[0]["serverInfo"]["name"], "mnesie");
     let found = &responses[1]["structuredContent"];
     assert_eq!(found["total"], 1, "{found}");
     assert_eq!(found["results"][0]["capture_id"], id);
@@ -6231,8 +6364,8 @@ fn mcp_finds_and_reads_a_record_without_writing_captures() {
 #[test]
 fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
     let env = TestEnv::new("mcp-recapture");
-    env.install_binary("scriptor-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
-    env.install_binary("scriptor-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
     let mut captures = Vec::new();
     for (caption, url, id, text) in [
         (
@@ -6309,7 +6442,7 @@ fn mcp_reports_errors_to_the_model() {
         })
         .collect::<Vec<_>>();
     assert!(messages[0].starts_with("index_unavailable"));
-    assert!(messages[0].contains("scriptor knowledge index rebuild"));
+    assert!(messages[0].contains("mnesie knowledge index rebuild"));
     assert!(messages[1].starts_with("invalid_request"));
     assert!(messages[2].starts_with("invalid_pagination"));
     assert!(messages[3].starts_with("invalid_identifier"));
@@ -6345,9 +6478,9 @@ fn launch_relay(env: &TestEnv, settings: &[(&str, &str)]) -> RunningRelay {
         .expect("compilation du Relais");
     assert!(built.success());
 
-    let mut process = std::process::Command::new(target.join("debug/scriptor-relay"))
-        .env("SCRIPTOR_RELAY_LISTEN", "127.0.0.1:0")
-        .env("SCRIPTOR_RELAY_DATABASE", env.work_dir.join("relay.db"))
+    let mut process = std::process::Command::new(target.join("debug/mnesie-relay"))
+        .env("MNESIE_RELAY_LISTEN", "127.0.0.1:0")
+        .env("MNESIE_RELAY_DATABASE", env.work_dir.join("relay.db"))
         .envs(settings.iter().copied())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -6375,10 +6508,10 @@ fn start_relay(env: &TestEnv) -> RunningRelay {
     // 32 octets en base64url.
     let token = "A".repeat(43);
     let digest = format!("{:x}", Sha256::digest(&token));
-    let relay = launch_relay(env, &[("SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256", &digest)]);
+    let relay = launch_relay(env, &[("MNESIE_RELAY_LAPTOP_TOKEN_SHA256", &digest)]);
     let token_file = env.work_dir.join("relay.token");
     fs::write(&token_file, token).expect("jeton du laptop");
-    let config = env.xdg_config.join("scriptor/config.toml");
+    let config = env.xdg_config.join("mnesie/config.toml");
     let previous = fs::read_to_string(&config).unwrap_or_default();
     fs::create_dir_all(config.parent().expect("dossier")).expect("dossier de configuration");
     fs::write(
@@ -6546,7 +6679,7 @@ fn instagram_env(label: &str) -> TestEnv {
     let env = TestEnv::new(label);
     env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
     env.install_binary(
-        "scriptor-binary-acquirer",
+        "mnesie-binary-acquirer",
         FAKE_INSTAGRAM_BINARY_ACQUIRER_FAILURE,
     );
     env
@@ -6604,10 +6737,10 @@ fn a_reel_shared_while_the_laptop_was_off_comes_back_as_a_record() {
     );
 }
 
-/// `scriptor sync` en marche, arrêté à la fin du test.
-struct RunningSync(std::process::Child);
+/// `mnesie sync` ou `mnesie serve` en marche, arrêté à la fin du test.
+struct RunningService(std::process::Child);
 
-impl Drop for RunningSync {
+impl Drop for RunningService {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -6617,6 +6750,7 @@ impl Drop for RunningSync {
 #[test]
 fn a_device_paired_while_sync_waits_is_served_at_once() {
     let env = instagram_env("sync-new-device");
+    env.write_config(&env.work_dir.join("unused"));
     let _relay = start_relay(&env);
     let first = TestPhone::pair(&env);
     first.send(
@@ -6625,8 +6759,8 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
     );
     sync_until(&env, &first, "envoi-1", "done");
-    let _sync = RunningSync(
-        std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"))
+    let _sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
             .arg("sync")
             .env("PATH", &env.bin_dir)
             .env("XDG_CONFIG_HOME", &env.xdg_config)
@@ -6675,7 +6809,7 @@ fn a_device_the_relay_forgot_does_not_stop_the_others() {
 #[test]
 fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
     let env = TestEnv::new("sync-page");
-    env.install_binary("scriptor-page-renderer", FAKE_PAGE_RENDERER);
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER);
     let _relay = start_relay(&env);
     let phone = TestPhone::pair(&env);
     phone.send(
@@ -6715,7 +6849,7 @@ fn a_shared_web_page_comes_back_as_a_record_with_its_note() {
 fn a_page_that_leads_to_a_private_address_is_refused_without_a_retry() {
     let env = TestEnv::new("sync-page-private");
     env.install_binary(
-        "scriptor-page-renderer",
+        "mnesie-page-renderer",
         "#!/bin/sh\necho web_private_target_refused >&2\nexit 1\n",
     );
     let _relay = start_relay(&env);
@@ -6768,7 +6902,7 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
     let _relay = start_relay(&env);
     let phone = TestPhone::pair(&env);
     // Un modèle distant est configuré, mais un fichier ne lui est jamais confié.
-    let config = env.xdg_config.join("scriptor/config.toml");
+    let config = env.xdg_config.join("mnesie/config.toml");
     let previous = fs::read_to_string(&config).expect("configuration");
     fs::write(
         &config,
@@ -6815,7 +6949,7 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
         "la fin du texte se cherche aussi"
     );
     assert!(
-        !env.xdg_data.join("scriptor/relay/files/envoi-1").exists(),
+        !env.xdg_data.join("mnesie/relay/files/envoi-1").exists(),
         "les morceaux reçus sont effacés"
     );
     assert!(phone.receive().is_empty());
@@ -6866,7 +7000,7 @@ fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
             .expect("raison")
             .contains("abîmé")
     );
-    let files = env.xdg_data.join("scriptor/relay/files");
+    let files = env.xdg_data.join("mnesie/relay/files");
     let left = fs::read_dir(files).map_or(0, Iterator::count);
     assert_eq!(left, 0, "rien ne reste d'un fichier refusé");
 }
@@ -6885,7 +7019,7 @@ fn a_failed_capture_is_retried_before_the_phone_hears_of_a_failure() {
         "envoi-1",
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/reel/caption-only/"}),
     );
-    let shares = env.xdg_data.join("scriptor/relay/shares.json");
+    let shares = env.xdg_data.join("mnesie/relay/shares.json");
     let started = Instant::now();
     loop {
         sync_once(&env);
@@ -6922,7 +7056,7 @@ fn an_unsupported_link_fails_at_once_and_a_revoked_phone_is_cut_off() {
     assert!(last_status(&received)["error"].is_string());
 
     for file in ["phones.json", "shares.json"] {
-        let path = env.xdg_data.join("scriptor/relay").join(file);
+        let path = env.xdg_data.join("mnesie/relay").join(file);
         let mode = fs::metadata(path).expect("fichier").permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "{file}");
     }
@@ -6950,12 +7084,9 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
     let relay = launch_relay(
         &env,
         &[
-            ("SCRIPTOR_RELAY_SIGNUP", "code"),
-            ("SCRIPTOR_RELAY_SIGNUP_CODE", code),
-            (
-                "SCRIPTOR_RELAY_INFORMATION_URL",
-                "https://example.org/relais",
-            ),
+            ("MNESIE_RELAY_SIGNUP", "code"),
+            ("MNESIE_RELAY_SIGNUP_CODE", code),
+            ("MNESIE_RELAY_INFORMATION_URL", "https://example.org/relais"),
         ],
     );
     let fails = |arguments: &[&str], message: &str| {
@@ -6968,8 +7099,8 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
     env.command()
         .args(["device", "pair", PHONE])
         .assert()
-        .stdout(predicate::str::contains("scriptor relay join"));
-    fails(&["relay", "status"], "scriptor relay join");
+        .stdout(predicate::str::contains("mnesie relay join"));
+    fails(&["relay", "status"], "mnesie relay join");
     fails(&["relay", "join", "http://example.org"], "https://");
     fails(&["relay", "join", "example.org/chemin"], "nom de domaine");
     fails(&["relay", "join", &relay.url], "--code");
@@ -6983,7 +7114,7 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
         .success()
         .stdout(predicate::str::contains("https://example.org/relais"));
     fails(&["relay", "join", &relay.url], "utilise déjà");
-    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let registration = env.xdg_data.join("mnesie/relay/account.json");
     let mode = fs::metadata(&registration)
         .expect("inscription")
         .permissions()
@@ -7006,7 +7137,7 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
         .stdout(predicate::str::contains("\"devices\":1"));
 
     env.command().args(["relay", "leave"]).assert().success();
-    fails(&["sync", "--once"], "scriptor relay join");
+    fails(&["sync", "--once"], "mnesie relay join");
     env.command()
         .args(["device", "list"])
         .assert()
@@ -7022,7 +7153,7 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
 #[test]
 fn a_relay_that_forgot_the_pc_says_what_to_do() {
     let env = instagram_env("relay-forgotten");
-    let relay = launch_relay(&env, &[("SCRIPTOR_RELAY_SIGNUP", "open")]);
+    let relay = launch_relay(&env, &[("MNESIE_RELAY_SIGNUP", "open")]);
     let join = || {
         env.command()
             .args(["relay", "join", &relay.url])
@@ -7031,7 +7162,7 @@ fn a_relay_that_forgot_the_pc_says_what_to_do() {
     };
     join();
     // Ce que fait l'hébergeur, ou une trop longue absence.
-    let registration = env.xdg_data.join("scriptor/relay/account.json");
+    let registration = env.xdg_data.join("mnesie/relay/account.json");
     let registration: Value =
         serde_json::from_slice(&fs::read(registration).expect("inscription")).expect("JSON");
     let erased = std::process::Command::new("curl")
@@ -7048,7 +7179,7 @@ fn a_relay_that_forgot_the_pc_says_what_to_do() {
         .args(["sync", "--once"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("scriptor relay leave"));
+        .stderr(predicate::str::contains("mnesie relay leave"));
     env.command().args(["relay", "leave"]).assert().success();
     join();
     env.command().args(["sync", "--once"]).assert().success();
@@ -7147,7 +7278,7 @@ fn model_was_called(env: &TestEnv) -> bool {
 }
 
 fn all_jobs(env: &TestEnv) -> Vec<(PathBuf, Value)> {
-    fs::read_dir(env.xdg_data.join("scriptor/v2/jobs"))
+    fs::read_dir(env.xdg_data.join("mnesie/v2/jobs"))
         .expect("Jobs")
         .map(|entry| entry.expect("Job").path())
         .filter(|path| {
@@ -7187,7 +7318,7 @@ fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Val
             .args(["--capture-policy", capture_policy])
             .args(["--derive-policy", "remote-derive@1"])
             .args(["--recipe", "knowledge-card"])
-            .args(["--provider", "scriptor-remote-derive"])
+            .args(["--provider", "mnesie-remote-derive"])
             .assert()
             .success()
             .get_output()
@@ -7261,7 +7392,7 @@ fn a_local_card_never_replaces_a_description() {
             .args(["derive", described["capture_id"].as_str().expect("Capture")])
             .args(["--whole-capture", "--policy", "safe-local@1"])
             .args(["--recipe", "knowledge-card"])
-            .args(["--provider", "scriptor-local-derive"])
+            .args(["--provider", "mnesie-local-derive"])
             .assert()
             .success()
             .get_output()
@@ -7334,7 +7465,7 @@ fn only_the_description_is_retried_once_the_model_is_back() {
     };
 
     // Avant le délai, rien n'est redemandé.
-    let remote = Some("scriptor-remote-derive");
+    let remote = Some("mnesie-remote-derive");
     sync_once(&env);
     assert_eq!(count_jobs(&env, "derive", remote), 1);
 
@@ -7363,7 +7494,7 @@ fn only_the_description_is_retried_once_the_model_is_back() {
     assert_eq!(count_jobs(&env, "derive", remote), 2);
     assert_eq!(count_jobs(&env, "capture", None), 1);
     assert_eq!(count_jobs(&env, "knowledge_batch", remote), 1);
-    let captures = fs::read_dir(env.xdg_data.join("scriptor/v2/captures")).expect("Captures");
+    let captures = fs::read_dir(env.xdg_data.join("mnesie/v2/captures")).expect("Captures");
     let captures = captures
         .filter(|entry| {
             let name = entry.as_ref().expect("Capture").file_name();
@@ -7456,7 +7587,7 @@ fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
     assert_eq!(finished["batch_items"][0]["description"], "failed");
     let_retry_delay_pass(&env);
     sync_once(&env);
-    let remote = Some("scriptor-remote-derive");
+    let remote = Some("mnesie-remote-derive");
     assert_eq!(count_jobs(&env, "derive", remote), 1);
 }
 
@@ -7515,7 +7646,7 @@ fn install_profile(env: &TestEnv, is_private: bool) {
         fs::write(env.bin_dir.join(name), content).expect("fichier du profil");
         fs::write(env.bin_dir.join(format!("{name}.identity")), identity).expect("identité");
     }
-    env.install_binary("scriptor-binary-acquirer", FAKE_PROFILE_ACQUIRER);
+    env.install_binary("mnesie-binary-acquirer", FAKE_PROFILE_ACQUIRER);
 }
 
 fn profile_response() -> String {
@@ -7624,4 +7755,31 @@ fn a_private_profile_fails_with_its_reason() {
         .expect("raison")
         .to_string();
     assert!(error.contains("privé"), "{error}");
+}
+
+#[test]
+fn a_background_sync_started_during_an_uninstall_stops() {
+    let env = instagram_env("sync-uninstalled");
+    env.write_config(&env.work_dir.join("unused"));
+    let _relay = start_relay(&env);
+    TestPhone::pair(&env);
+    let mut sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .args(["sync", "--background"])
+            .env("APPIMAGE", env.work_dir.join("disparue"))
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    let started = Instant::now();
+    while sync.0.try_wait().expect("état de sync").is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "la synchronisation tourne encore"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

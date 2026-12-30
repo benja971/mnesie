@@ -22,8 +22,8 @@ Le rendu des pages web passe par Firefox seul. Le Chromium du paquet Nix est « 
 
 La vue web n'est pas isolée du reste du PC, car WebKitGTK demande pour cela les espaces de noms qu'Ubuntu refuse. La fenêtre n'ouvre que `localhost:8420`, dont la politique de contenu interdit tout autre site. Le risque restant est une vidéo capturée qui exploiterait une faille du décodeur. `ffmpeg` lit déjà ces mêmes vidéos, sans isolement, au moment de la capture.
 
-La fenêtre démarre `scriptor serve` et l'arrête en se fermant. Si un service répond déjà, elle l'utilise. Une capture en cours continue : son Worker garde l'AppImage montée jusqu'à sa fin.
+La fenêtre démarre `mnesie serve` et l'arrête en se fermant. Si un service répond déjà, elle l'utilise. Une capture en cours continue : son Worker garde l'AppImage montée jusqu'à sa fin.
 
 Un programme qui ferme ses descripteurs puis en lance un autre par un chemin réécrit échoue. C'est le cas de GLib pour `gio-launch-desktop`, d'où `GIO_LAUNCH_DESKTOP` dans `AppRun`. Une nouvelle dépendance peut poser le même problème : `packaging/appimage/test.sh` doit passer.
 
-Le Modèle de transcription n'est pas embarqué. Il doublerait presque la taille du fichier, et resterait à télécharger à chaque mise à jour.
+Le Modèle de transcription n'est pas embarqué. Il doublerait presque la taille du fichier, et resterait à télécharger à chaque mise à jour. L'app le télécharge au premier lancement : voir l'ADR 0019.

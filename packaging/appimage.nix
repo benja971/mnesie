@@ -1,11 +1,11 @@
-# AppImage de Scriptor : le CLI, le service local et la fenêtre, sans Nix ni /nix/store.
+# AppImage de Mnésie : le CLI, le service local et la fenêtre, sans Nix ni /nix/store.
 # Voir l'ADR 0014.
 {
   lib,
   pkgs,
   webScripts,
   mkHelpers,
-  scriptor,
+  mnesie,
   desktop,
   nixpkgsRevision,
 }:
@@ -15,7 +15,7 @@ let
     url = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64";
     hash = "sha256-L8qLRDySUQ8Ug6iD9gBhrQm0a5eLJjHIB82HOkfsJg0=";
   };
-  launcher = pkgs.runCommandCC "scriptor-launcher" { buildInputs = [ pkgs.glibc.static ]; } ''
+  launcher = pkgs.runCommandCC "mnesie-launcher" { buildInputs = [ pkgs.glibc.static ]; } ''
     $CC -std=c17 -O2 -Wall -Wextra -Werror -static-pie -fPIE -s ${./appimage/launcher.c} -o "$out"
   '';
 
@@ -42,7 +42,7 @@ let
     exec ${pkgs.curl}/bin/curl "$@"
   '';
   pageRenderer = pkgs.writeShellApplication {
-    name = "scriptor-page-renderer";
+    name = "mnesie-page-renderer";
     runtimeInputs = [ pkgs.nodejs-slim ];
     text = ''
       export NODE_PATH="${playwright}"
@@ -51,7 +51,7 @@ let
     '';
   };
   binaryAcquirer = pkgs.writeShellApplication {
-    name = "scriptor-binary-acquirer";
+    name = "mnesie-binary-acquirer";
     runtimeInputs = [ pkgs.nodejs-slim curl ];
     text = ''
       exec node ${webScripts}/binary-acquirer.mjs "$@"
@@ -67,21 +67,21 @@ let
     curl
   ];
   # Le binaire du paquet Nix, avec les outils ci-dessus au lieu des siens.
-  command = pkgs.runCommand "scriptor-command"
+  command = pkgs.runCommand "mnesie-command"
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
     }
     ''
-      install -Dm755 ${scriptor}/bin/.scriptor-wrapped "$out/bin/scriptor"
-      wrapProgram "$out/bin/scriptor" --prefix PATH : ${lib.makeBinPath tools}
+      install -Dm755 ${mnesie}/bin/.mnesie-wrapped "$out/bin/mnesie"
+      wrapProgram "$out/bin/mnesie" --prefix PATH : ${lib.makeBinPath tools}
     '';
 
-  licenses = pkgs.runCommand "scriptor-appimage-licenses" { } ''
+  licenses = pkgs.runCommand "mnesie-appimage-licenses" { } ''
     mkdir "$out"
-    cp ${../LICENSE} "$out/Scriptor.txt"
+    cp ${../LICENSE} "$out/Mnesie.txt"
     cp -r ${pkgs.spdx-license-list-data.text}/text "$out/spdx"
     {
-      echo "Scriptor est sous licence MIT. Cette AppImage embarque les logiciels ci-dessous, sous"
+      echo "Mnésie est sous licence MIT. Cette AppImage embarque les logiciels ci-dessous, sous"
       echo "leurs propres licences. Leurs textes sont dans le dossier spdx."
       echo
       echo "Ils viennent de nixpkgs, qui donne pour chacun sa licence, ses sources et sa recette :"
@@ -101,7 +101,7 @@ let
   '';
   closure = pkgs.closureInfo { rootPaths = [ command desktop curl ]; };
 in
-pkgs.runCommand "scriptor-${scriptor.version}-x86_64.AppImage"
+pkgs.runCommand "mnesie-${mnesie.version}-x86_64.AppImage"
   {
     nativeBuildInputs = [ pkgs.python3 pkgs.squashfsTools ];
     passthru = { inherit closure; };
@@ -112,13 +112,13 @@ pkgs.runCommand "scriptor-${scriptor.version}-x86_64.AppImage"
 
     install -m755 ${./appimage/AppRun} "$app/AppRun"
     mkdir "$app/bin"
-    for program in ${command}/bin/scriptor ${desktop}/bin/scriptor-desktop \
+    for program in ${command}/bin/mnesie ${desktop}/bin/mnesie-desktop \
       ${lib.getLib pkgs.glib}/libexec/gio-launch-desktop; do
       path=''${program#/nix/store/}
       ln -s "../nix/''${path:0:26}''${path:32}" "$app/bin/''${path##*/}"
     done
-    cp ${../desktop/data/dev.niddam.scriptor.desktop} "$app/dev.niddam.scriptor.desktop"
-    cp ${../app/icons/icon.svg} "$app/dev.niddam.scriptor.svg"
+    cp ${../desktop/data/dev.niddam.mnesie.desktop} "$app/dev.niddam.mnesie.desktop"
+    cp ${../app/icons/icon.svg} "$app/dev.niddam.mnesie.svg"
     cp ${../app/icons/icon-512.png} "$app/.DirIcon"
     cp -r ${licenses} "$app/licenses"
 

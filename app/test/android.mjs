@@ -4,7 +4,7 @@ export const installAndroid = (context) =>
     const read = (name) => JSON.parse(localStorage.getItem(name) ?? '[]');
     const write = (name, value) => localStorage.setItem(name, JSON.stringify(value));
     const without = (name, id) => write(name, read(name).filter((kept) => kept.id !== id));
-    window.ScriptorAndroid = {
+    window.MnesieAndroid = {
       pair: (link) => /#pair=v1\.[\w-]+\.[\w-]+\.[\w-]{43}$/.test(link),
       shares: () => localStorage.getItem('shares') ?? '[]',
       shareRead: (id) => without('shares', id),
@@ -26,7 +26,7 @@ export const receiveShare = (page, id, text) =>
   page.evaluate(
     (share) => {
       localStorage.setItem('shares', JSON.stringify([share]));
-      window.dispatchEvent(new Event('scriptor-share'));
+      window.dispatchEvent(new Event('mnesie-share'));
     },
     { id, text },
   );

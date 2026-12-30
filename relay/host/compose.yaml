@@ -1,19 +1,19 @@
-# Un relais Scriptor chez soi, derrière Caddy qui obtient le certificat HTTPS.
+# Un relais Mnésie chez soi, derrière Caddy qui obtient le certificat HTTPS.
 # Mode d'emploi : relay/host/README.md
-name: scriptor
+name: mnesie
 
 services:
   relay:
-    image: ghcr.io/benja971/scriptor-relay:latest
+    image: ghcr.io/benja971/mnesie-relay:latest
     # Utilisé si l'image ne peut pas être téléchargée.
     build:
       context: ../..
       dockerfile: relay/Dockerfile
     restart: unless-stopped
     environment:
-      SCRIPTOR_RELAY_SIGNUP: code
-      SCRIPTOR_RELAY_SIGNUP_CODE: ${SIGNUP_CODE:?copie .env.example dans .env et remplis-le}
-      SCRIPTOR_RELAY_PROXIED: "true"
+      MNESIE_RELAY_SIGNUP: code
+      MNESIE_RELAY_SIGNUP_CODE: ${SIGNUP_CODE:?copie .env.example dans .env et remplis-le}
+      MNESIE_RELAY_PROXIED: "true"
     volumes:
       - relay:/data
     read_only: true

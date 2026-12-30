@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mnésie"
+  short_description: "Capture et vérifie des Sources avec Mnésie"
+  default_prompt: "Use $mnesie to capture and inspect this Source through Mnésie's verifiable local-first workflow."

@@ -1,4 +1,4 @@
-//! Configuration de `scriptor` : chargement depuis `~/.config/scriptor/config.toml`,
+//! Configuration de `mnesie` : chargement depuis `~/.config/mnesie/config.toml`,
 //! valeurs par défaut si le fichier ou un champ est absent, création automatique du
 //! fichier au premier chargement.
 
@@ -10,17 +10,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::model;
 
-/// Modèles de Whisper, que Scriptor écrivait dans la configuration avant Parakeet.
+/// Modèles de Whisper, que Mnésie écrivait dans la configuration avant Parakeet.
 const WHISPER_MODELS: [&str; 5] = ["tiny", "base", "small", "medium", "large"];
 
-/// Configuration de `scriptor`, chargée depuis `config.toml` avec application de
+/// Configuration de `mnesie`, chargée depuis `config.toml` avec application de
 /// défauts pour tout champ absent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// Nom du Modèle de transcription.
     #[serde(default = "default_model")]
     pub model: String,
-    /// Dossier dans lequel `scriptor` cherche les fichiers de Modèle.
+    /// Dossier dans lequel `mnesie` cherche les fichiers de Modèle.
     #[serde(default = "default_models_dir")]
     pub models_dir: PathBuf,
     /// Nombre de threads utilisés par la transcription.
@@ -37,7 +37,7 @@ pub struct Config {
     /// scène trop proche d'une Frame à intervalle fixe est ignorée.
     #[serde(default = "default_frame_dedup_window_secs")]
     pub frame_dedup_window_secs: u32,
-    /// Modèle distant du Provider `scriptor-remote-derive`. Absent par défaut :
+    /// Modèle distant du Provider `mnesie-remote-derive`. Absent par défaut :
     /// aucun contenu ne quitte la machine sans cette section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_derive: Option<RemoteDeriveConfig>,
@@ -84,7 +84,7 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Charge la configuration depuis `~/.config/scriptor/config.toml`.
+    /// Charge la configuration depuis `~/.config/mnesie/config.toml`.
     ///
     /// Si le fichier est absent, il est créé avec les valeurs par défaut et son
     /// chemin est annoncé sur stdout. Si le fichier existe mais qu'un champ est
@@ -157,11 +157,11 @@ impl Config {
     }
 }
 
-/// Chemin du fichier `config.toml` : `<dirs::config_dir>/scriptor/config.toml`.
+/// Chemin du fichier `config.toml` : `<dirs::config_dir>/mnesie/config.toml`.
 fn config_file_path() -> Result<PathBuf> {
     let config_dir =
         dirs::config_dir().context("could not determine user configuration directory")?;
-    Ok(config_dir.join("scriptor").join("config.toml"))
+    Ok(config_dir.join("mnesie").join("config.toml"))
 }
 
 fn default_model() -> String {
@@ -171,7 +171,7 @@ fn default_model() -> String {
 fn default_models_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("scriptor")
+        .join("mnesie")
         .join("models")
 }
 
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn defaults_applied_when_file_absent() {
         let temp = assert_fs::TempDir::new().expect("temporary directory");
-        let path = temp.path().join("scriptor").join("config.toml");
+        let path = temp.path().join("mnesie").join("config.toml");
 
         let config = Config::load_from_path(&path).expect("loading should succeed");
 
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn creates_file_on_first_load() {
         let temp = assert_fs::TempDir::new().expect("temporary directory");
-        let path = temp.path().join("scriptor").join("config.toml");
+        let path = temp.path().join("mnesie").join("config.toml");
         assert!(
             !path.exists(),
             "file should not exist before the first load"
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn defaults_applied_when_fields_missing() {
         let temp = assert_fs::TempDir::new().expect("temporary directory");
-        let path = temp.path().join("scriptor").join("config.toml");
+        let path = temp.path().join("mnesie").join("config.toml");
         std::fs::create_dir_all(path.parent().expect("path has a parent"))
             .expect("creating parent directory");
         std::fs::write(&path, "model = \"parakeet-autre\"\nthreads = 4\n")
@@ -285,14 +285,14 @@ mod tests {
     #[test]
     fn model_path_is_models_dir_joined_with_ggml_prefixed_name() {
         let config = Config {
-            models_dir: PathBuf::from("/tmp/scriptor-models"),
+            models_dir: PathBuf::from("/tmp/mnesie-models"),
             model: "small".to_string(),
             ..Config::default()
         };
 
         assert_eq!(
             config.model_path(),
-            PathBuf::from("/tmp/scriptor-models/ggml-small.bin")
+            PathBuf::from("/tmp/mnesie-models/ggml-small.bin")
         );
     }
 }

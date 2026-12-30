@@ -6,7 +6,7 @@ accepted
 
 Un relais sert plusieurs PC. Chacun s'y inscrit seul, avec un jeton qu'il tire lui-même, et reçoit un Compte. Toute requête agit dans le Compte de son jeton : aucune route ne prend un Compte en paramètre, et chaque table a le Compte dans sa clé.
 
-Qui installe Scriptor peut héberger son relais ou utiliser celui du projet. Le même binaire fait les deux : seul `SCRIPTOR_RELAY_SIGNUP` change.
+Qui installe Mnésie peut héberger son relais ou utiliser celui du projet. Le même binaire fait les deux : seul `MNESIE_RELAY_SIGNUP` change.
 
 ## Considered Options
 
