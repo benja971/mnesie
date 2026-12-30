@@ -34,6 +34,9 @@ const PLAIN_FRAME_RATIO: u64 = 4;
 const THUMBNAIL_WIDTH: u32 = 480;
 /// Les douze couvertures d'un profil partent au téléphone dans un seul message.
 const COVER_WIDTH: u32 = 240;
+/// Une Frame de reel y tient entière. Une image plus haute que 8 000 px serait refusée.
+const VIEW_WIDTH: u32 = 1080;
+const VIEW_HEIGHT: u32 = 1920;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Entry {
@@ -782,20 +785,33 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     let Some(source) = thumbnail_source(&manifest) else {
         return Ok(None);
     };
-    resized(&directory, &source, THUMBNAIL_WIDTH).map(Some)
+    resized(&directory, &source, THUMBNAIL_WIDTH, None).map(Some)
 }
 
 /// Couverture d'un post d'un profil ou image d'une vidéo, réduite.
 pub(super) fn cover(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
     let (directory, manifest) = capture(capture_id)?;
     let source = super::artifact_for(&manifest, artifact_id).context("unknown cover")?;
-    resized(&directory, &source, COVER_WIDTH)
+    resized(&directory, &source, COVER_WIDTH, None)
 }
 
-/// Image JPEG d'un artefact, à cette largeur au plus, produite une fois.
-fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<PathBuf> {
+/// Image d'une Source, assez grande pour que Claude en lise les détails.
+pub(super) fn view(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
+    let (directory, manifest) = capture(capture_id)?;
+    let source = super::artifact_for(&manifest, artifact_id).context("unknown image")?;
+    resized(&directory, &source, VIEW_WIDTH, Some(VIEW_HEIGHT))
+}
+
+/// Image JPEG d'un artefact, à cette largeur et cette hauteur au plus, produite une fois.
+fn resized(
+    directory: &Path,
+    source: &ArtifactMetadata,
+    width: u32,
+    height: Option<u32>,
+) -> Result<PathBuf> {
     let cache = cache_dir("thumbnails")?;
-    let path = cache.join(format!("{}-{width}.jpg", source.sha256));
+    let size = height.map_or_else(|| width.to_string(), |height| format!("{width}x{height}"));
+    let path = cache.join(format!("{}-{size}.jpg", source.sha256));
     if path
         .try_exists()
         .with_context(|| format!("checking thumbnail {}", path.display()))?
@@ -824,10 +840,16 @@ fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<Pa
             .output()
             .context("launching pdftoppm")?
     } else {
+        let scale = height.map_or_else(
+            || format!("scale='min({width},iw)':-2"),
+            |height| {
+                format!("scale='min({width},iw)':'min({height},ih)':force_original_aspect_ratio=decrease")
+            },
+        );
         Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-i"])
             .arg(&original)
-            .args(["-vf", &format!("scale='min({width},iw)':-2")])
+            .args(["-vf", &scale])
             .args(["-frames:v", "1", "-q:v", "4"])
             .arg(&temporary)
             .stdin(Stdio::null())
