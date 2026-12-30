@@ -631,6 +631,21 @@ const longText = (title, text) => {
   return block(title, body, more);
 };
 
+const saveNote = async (id) => {
+  const note = drafts.get(id);
+  await source.annotate({ id }, { note });
+  if (drafts.get(id) === note) drafts.delete(id);
+};
+
+const saveNotes = () => Promise.allSettled([...drafts.keys()].map(saveNote));
+
+// Une note en cours de frappe part avant que la page s'efface. La fenêtre du PC attend `saveNotes`.
+const keepNotes = () => {
+  globalThis.saveNotes = saveNotes;
+  window.addEventListener('pagehide', saveNotes);
+  document.addEventListener('visibilitychange', () => document.hidden && saveNotes());
+};
+
 const noteField = (entry) => {
   const saved = h('span', { class: 'saved', role: 'status' });
   const field = h('textarea', {
@@ -644,11 +659,9 @@ const noteField = (entry) => {
   let timer;
   const save = async () => {
     clearTimeout(timer);
-    const note = field.value;
     if (!drafts.has(entry.id)) return;
     try {
-      await source.annotate(entry, { note });
-      if (drafts.get(entry.id) === note) drafts.delete(entry.id);
+      await saveNote(entry.id);
       saved.textContent = 'Enregistré';
     } catch (error) {
       saved.textContent = `Pas enregistré : ${error.message}`;
@@ -1786,6 +1799,7 @@ const start = async () => {
     document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
     return;
   }
+  keepNotes();
   listenToFrame();
   listenToFiles();
   listenToKeys();

@@ -11,10 +11,12 @@ use crate::link::{self, Destination};
 use crate::{LOG_DOMAIN, clipboard, files, frame, open_in_browser, size, waiting};
 
 const MAIN: &str = "main";
+const CLOSING: &str = "closing";
 const APP: &str = "app";
 const WAITING: &str = "waiting";
 const CRASHED: &str = "crashed";
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+const SAVE_DELAY: Duration = Duration::from_secs(2);
 const ZOOM_STEP: f64 = 1.1;
 const ZOOM_RANGE: (f64, f64) = (0.5, 3.0);
 
@@ -80,12 +82,19 @@ pub(crate) fn ensure_text_size() {
     }
 }
 
-/// Arrête Mnésie, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille.
+/// Arrête Mnésie, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille et la
+/// note en cours.
 pub(crate) fn quit(app: &gtk::Application) {
-    if let Some(window) = find(app) {
-        window.close();
-    }
-    app.quit();
+    let Some(window) = find(app) else {
+        app.quit();
+        return;
+    };
+    window.connect_destroy(glib::clone!(
+        #[weak]
+        app,
+        move |_| app.quit()
+    ));
+    window.close();
 }
 
 /// Ramène la fenêtre principale devant, ou l'ouvre.
@@ -104,6 +113,24 @@ pub(crate) fn present_screen(app: &gtk::Application, port: u16, address: &str) {
         view.load_uri(address);
     }
     window.present();
+}
+
+/// Détruit la fenêtre, déjà cachée, une fois la note en cours de frappe enregistrée par la page.
+/// Une page qui ne répond pas ne retient pas la fermeture.
+fn close_once_saved(window: gtk::ApplicationWindow, view: webkit6::WebView) {
+    glib::spawn_future_local(async move {
+        let saved = view.call_async_javascript_function_future(
+            "await globalThis.saveNotes?.()",
+            None,
+            None,
+            None,
+        );
+        if glib::future_with_timeout(SAVE_DELAY, saved).await.is_err() {
+            glib::g_warning!(LOG_DOMAIN, "la page n'a pas fini d'enregistrer à temps");
+        }
+        stop(&view);
+        window.destroy();
+    });
 }
 
 /// Arrête la page d'une vue qui va disparaître. Laissée à elle-même, elle finit d'abord ce
@@ -153,8 +180,11 @@ fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
         glib::Propagation::Proceed,
         move |window| {
             size::save(window);
-            stop(&view);
-            glib::Propagation::Proceed
+            // Sans son nom, une nouvelle ouverture de Mnésie ne ramène pas cette fenêtre.
+            window.set_widget_name(CLOSING);
+            window.set_visible(false);
+            close_once_saved(window.clone(), view);
+            glib::Propagation::Stop
         }
     ));
     add_actions(&window, &view);

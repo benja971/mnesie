@@ -9,8 +9,8 @@ const request = async (path, options) => {
   throw new Error(body?.error?.message ?? `Mnésie a répondu ${response.status}`);
 };
 
-const write = (method, path, body) =>
-  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const write = (method, path, body, options) =>
+  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options });
 
 // Le relais, lui, répond 404. Une erreur du serveur local s'affiche dans l'app.
 export const isLaptop = async () => {
@@ -102,7 +102,8 @@ export const openLaptop = () => {
     },
     cover: async (entry, post) => (post.cover ? `/api/media/${entry.capture_id}/${post.cover}` : null),
     annotate: async (entry, change) => {
-      await write('PUT', `/api/entries/${entry.id}`, change);
+      // La demande va au bout même si la page se ferme.
+      await write('PUT', `/api/entries/${entry.id}`, change, { keepalive: true });
       readAt = 0;
       await refresh();
     },

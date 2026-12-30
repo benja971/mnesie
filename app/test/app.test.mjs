@@ -220,6 +220,11 @@ test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () =
   await page.getByText('Enregistré').waitFor();
   await page.reload();
   assert.equal(await page.locator('#note').inputValue(), 'Pour le suivi de mes projets');
+  // Quitter la page n'attend pas l'enregistrement : la note part quand même.
+  await page.locator('#note').fill('Partie aussitôt');
+  await page.reload();
+  await page.locator('#note').waitFor();
+  assert.equal(await page.locator('#note').inputValue(), 'Partie aussitôt');
   await page.getByLabel('Thème').selectOption('Interface');
   await page.locator('.row', { hasText: 'Kanban' }).locator('.tag', { hasText: 'Interface' }).waitFor();
 
