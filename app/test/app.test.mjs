@@ -285,6 +285,7 @@ test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () =
   // La fiche ouverte n'était pas dans la vue : elle s'est refermée avec elle.
   assert.deepEqual(await shown(), [null, null]);
   assert.equal(await page.locator('.tiles .tile').count(), REELS.length);
+  assert.equal(await page.getByRole('button', { name: 'Afficher en liste' }).getAttribute('title'), 'Liste ou grille');
   await page.getByRole('button', { name: 'Afficher en liste' }).click();
   await page.locator('.kind', { hasText: 'Images' }).click();
   await still();
