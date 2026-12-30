@@ -32,6 +32,22 @@ export const copyText = async (text) => {
   return false;
 };
 
+// La fenêtre du PC sait copier des fichiers, ce qu'une page ne peut pas faire.
+const fileCopier = () => globalThis.webkit?.messageHandlers?.copy;
+
+/**
+ * Copie des Fiches et leurs images. `preparing` donne `text`, avec les chemins des images,
+ * `attached`, sans eux, et `images`, ces chemins.
+ */
+export const copyWithPictures = async (preparing) => {
+  if (fileCopier()) {
+    await fileCopier().postMessage(await preparing);
+    return;
+  }
+  // Un navigateur n'accepte la copie que demandée pendant le clic : le texte suit.
+  await navigator.clipboard.write([new ClipboardItem({ 'text/plain': preparing.then(({ text }) => new Blob([text], { type: 'text/plain' })) })]);
+};
+
 const toPng = async (picture, width, height) => {
   if (!width) throw new Error("la vidéo n'est pas encore affichée.");
   const canvas = h('canvas', { width, height });

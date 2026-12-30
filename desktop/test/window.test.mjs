@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { drawScreens, ownModel, writeLibrary, writeSends } from '../../app/test/demo.mjs';
 
@@ -208,13 +209,27 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await shot('5-recherche-seule');
   await xdotool('key', 'ctrl+c');
   await until('la fin de la recherche', async () => !(await isSearching()));
-  assert.match((await clipboard('UTF8_STRING')).toString(), /^# .*Kanban/);
+  // Un terminal colle le texte, avec le chemin des images ; un navigateur prend les fichiers.
+  const text = (await clipboard('UTF8_STRING')).toString();
+  assert.match(text, /^# .*Kanban/);
+  const paths = [...text.matchAll(/^@(.+)$/gm)].map(([, path]) => path);
+  const files = (await clipboard('text/uri-list')).toString().trim().split(/\r?\n/).map(fileURLToPath);
+  assert.equal(paths.length, 3);
+  assert.deepEqual(files.slice(1), paths);
+  const joined = readFileSync(files[0], 'utf8');
+  assert.match(joined, /^# .*Kanban/);
+  assert.doesNotMatch(joined, /^@/m);
   await search();
   await until('le retour de la recherche', isSearching);
   await xdotool('key', 'Return');
   await until('la fiche dans la fenêtre principale', async () => !(await isSearching()));
   await see(/^Kanban/);
   await see(/Biblioth/);
+  await xdotool('key', 'j');
+  await see(/^verra$/);
+  await sleep(1000);
+  await shot('6-images');
+  await xdotool('key', 'Escape');
   await shot('6-fiche-ouverte');
 
   await xdotool('key', 'ctrl+q');

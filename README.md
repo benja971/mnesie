@@ -112,7 +112,8 @@ Les flèches choisissent une fiche, puis une touche agit dessus :
 
 | Touche | Action |
 | --- | --- |
-| <kbd>C</kbd> | Copier la fiche en texte, prête à coller dans Claude |
+| <kbd>C</kbd> | Copier la fiche pour Claude, avec ses images clés |
+| <kbd>J</kbd> | Choisir les images à joindre |
 | <kbd>I</kbd> | Copier l'image, ou celle que la vidéo ouverte affiche |
 | <kbd>L</kbd> | Copier le lien |
 | <kbd>O</kbd> | Voir l'original |
