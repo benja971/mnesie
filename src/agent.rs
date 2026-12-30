@@ -433,6 +433,7 @@ enum RecipeKind {
     Checklist,
     MarkdownNote,
     SourcedAnswer,
+    Detail,
 }
 
 impl RecipeKind {
@@ -444,6 +445,7 @@ impl RecipeKind {
             Self::Checklist => "checklist",
             Self::MarkdownNote => "markdown-note",
             Self::SourcedAnswer => "sourced-answer",
+            Self::Detail => crate::detail_derive::RECIPE,
         }
     }
 }
@@ -1001,6 +1003,7 @@ struct KnowledgeCore {
     search_terms: Vec<String>,
     title: Option<String>,
     theme: Option<String>,
+    nature: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2371,6 +2374,12 @@ fn binary_extension(path: &Path, mime: &str) -> Result<Option<&'static str>> {
 }
 
 impl JobOperation {
+    /// Une Fiche demandée à ce Provider, et non la partie détaillée.
+    fn describes_with(&self, wanted: &str) -> bool {
+        matches!(self, Self::Derive { recipe, provider, .. }
+            if recipe.kind == RecipeKind::KnowledgeCard && provider == wanted)
+    }
+
     fn discovery_ids(&self) -> &[String] {
         match self {
             Self::Continue { discovery_ids, .. } => discovery_ids,
@@ -6106,7 +6115,7 @@ fn remote_derive_policy() -> Result<Policy> {
     let mut snapshot = policy_for(POLICY_NAME)?.snapshot;
     snapshot.allows_remote_calls = true;
     snapshot.allowed_providers = vec![REMOTE_DERIVE_PROVIDER.to_string()];
-    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard];
+    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard, RecipeKind::Detail];
     normalize_policy("remote-derive".to_string(), 1, snapshot)
 }
 
@@ -6178,7 +6187,10 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
             .iter()
             .any(|provider| !allowed_providers.contains(&provider.as_str()))
         || (id == "safe-web" && !snapshot.allowed_recipes.is_empty())
-        || (id == "remote-derive" && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard])
+        || (id == "remote-derive"
+            // Sans `Detail` : une Policy enregistrée avant la partie détaillée.
+            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard]
+            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard, RecipeKind::Detail])
         || snapshot.allowed_recipes.iter().any(|recipe| {
             !matches!(
                 recipe,
@@ -6188,6 +6200,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
                     | RecipeKind::Checklist
                     | RecipeKind::MarkdownNote
                     | RecipeKind::SourcedAnswer
+                    | RecipeKind::Detail
             )
         })
     {

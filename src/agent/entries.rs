@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use super::derive::{Detail, DetailOrigin};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
@@ -61,6 +62,9 @@ pub(super) struct Entry {
     summary: Option<String>,
     points: Vec<String>,
     tools: Option<String>,
+    /// Partie détaillée. `None` si la Source n'en demande pas, ou pas encore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<EntryDetail>,
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
@@ -94,6 +98,75 @@ struct ProfilePost {
     /// Artefact de sa couverture. `None` si elle n'a pas pu être lue.
     #[serde(skip_serializing_if = "Option::is_none")]
     cover: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetail {
+    /// Capture dont viennent ses images.
+    capture_id: String,
+    sections: Vec<EntryDetailSection>,
+    unspecified: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetailSection {
+    title: String,
+    items: Vec<EntryDetailItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetailItem {
+    text: String,
+    values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    origin: DetailOrigin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+}
+
+/// Le dernier détail écrit pour cette Source, quelle que soit sa Capture.
+fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
+    let mut newest: Option<(u64, &str, Detail)> = None;
+    for manifest in manifests {
+        if let Some((written_at, detail)) = derive::detail(&manifest.capture_id)?
+            && newest
+                .as_ref()
+                .is_none_or(|(known, ..)| written_at >= *known)
+        {
+            newest = Some((written_at, &manifest.capture_id, detail));
+        }
+    }
+    Ok(newest.map(|(_, capture_id, detail)| EntryDetail {
+        capture_id: capture_id.to_string(),
+        sections: detail
+            .sections
+            .into_iter()
+            .map(|section| EntryDetailSection {
+                title: section.title,
+                items: section
+                    .items
+                    .into_iter()
+                    .map(|item| EntryDetailItem {
+                        text: item.text,
+                        values: item.values,
+                        reason: item.reason,
+                        origin: item.origin,
+                        time_secs: item.image.as_ref().and_then(|image| match &image.locator {
+                            Some(Locator::MediaTimestamp { timestamps_secs }) => {
+                                timestamps_secs.first().copied()
+                            }
+                            _ => None,
+                        }),
+                        artifact_id: item.image.map(|image| image.artifact_id),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        unspecified: detail.unspecified,
+    }))
 }
 
 impl Entry {
@@ -362,6 +435,7 @@ fn entry(
         summary,
         points: newest.map_or_else(Vec::new, points),
         tools: described("description-outils"),
+        detail: detail(manifests)?,
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,

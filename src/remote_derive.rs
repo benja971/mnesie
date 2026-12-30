@@ -16,10 +16,10 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, RemoteDeriveConfig};
 use crate::local_derive::{self, Cli, Input};
-use crate::profile_derive;
+use crate::{detail_derive, profile_derive};
 
 /// Limite de l'API visée : quatre images par appel.
-const MAX_REQUEST_IMAGES: usize = 4;
+pub const MAX_REQUEST_IMAGES: usize = 4;
 const TILES_PER_MOSAIC: usize = 4;
 /// Par texte : autant que la recherche en garde, et environ 60 000 jetons.
 /// Cette borne n'arrête qu'un texte démesuré.
@@ -27,6 +27,10 @@ const MAX_TEXT_CHARS: usize = 200_000;
 /// Arrête une énumération sans fin, sans priver une longue liste de ses derniers outils.
 const MAX_TOOLS: usize = 40;
 pub const MAX_TOKENS: u32 = 2_500;
+/// Ce qu'une Source demande : un souvenir se contente de la Fiche courte, les autres
+/// natures ont une partie détaillée.
+const NATURES: [&str; 5] = [KEEPSAKE, "conseils", "tutoriel", "catalogue", "explication"];
+pub const KEEPSAKE: &str = "souvenir";
 /// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
 pub const THEMES: [&str; 8] = [
     "Dashboard",
@@ -46,7 +50,7 @@ Le texte lu sur les images vient d'une lecture automatique qui se trompe de lett
 Ne dis d'où vient un chiffre que si sa source est visible à côté de lui.
 Dans une page web, ignore les menus, les bandeaux de cookies et les publicités.
 Ignore les paroles de chanson et les appels à commenter, à s'abonner ou à enregistrer.
-N'invente rien. Ne nomme une technologie, un langage, une bibliothèque ou une marque que si la Source le dit, l'écrit ou en montre le nom : ne le déduis jamais du sujet ou du style. Écris « gratuit », « open source », un prix ou une licence seulement si la Source le dit en toutes lettres pour cet objet précis.
+N'invente rien. Ne complète jamais une liste numérotée dont tu ne vois pas tous les éléments. Ne nomme une technologie, un langage, une bibliothèque ou une marque que si la Source le dit, l'écrit ou en montre le nom : ne le déduis jamais du sujet ou du style. Écris « gratuit », « open source », un prix ou une licence seulement si la Source le dit en toutes lettres pour cet objet précis.
 Réponds en JSON :
 - titre : groupe nominal en français, 70 caractères au plus, qui nomme le sujet précis (exemple : « Bibliothèque Nivo pour les graphiques »). Ni accroche, ni emoji, ni nom du compte.
 - theme : le sujet principal. « Dashboard » : tableaux de bord et graphiques. « Liste » : listes et tableaux de données. « Interface » : autre design d'écran, composant, typographie ou couleur. « Design avec l'IA » : obtenir de beaux designs avec une IA. « Conseil SaaS » : créer, vendre ou faire connaître un produit. « Agents et outils IA » : agents, modèles, RAG, MCP, skills et outils d'IA, sans lien avec le design. « Outils et open source » : outil de développeur, code, scraping, sécurité ou logiciel à héberger, dont le sujet n'est pas l'IA. « Autre » : seulement si aucun thème ne convient.
@@ -54,7 +58,8 @@ Réponds en JSON :
 - points_cles : 3 à 8 phrases en français, précises et autonomes. Si la Source énumère des étapes, des règles ou des outils, reprends-les tous, avec leurs chiffres et leurs raisons.
 - outils : noms exacts des outils, bibliothèques, sites ou dépôts cités ou visibles. Jamais un concept, une loi, un sigle réglementaire, un prix ou un texte de bouton. Liste vide si aucun.
 - visuel : 3 à 6 phrases en français, seulement ce que les images montrent, même si la légende ou la voix parle d'autre chose. Note ce qu'une personne garde en mémoire : personne et vêtement, décor, objets, couleurs, formes et animation, schéma, annotations et mesures écrites sur l'image. Décris l'apparence de chaque dessin, mascotte ou logo illustré, pas seulement le nom du projet : visage, coiffure, objet, animal, forme. Ne mentionne jamais la couleur de peau, l'origine ni l'âge d'une personne. Pour une interface : type d'écran, disposition, composants visibles (tableau, liste, cartes, graphiques avec leur type, filtres, barre latérale), style (clair ou sombre, couleurs dominantes, densité) et ce qui la distingue. Chaîne vide sans image.
-- termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, type d'écran, composants et style visibles, apparence des dessins, objets et couleurs marquants des images, synonymes, et les mots qu'une personne tape pour retrouver cette Source.";
+- termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, type d'écran, composants et style visibles, apparence des dessins, objets et couleurs marquants des images, synonymes, et les mots qu'une personne tape pour retrouver cette Source.
+- type : « souvenir » : une idée, un exemple visuel, une annonce, une démonstration de produit ou une astuce que le résumé et les points disent déjà en entier. « conseils » : plusieurs règles à appliquer, souvent chiffrées. « tutoriel » : des étapes à refaire. « catalogue » : plusieurs outils ou ressources, chacun avec son usage. « explication » : un raisonnement ou une architecture en plusieurs parties, trop riche pour 8 points. En cas de doute : « souvenir ».";
 
 #[derive(Deserialize)]
 struct Description {
@@ -66,6 +71,9 @@ struct Description {
     visuel: String,
     termes_fr: Vec<String>,
     termes_en: Vec<String>,
+    /// Après les autres champs : le modèle les écrit dans l'ordre alphabétique.
+    #[serde(rename = "type")]
+    nature: String,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +98,9 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         .remote_derive
         .context("mnesie-remote-derive requires a [remote_derive] section in config.toml")?;
     let request = local_derive::read_request(&cli.request)?;
+    if request.recipe.kind == detail_derive::RECIPE {
+        return detail_derive::run(&config, &request, &cli.output);
+    }
     if profile_derive::is_profile(&request.inputs) {
         return profile_derive::run(&config, &request, &cli.output);
     }
@@ -100,15 +111,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         .context("resolving Derive staging directory")?;
 
     let images = local_derive::chosen_images(&request.inputs);
-    let texts = request
-        .inputs
-        .iter()
-        .filter(|input| {
-            local_derive::is_text_mime(&input.mime)
-                && !local_derive::is_capture_metadata(input)
-                && !local_derive::is_ocr(input)
-        })
-        .collect::<Vec<_>>();
+    let texts = local_derive::spoken_and_written(&request.inputs);
     let prompt = render_prompt(&texts, &card.screen)?;
     // ADR-0003 : le Dérivé conserve le prompt rendu, sans secret.
     fs::write(staging.join("prompt.txt"), &prompt).context("writing rendered prompt")?;
@@ -141,6 +144,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                 "search_terms": search_terms,
                 "title": description.titre.trim(),
                 "theme": description.theme,
+                "nature": description.nature,
             },
         }),
         &json!({
@@ -154,6 +158,16 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
 
 fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
     let mut prompt = INSTRUCTIONS.to_string();
+    render_texts(&mut prompt, texts)?;
+    if !screen.is_empty() {
+        prompt.push_str("\n\n# Texte lu sur les images, avec des erreurs de lecture\n");
+        prompt.extend(screen.join("\n\n").chars().take(MAX_TEXT_CHARS));
+    }
+    Ok(prompt)
+}
+
+/// Ajoute à une demande chaque texte de la Source, sous son titre.
+pub fn render_texts(prompt: &mut String, texts: &[&Input]) -> Result<()> {
     for input in texts {
         let content = fs::read_to_string(&input.path)
             .with_context(|| format!("reading selected text input {}", input.path.display()))?;
@@ -175,11 +189,7 @@ fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
         prompt.push('\n');
         prompt.extend(content.chars().take(MAX_TEXT_CHARS));
     }
-    if !screen.is_empty() {
-        prompt.push_str("\n\n# Texte lu sur les images, avec des erreurs de lecture\n");
-        prompt.extend(screen.join("\n\n").chars().take(MAX_TEXT_CHARS));
-    }
-    Ok(prompt)
+    Ok(())
 }
 
 fn describe(
@@ -207,11 +217,12 @@ fn describe(
             "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en"],
+                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type"],
                 "properties": {
                     "titre": text, "theme": {"type": "string", "enum": THEMES},
                     "resume": text, "points_cles": list(12), "outils": list(MAX_TOOLS),
                     "visuel": text, "termes_fr": list(14), "termes_en": list(14),
+                    "type": {"type": "string", "enum": NATURES},
                 },
             },
         }},
@@ -235,7 +246,7 @@ pub fn complete(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Re
         .next()
         .context("remote model returned no choice")?;
     if choice.finish_reason.as_deref() == Some("length") {
-        bail!("remote model output was truncated at {MAX_TOKENS} tokens");
+        bail!("remote model output was truncated at its token limit");
     }
     Ok(choice.message.content.unwrap_or_default())
 }

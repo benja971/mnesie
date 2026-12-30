@@ -25,7 +25,7 @@ pub struct Cli {
 #[derive(Deserialize)]
 pub struct Request {
     context: RequestContext,
-    recipe: Recipe,
+    pub recipe: Recipe,
     pub inputs: Vec<Input>,
 }
 
@@ -43,8 +43,8 @@ struct RequestContext {
 }
 
 #[derive(Deserialize)]
-struct Recipe {
-    kind: String,
+pub struct Recipe {
+    pub kind: String,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +190,22 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
     })
 }
 
+/// Instant d'une image dans sa vidéo.
+pub fn time_secs(image: &Input) -> Option<f64> {
+    image
+        .reference
+        .pointer("/locator/timestamps_secs/0")
+        .and_then(Value::as_f64)
+}
+
+/// Textes qu'un modèle lit : ni les métadonnées, ni la lecture automatique des images.
+pub fn spoken_and_written(inputs: &[Input]) -> Vec<&Input> {
+    inputs
+        .iter()
+        .filter(|input| is_text_mime(&input.mime) && !is_capture_metadata(input) && !is_ocr(input))
+        .collect()
+}
+
 /// Images d'une Capture qui sont décrites et dont le texte est lu.
 pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
     let images = inputs
@@ -198,13 +214,7 @@ pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
         .collect::<Vec<_>>();
     let shots = images
         .iter()
-        .map(|image| {
-            let time = image.reference.pointer("/locator/timestamps_secs/0");
-            (
-                artifact_id(image).unwrap_or_default(),
-                time.and_then(Value::as_f64),
-            )
-        })
+        .map(|image| (artifact_id(image).unwrap_or_default(), time_secs(image)))
         .collect::<Vec<_>>();
     frames::sampled(&shots, frames::MAX_READ_IMAGES)
         .into_iter()
