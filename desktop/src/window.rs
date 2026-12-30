@@ -8,7 +8,7 @@ use webkit6::prelude::*;
 use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
 
 use crate::link::{self, Destination};
-use crate::{LOG_DOMAIN, clipboard, open_in_browser, size, waiting};
+use crate::{LOG_DOMAIN, clipboard, frame, open_in_browser, size, waiting};
 
 const MAIN: &str = "main";
 const APP: &str = "app";
@@ -62,6 +62,8 @@ fn find(app: &gtk::Application) -> Option<gtk::Window> {
 
 fn view_of(window: &gtk::Window) -> Option<webkit6::WebView> {
     window
+        .child()
+        .and_downcast::<gtk::Overlay>()?
         .child()
         .and_downcast::<gtk::Stack>()?
         .child_by_name(APP)
@@ -127,21 +129,16 @@ pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
 }
 
 fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
-    let view = web_view();
+    let view = web_view(&kept_session());
     let screens = screens(&view, port);
-    // L'app affiche déjà son nom : la barre ne garde que les boutons de la fenêtre.
-    let bar = gtk::HeaderBar::builder()
-        .title_widget(&gtk::Box::default())
-        .build();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("Mnésie")
         .name(MAIN)
-        .titlebar(&bar)
         .width_request(360)
         .height_request(320)
-        .child(&screens)
         .build();
+    frame::wrap(&window, &view, &screens);
     size::restore(&window);
     window.connect_close_request(|window| {
         size::save(window);
@@ -154,9 +151,18 @@ fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
     window.upcast()
 }
 
-pub(crate) fn web_view() -> webkit6::WebView {
-    // Rien n'est gardé sur le disque : la bibliothèque est déjà sur ce PC.
-    let session = webkit6::NetworkSession::new_ephemeral();
+/// Garde sur le disque les réglages de la page, comme l'affichage en grille.
+fn kept_session() -> webkit6::NetworkSession {
+    let within = |directory: std::path::PathBuf| {
+        let path = directory.join("mnesie").join("fenetre");
+        path.to_str().map(str::to_owned)
+    };
+    let data = within(glib::user_state_dir());
+    let cache = within(glib::user_cache_dir());
+    webkit6::NetworkSession::new(data.as_deref(), cache.as_deref())
+}
+
+pub(crate) fn web_view(session: &webkit6::NetworkSession) -> webkit6::WebView {
     // L'app est locale : aucun proxy ne doit la voir passer.
     session.set_proxy_settings(webkit6::NetworkProxyMode::NoProxy, None);
     // Un clic sur une couverture lance la vidéo avec le son.
@@ -164,7 +170,7 @@ pub(crate) fn web_view() -> webkit6::WebView {
         .autoplay(webkit6::AutoplayPolicy::Allow)
         .build();
     let view = webkit6::WebView::builder()
-        .network_session(&session)
+        .network_session(session)
         .website_policies(&policies)
         .build();
     // Pas de page blanche avant le premier affichage.

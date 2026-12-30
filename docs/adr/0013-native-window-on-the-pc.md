@@ -26,4 +26,6 @@ La fenêtre ne sort jamais de `http://localhost:8420`. Un autre site s'ouvre dan
 
 Une page web ne sait copier qu'une image à la fois. La page confie donc la copie d'une fiche à la fenêtre, qui met deux formes dans le presse-papiers : le texte, avec le chemin des images, et la liste des fichiers. Claude Code lit la première, un navigateur prend la seconde. Mnésie ouverte dans un navigateur ne copie que le texte.
 
+La fenêtre n'a pas de barre de titre : la page monte jusqu'en haut, et son en-tête sert à la déplacer ou, d'un double clic, à l'agrandir. GTK pose les boutons par-dessus, ceux que le bureau demande, toujours à droite. La page connaît leur largeur et leur laisse la place. Elle garde aussi ses préférences, comme la vue en grille, d'une ouverture à l'autre.
+
 Le paquet embarque son pilote graphique, mesa, et son lanceur l'impose à WebKitGTK. Sur NixOS, le pilote du système peut être lié à une glibc plus récente que celle du paquet : il ne se charge pas et la vue web s'arrête en boucle. En contrepartie, une carte que mesa ne gère pas, comme une NVIDIA avec le pilote propriétaire, est rendue sans accélération. Le navigateur ouvert par un lien ne reçoit pas ces variables. Mesa et LLVM ajoutent environ 850 Mo, sauf s'ils sont déjà sur le PC.

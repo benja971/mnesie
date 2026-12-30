@@ -156,6 +156,37 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await sleep(1000);
   await shot('2-bibliotheque');
 
+  // L'en-tête déplace la fenêtre, et un double clic lui donne tout l'écran.
+  const geometry = async () => {
+    const [id] = (await xdotool('search', '--onlyvisible', '--class', 'dev.niddam.mnesie')).stdout.trim().split('\n');
+    const [, x, y, width, height] = (await xdotool('getwindowgeometry', '--shell', id)).stdout.match(/X=(-?\d+)\nY=(-?\d+)\nWIDTH=(\d+)\nHEIGHT=(\d+)/).map(Number);
+    return { id, x, y, width, height };
+  };
+  const { id } = await geometry();
+  await xdotool('windowsize', '--sync', id, 1000, 640);
+  await xdotool('windowmove', '--sync', id, 100, 60);
+  await sleep(700);
+  const placed = await geometry();
+  const brand = await see(/^Mn.sie$/);
+  await xdotool('mousemove', brand.x + 60, brand.y, 'mousedown', 1);
+  await sleep(300);
+  for (let step = 1; step <= 5; step += 1) await xdotool('mousemove', brand.x + 60 + step * 20, brand.y + step * 10);
+  await xdotool('mouseup', 1);
+  await sleep(500);
+  const moved = await geometry();
+  assert.ok(Math.abs(moved.x - placed.x - 100) < 15 && Math.abs(moved.y - placed.y - 50) < 15, `déplacée de ${moved.x - placed.x}, ${moved.y - placed.y}`);
+  await shot('2-deplacee');
+  await xdotool('mousemove', brand.x + 160, brand.y + 50, 'click', '--repeat', 2, '--delay', 80, 1);
+  await until('la fenêtre agrandie', async () => (await geometry()).width > 1200);
+  await sleep(500);
+
+  // Ctrl N ouvre l'ajout d'un lien.
+  await xdotool('key', 'ctrl+n');
+  await see(/^Relancer$/);
+  await shot('2-ajout');
+  await xdotool('key', 'Escape');
+  await sleep(500);
+
   // Une seconde ouverture ramène la même fenêtre.
   const second = desktop();
   assert.equal(await second.ended, 0);
@@ -225,6 +256,8 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await until('la fiche dans la fenêtre principale', async () => !(await isSearching()));
   await see(/^Kanban/);
   await see(/Biblioth/);
+  // Ce mot n'est écrit que dans la fiche ouverte.
+  await see(/^comparer/);
   await xdotool('key', 'j');
   await see(/^verra$/);
   await sleep(1000);

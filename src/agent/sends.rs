@@ -1,7 +1,7 @@
 //! Envois : les Sources confiées à `knowledge batch`, lues depuis ses Jobs.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::{
     DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
     REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, StructuredError, entries, is_terminal,
-    jobs_dir, read_json, reconcile_interrupted,
+    jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
 };
 use crate::config::Config;
 
@@ -22,6 +22,8 @@ const MAX_SENDS: usize = 100;
 #[derive(Debug, Serialize)]
 pub(super) struct Send {
     job_id: String,
+    /// Rang de la Source dans son lot.
+    position: usize,
     /// Source du lot : une adresse, ou le chemin d'un fichier partagé.
     #[serde(skip)]
     pub(super) source: String,
@@ -67,6 +69,38 @@ pub(super) fn list() -> Result<Vec<Send>> {
     Ok(sends)
 }
 
+/// Les Envois à montrer dans l'app : tous, sauf les échecs oubliés.
+pub(super) fn shown() -> Result<Vec<Send>> {
+    let directory = forgotten_dir()?;
+    let mut sends = list()?;
+    sends.retain(|send| {
+        send.state != SendState::Failed
+            || !directory
+                .join(forgotten_name(&send.job_id, send.position))
+                .exists()
+    });
+    Ok(sends)
+}
+
+/// Ne montre plus un échec. Son Job reste, et un nouvel Envoi du même lien se voit de nouveau.
+pub(super) fn forget(job_id: &str, position: usize) -> Result<()> {
+    validate_id(job_id, "job")?;
+    let directory = forgotten_dir()?;
+    std::fs::create_dir_all(&directory)
+        .with_context(|| format!("creating {}", directory.display()))?;
+    let path = directory.join(forgotten_name(job_id, position));
+    std::fs::write(&path, []).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Un fichier vide par échec oublié : deux oublis en même temps ne se gênent pas.
+fn forgotten_dir() -> Result<PathBuf> {
+    Ok(repository_dir()?.join("forgotten-sends"))
+}
+
+fn forgotten_name(job_id: &str, position: usize) -> String {
+    format!("{job_id}-{position}")
+}
+
 fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
     let item = batch.batch_items.get(position);
     // Un lot arrêté ne décrit plus rien : sa Fiche locale est là, et la description
@@ -95,6 +129,7 @@ fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
     let path = Path::new(source).is_absolute().then(|| Path::new(source));
     Send {
         job_id: batch.id.clone(),
+        position,
         source: source.to_string(),
         url: path.is_none().then(|| source.to_string()),
         title: path

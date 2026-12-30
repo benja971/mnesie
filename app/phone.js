@@ -213,6 +213,8 @@ const APPLY = {
         title: message.title ?? send.title,
         entry_id: message.record_id ?? send.entry_id,
         error,
+        // Un échec oublié ne revient que si le PC reprend cet Envoi.
+        forgotten: send.forgotten && message.state === 'failed',
         updated_at: message.updated_at,
       },
       send.id,
@@ -329,7 +331,7 @@ export const openPhone = () => {
       .map(({ record, local }) => ({ ...record, ...local?.change }))
       .sort((left, right) => right.added_at - left.added_at || left.id.localeCompare(right.id));
     state.themes = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA", 'Conseil SaaS', 'Agents et outils IA', 'Outils et open source', 'Autre'];
-    state.sends = sends.sort((left, right) => right.sent_at - left.sent_at);
+    state.sends = sends.filter((send) => !send.forgotten).sort((left, right) => right.sent_at - left.sent_at);
     state.heardAt = heard;
     state.unreadable = progress.unreadable;
     state.loaded = true;
@@ -447,6 +449,10 @@ export const openPhone = () => {
         store('sends').put({ ...send, state: 'waiting_laptop', error: null }, send.id),
       );
       push();
+    },
+    forget: async (send) => {
+      await write(['sends'], (store) => store('sends').put({ ...send, forgotten: true }, send.id));
+      await load();
     },
     resync: async () => {
       await queue({ type: 'resync' });

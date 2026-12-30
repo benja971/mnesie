@@ -1,6 +1,6 @@
 // Copier, confirmer, proposer : ce que les actions rapides partagent sur tous les écrans.
 import { h, icon, keys } from './dom.js';
-import { fly, wantsMotion } from './motion.js';
+import { fly, nudge, retreat, wantsMotion } from './motion.js';
 import { android } from './phone.js';
 
 const TOAST = 2200;
@@ -76,6 +76,7 @@ export const tick = (button) => {
   const done = icon('check', before.getAttribute('width'));
   done.classList.add('tick');
   before.replaceWith(done);
+  nudge(button);
   setTimeout(() => done.replaceWith(before), TICK);
 };
 
@@ -145,27 +146,33 @@ export const openMenu = (items, at) => {
   window.addEventListener('blur', close, { signal });
 };
 
-/** Les mêmes actions au doigt : elles montent du bas de l'écran. */
-export const openSheet = (items, heading) => {
+/** Le geste retour d'Android referme `dialog` au lieu de quitter l'écran. `keep` garde l'étape ajoutée. */
+export const closeOnBack = (dialog) => {
   let left = false;
-  const sheet = h('dialog', { class: 'choices', 'aria-label': 'Actions' }, h('div', { class: 'about' }, heading), items.map((item) => itemButton(item, () => sheet.close())));
-  sheet.addEventListener('click', (event) => event.target === sheet && sheet.close());
-  // Le geste retour d'Android referme la feuille au lieu de quitter l'écran.
   const back = () => {
     left = true;
-    sheet.close();
+    dialog.close();
   };
   history.pushState(null, '', location.href);
   window.addEventListener('popstate', back, { once: true });
-  sheet.addEventListener('close', () => {
+  dialog.addEventListener('close', () => {
     window.removeEventListener('popstate', back);
     if (!left) history.back();
-    sheet.remove();
   });
+  return { keep: () => (left = true) };
+};
+
+/** Les mêmes actions au doigt : elles montent du bas de l'écran. */
+export const openSheet = (items, heading) => {
+  const sheet = h('dialog', { class: 'choices', 'aria-label': 'Actions' }, h('div', { class: 'about' }, heading), items.map((item) => itemButton(item, () => sheet.close())));
+  sheet.addEventListener('click', (event) => event.target === sheet && sheet.close());
+  closeOnBack(sheet);
+  sheet.addEventListener('close', () => retreat(sheet, () => [{ transform: 'none', opacity: 1 }, { transform: 'translateY(105%)', opacity: 0 }]));
   document.body.append(sheet);
   // Au doigt, aucun bouton n'a à montrer le contour du clavier.
-  sheet.setAttribute('autofocus', '');
+  sheet.setAttribute('tabindex', '-1');
   sheet.showModal();
+  sheet.focus();
   android?.tap();
 };
 

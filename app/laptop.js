@@ -105,6 +105,10 @@ export const openLaptop = () => {
       await request(`/api/devices/${name}`, { method: 'DELETE' });
       await refresh();
     },
+    forget: async (send) => {
+      await request(`/api/sends/${send.job_id}/${send.position}`, { method: 'DELETE' });
+      await refresh();
+    },
     retry: async (send) => {
       await write('POST', '/api/sends', { url: send.url });
       await refresh();

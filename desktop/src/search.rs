@@ -32,7 +32,7 @@ pub(crate) fn toggle(app: &gtk::Application, port: u16) {
 
 fn build(app: &gtk::Application, port: u16) -> Option<gtk::ApplicationWindow> {
     let address = link::screen_address(port, SCREEN)?;
-    let view = window::web_view();
+    let view = window::web_view(&webkit6::NetworkSession::new_ephemeral());
     view.set_background_color(&gdk::RGBA::TRANSPARENT);
     let screens = window::screens(&view, port);
     screens.set_size_request(SIZE.0, SIZE.1);

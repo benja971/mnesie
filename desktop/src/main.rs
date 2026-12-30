@@ -6,6 +6,7 @@
 
 mod clipboard;
 mod environment;
+mod frame;
 mod link;
 mod search;
 mod size;
