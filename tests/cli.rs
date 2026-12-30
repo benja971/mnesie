@@ -331,13 +331,14 @@ for arg in "$@"; do
   case "$arg" in
     --version) printf '2026.08.19\n'; exit 0 ;;
     --write-auto-subs) mode=speech ;;
+    --write-subs) echo 'ERROR: HTTP Error 404' >&2; exit 1 ;;
     --merge-output-format) mode=video ;;
   esac
   [ "$previous" != "-o" ] || out="$arg"
   previous="$arg"
 done
 case "$mode" in
-  info) printf '%s' '{"id":"7gT8VyDOW-I","title":"Le RAG en 2027","channel":"Jonas","uploader_id":"@jonas","upload_date":"20261229","duration":20,"language":"fr","description":"Mes liens","chapters":[{"title":"Debut","start_time":0}],"automatic_captions":{"en-orig":[],"fr-orig":[]},"formats":[{"url":"https://example.com/?ip=203.0.113.7"}]}' > "$out.info.json" ;;
+  info) printf '%s' '{"id":"7gT8VyDOW-I","title":"Le RAG en 2027","channel":"Jonas","uploader_id":"@jonas","upload_date":"20261229","duration":20,"language":"fr","description":"Mes liens","chapters":[{"title":"Debut","start_time":0}],"subtitles":{"fr":[]},"automatic_captions":{"en-orig":[],"fr-orig":[]},"formats":[{"url":"https://example.com/?ip=203.0.113.7"}]}' > "$out.info.json" ;;
   speech) [ ! -e "${0%/*}/no-subtitles" ] || { echo 'ERROR: HTTP Error 429' >&2; exit 1; }
     printf '%s' '{"events":[{"tStartMs":65000,"segs":[{"utf8":"sous-titres de la chaine"}]}]}' > "$out.fr-orig.json3" ;;
   video) printf 'video' > "${out%.*}.mp4" ;;

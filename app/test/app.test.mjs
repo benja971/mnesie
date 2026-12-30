@@ -930,6 +930,13 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.getByText('En attente du PC').waitFor();
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error: 'This post is private', updated_at: date() });
     await page.getByText('Post privé ou supprimé.').waitFor();
+    for (const [error, shown] of [
+      ["YouTube refuse de répondre pour l'instant, sans doute après trop de demandes.", "YouTube refuse de répondre pour l'instant, sans doute après trop de demandes."],
+      ["La vidéo n'a pas pu être lue sur YouTube. Si ça continue, mets Mnésie à jour. (ERROR: timed out)", "La vidéo n'a pas pu être lue sur YouTube. Si ça continue, mets Mnésie à jour."],
+    ]) {
+      await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error, updated_at: date() });
+      await page.getByText(shown, { exact: true }).waitFor();
+    }
     await page.getByRole('button', { name: 'Relancer' }).click();
     assert.deepEqual(await relay.next().then(({ type, share_id: id }) => [type, id]), ['retry', share.id]);
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });

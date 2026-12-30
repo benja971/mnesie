@@ -78,16 +78,17 @@ pub(super) fn extract(
         .iter()
         .map(|screen| screen.frame.timestamp_secs)
         .collect::<Vec<_>>();
-    for position in spread(&times, MAX_READ_IMAGES) {
-        if kept.len() >= MAX_READ_IMAGES {
+    let mut blank = Vec::new();
+    while kept.len() < MAX_READ_IMAGES {
+        let Some(position) = farthest(&times, &kept, &blank) else {
             break;
-        }
-        let Some(screen) = screens.get(position) else {
-            continue;
         };
-        if !kept.contains(&position)
-            && !is_near_uniform_color(&screen.frame.path, path_env, budget)?
-        {
+        let Some(screen) = screens.get(position) else {
+            break;
+        };
+        if is_near_uniform_color(&screen.frame.path, path_env, budget)? {
+            blank.push(position);
+        } else {
             kept.push(position);
         }
     }
@@ -290,6 +291,22 @@ fn words_on(
         .unwrap_or_default())
 }
 
+/// L'instant le plus loin de ceux déjà gardés : il tombe dans le plus grand trou.
+fn farthest(times: &[f64], kept: &[usize], blank: &[usize]) -> Option<usize> {
+    let distance = |time: f64| {
+        kept.iter()
+            .filter_map(|position| times.get(*position))
+            .map(|other| (other - time).abs())
+            .fold(f64::INFINITY, f64::min)
+    };
+    times
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| !kept.contains(position) && !blank.contains(position))
+        .max_by(|(_, left), (_, right)| distance(**left).total_cmp(&distance(**right)))
+        .map(|(position, _)| position)
+}
+
 /// Mots d'au moins trois lettres, et tout ce qui porte un chiffre.
 fn words(text: &str) -> HashSet<String> {
     text.split(|letter: char| !letter.is_alphanumeric())
@@ -330,7 +347,7 @@ fn most_telling(texts: &[&HashSet<String>], limit: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_CANDIDATES, moments, most_telling, words};
+    use super::{MAX_CANDIDATES, farthest, moments, most_telling, words};
 
     fn is_near(times: &[f64], expected: f64) -> bool {
         times.iter().any(|time| (time - expected).abs() < 0.001)
@@ -358,6 +375,26 @@ mod tests {
         let times = moments(&restless, 3_000.0);
         assert_eq!(times.len(), MAX_CANDIDATES);
         assert!(times.is_sorted());
+    }
+
+    #[test]
+    fn regular_screens_fill_the_largest_gaps() {
+        let times = (0_u32..=100).map(f64::from).collect::<Vec<_>>();
+        // Le texte a déjà fait garder les écrans du début.
+        let mut kept = vec![0, 5, 10, 15, 20];
+        while kept.len() < 9 {
+            kept.extend(farthest(&times, &kept, &[60]));
+        }
+        assert_eq!(kept.get(5), Some(&100));
+        kept.sort_unstable();
+        let widest = kept
+            .iter()
+            .zip(kept.iter().skip(1))
+            .map(|(left, right)| right - left)
+            .max();
+        assert!(widest <= Some(21), "{kept:?}");
+        assert!(!kept.contains(&60), "{kept:?}");
+        assert_eq!(farthest(&[1.0], &[0], &[]), None);
     }
 
     #[test]

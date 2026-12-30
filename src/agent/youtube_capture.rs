@@ -127,8 +127,9 @@ impl Video {
     }
 
     /// Les sous-titres de la langue parlée. Une vidéo doublée en a plusieurs, et
-    /// `YouTube` propose aussi des traductions automatiques, moins fidèles.
-    fn spoken_subtitles(&self) -> Option<Subtitles> {
+    /// `YouTube` propose aussi des traductions automatiques, moins fidèles. Les
+    /// sous-titres écrits d'abord, puis ceux à essayer si `YouTube` ne les donne pas.
+    fn spoken_subtitles(&self) -> Vec<Subtitles> {
         let base = |language: &str| language.split('-').next().map(str::to_lowercase);
         let recognized = self.automatic_captions.as_ref();
         let originals = recognized
@@ -136,13 +137,16 @@ impl Video {
             .flat_map(BTreeMap::keys)
             .filter(|key| key.ends_with("-orig"))
             .collect::<Vec<_>>();
-        let language = self
+        let Some(language) = self
             .language
             .as_deref()
             .or_else(|| match originals.as_slice() {
                 [only] => only.strip_suffix("-orig"),
                 _ => None,
-            })?;
+            })
+        else {
+            return Vec::new();
+        };
         let same = |key: &&String| base(key) == base(language);
         let written = self.subtitles.as_ref().and_then(|tracks| {
             tracks
@@ -150,14 +154,15 @@ impl Video {
                 .map(|(key, _)| key)
                 .or_else(|| tracks.keys().find(same))
         });
-        if let Some(key) = written {
-            return Some(Subtitles::Written(key.clone()));
-        }
-        originals
+        let recognized = originals
             .into_iter()
             .find(same)
-            .or_else(|| recognized?.get_key_value(language).map(|(key, _)| key))
-            .map(|key| Subtitles::Recognized(key.clone()))
+            .or_else(|| recognized?.get_key_value(language).map(|(key, _)| key));
+        written
+            .map(|key| Subtitles::Written(key.clone()))
+            .into_iter()
+            .chain(recognized.map(|key| Subtitles::Recognized(key.clone())))
+            .collect()
     }
 
     fn check(&self) -> Result<()> {
@@ -280,7 +285,13 @@ fn refusal(detail: &str) -> anyhow::Error {
             AgentErrorCode::YoutubeVideoNotReady,
             "Cette vidéo n'a pas encore commencé. Repartage-la une fois terminée.",
         )
-    } else if says(&["Private video", "Video unavailable", "has been removed"]) {
+    } else if says(&[
+        "Private video",
+        "Video unavailable",
+        "video is unavailable",
+        "available in your country",
+        "has been removed",
+    ]) {
         coded_error(
             AgentErrorCode::YoutubeVideoRefused,
             "Cette vidéo est privée, supprimée ou bloquée dans ton pays.",
@@ -433,9 +444,9 @@ pub(super) fn acquire(
     let url = watch_url(id);
     let video = download.info(&url)?;
     video.check()?;
-    let speech = video.spoken_subtitles().and_then(|subtitles| {
-        download.speech(&subtitles).unwrap_or_else(|error| {
-            eprintln!("sous-titres YouTube illisibles, transcription sur ce PC : {error:#}");
+    let speech = video.spoken_subtitles().iter().find_map(|subtitles| {
+        download.speech(subtitles).unwrap_or_else(|error| {
+            eprintln!("sous-titres YouTube illisibles : {error:#}");
             None
         })
     });
@@ -640,7 +651,7 @@ mod tests {
         }));
         assert_eq!(
             dubbed.spoken_subtitles(),
-            Some(Subtitles::Recognized("fr-orig".to_string()))
+            [Subtitles::Recognized("fr-orig".to_string())]
         );
         let written = video(json!({
             "id": ID, "language": "fr",
@@ -649,7 +660,10 @@ mod tests {
         }));
         assert_eq!(
             written.spoken_subtitles(),
-            Some(Subtitles::Written("fr-CA".to_string()))
+            [
+                Subtitles::Written("fr-CA".to_string()),
+                Subtitles::Recognized("fr-orig".to_string()),
+            ]
         );
         let undeclared = video(json!({
             "id": ID, "language": null, "subtitles": {"en": []},
@@ -657,14 +671,14 @@ mod tests {
         }));
         assert_eq!(
             undeclared.spoken_subtitles(),
-            Some(Subtitles::Recognized("fr-orig".to_string()))
+            [Subtitles::Recognized("fr-orig".to_string())]
         );
         let translated_only = video(json!({
             "id": ID, "language": "fr", "subtitles": {"en": []}, "automatic_captions": {},
         }));
-        assert_eq!(translated_only.spoken_subtitles(), None);
+        assert_eq!(translated_only.spoken_subtitles(), []);
         let unknown = video(json!({"id": ID, "subtitles": {"en": []}}));
-        assert_eq!(unknown.spoken_subtitles(), None);
+        assert_eq!(unknown.spoken_subtitles(), []);
     }
 
     #[test]
@@ -724,6 +738,10 @@ mod tests {
         };
         for (detail, expected) in [
             ("ERROR: Private video", AgentErrorCode::YoutubeVideoRefused),
+            (
+                "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable",
+                AgentErrorCode::YoutubeVideoRefused,
+            ),
             (
                 "ERROR: Sign in to confirm your age",
                 AgentErrorCode::YoutubeVideoRefused,
