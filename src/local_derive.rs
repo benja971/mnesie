@@ -96,7 +96,7 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
     let mut coverage = Vec::new();
     let mut statements = Vec::new();
     let has_caption = request.inputs.iter().any(is_caption);
-    let chosen = chosen_images(&request.inputs)
+    let chosen = chosen_images(&request.inputs, frames::MAX_READ_IMAGES)
         .into_iter()
         .filter_map(artifact_id)
         .collect::<HashSet<_>>();
@@ -207,7 +207,7 @@ pub fn spoken_and_written(inputs: &[Input]) -> Vec<&Input> {
 }
 
 /// Images d'une Capture qui sont décrites et dont le texte est lu.
-pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
+pub fn chosen_images(inputs: &[Input], limit: usize) -> Vec<&Input> {
     let images = inputs
         .iter()
         .filter(|input| input.mime.starts_with("image/"))
@@ -216,7 +216,7 @@ pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
         .iter()
         .map(|image| (artifact_id(image).unwrap_or_default(), time_secs(image)))
         .collect::<Vec<_>>();
-    frames::sampled(&shots, frames::MAX_READ_IMAGES)
+    frames::sampled(&shots, limit)
         .into_iter()
         .filter_map(|position| images.get(position).copied())
         .collect()
