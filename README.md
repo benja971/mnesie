@@ -178,8 +178,8 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
 
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
-quels outils il cite », ou « fais-moi un guide des règles de dashboard que j'ai enregistrées, avec
-leurs images ». Les textes et les images lus sont transmis au modèle de Claude Code.
+quels outils il cite », ou « code cet écran en t'appuyant sur les dashboards que j'ai
+enregistrés ». Les textes et les images lus sont transmis au modèle de Claude Code.
 
 ## Ligne de commande
 
