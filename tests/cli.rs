@@ -6956,6 +6956,115 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
 }
 
 #[test]
+fn files_dropped_on_the_window_are_added_known_or_refused() {
+    use std::io::{BufRead, BufReader};
+
+    let env = TestEnv::new("dropped-files");
+    let mut serve = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .args(["serve", "--port", "0"])
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("démarrage du service"),
+    );
+    let mut line = String::new();
+    BufReader::new(serve.0.stdout.take().expect("sortie du service"))
+        .read_line(&mut line)
+        .expect("adresse du service");
+    let listening: Value = serde_json::from_str(&line).expect("adresse JSON");
+    let url = listening["url"].as_str().expect("adresse").to_string();
+    let request = |path: &str, arguments: &[&str]| -> Value {
+        let output = std::process::Command::new("curl")
+            .args(["-sS", "-H", &format!("Origin: {url}")])
+            .args(["-H", "Content-Type: application/json"])
+            .args(arguments)
+            .arg(format!("{url}{path}"))
+            .output()
+            .expect("curl");
+        serde_json::from_slice(&output.stdout).expect("réponse JSON")
+    };
+    let drops = env.xdg_data.join("mnesie/drops");
+    let drop_files = |id: &str, files: &[(&str, &[u8])]| -> Value {
+        for (rank, (name, content)) in files.iter().enumerate() {
+            let place = drops.join(id).join(rank.to_string());
+            fs::create_dir_all(&place).expect("dossier du dépôt");
+            fs::write(place.join(name), content).expect("fichier déposé");
+        }
+        request("/api/drops", &["-d", &json!({ "id": id }).to_string()])
+    };
+
+    let garage = "La clé du garage est sous le pot bleu.".as_bytes();
+    let answer = drop_files(
+        "depot-1",
+        &[
+            ("Notes.MARKDOWN", garage),
+            ("copie.md", garage),
+            ("vide.txt", b""),
+            ("faux.pdf", b"<script>"),
+            ("Budget.xlsx", b"PK"),
+            ("Notes.txt", b"caf\xe9 du matin"),
+        ],
+    );
+    let refused =
+        |name: &str, reason: &str| json!({"name": name, "state": "refused", "reason": reason});
+    assert_eq!(
+        answer["files"],
+        json!([
+            {"name": "Notes.MARKDOWN", "state": "added"},
+            {"name": "copie.md", "state": "added"},
+            refused("vide.txt", "Ce fichier est vide."),
+            refused("faux.pdf", "Ce fichier n'est pas un PDF lisible."),
+            refused("Budget.xlsx", "Mnésie lit les PDF, le Markdown et le texte, pas ce fichier."),
+            {"name": "Notes.txt", "state": "added"},
+        ])
+    );
+
+    let started = Instant::now();
+    let sends = loop {
+        let sends = request("/api/sends", &[])["sends"].clone();
+        let list = sends.as_array().expect("Envois");
+        if !list.is_empty() && list.iter().all(|send| send["state"] == "done") {
+            break sends;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{sends}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(sends.as_array().map(Vec::len), Some(2), "{sends}");
+    let library = request("/api/library", &[]);
+    let entries = library["entries"].as_array().expect("Entrées");
+    let titles = |name: &str| {
+        entries
+            .iter()
+            .filter(|entry| entry["title"] == name)
+            .count()
+    };
+    assert_eq!((entries.len(), titles("Notes")), (2, 2), "{library}");
+    let known = sends
+        .as_array()
+        .and_then(|sends| sends.iter().find(|send| send["title"] == "Notes.md"))
+        .expect("Envoi du Markdown");
+
+    // Le même contenu, sous un autre nom, mène à son Entrée.
+    let answer = drop_files("depot-2", &[("garage.md", garage)]);
+    assert_eq!(
+        answer["files"],
+        json!([{"name": "garage.md", "state": "known", "entry_id": known["entry_id"]}])
+    );
+    assert!(!drops.join("depot-2").exists(), "rien ne reste à lire");
+    for unknown in ["depot-9", "../relay", ""] {
+        let answer = request("/api/drops", &["-d", &json!({ "id": unknown }).to_string()]);
+        assert!(
+            answer["error"]["message"].is_string(),
+            "{unknown}: {answer}"
+        );
+    }
+}
+
+#[test]
 fn a_damaged_or_unknown_file_is_refused_with_its_reason() {
     let env = TestEnv::new("sync-file-refused");
     let _relay = start_relay(&env);

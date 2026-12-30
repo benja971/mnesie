@@ -8,7 +8,7 @@ use webkit6::prelude::*;
 use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
 
 use crate::link::{self, Destination};
-use crate::{LOG_DOMAIN, open_in_browser, size, waiting};
+use crate::{LOG_DOMAIN, files, open_in_browser, size, waiting};
 
 const MAIN: &str = "main";
 const APP: &str = "app";
@@ -149,6 +149,7 @@ fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
     });
     add_actions(&window, &view);
     follow_links(&window, &view, port);
+    files::receive(&window, &view);
     view.load_uri(address);
     view.grab_focus();
     window.upcast()

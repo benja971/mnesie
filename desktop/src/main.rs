@@ -5,6 +5,7 @@
 //! `--search` ouvre ou referme la petite fenêtre de recherche.
 
 mod environment;
+mod files;
 mod link;
 mod search;
 mod size;

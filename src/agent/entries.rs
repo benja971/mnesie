@@ -435,11 +435,13 @@ pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     match shared_source(url).ok()? {
         SharedSource::Instagram { post, .. } => Some(post_entry_id(&post)),
         SharedSource::LinkedIn { .. } => None,
-        SharedSource::Page { url } => Some(entry_id(&format!(
-            "source:{}",
-            sha256_bytes(url.as_bytes())
-        ))),
+        SharedSource::Page { url } => Some(entry_id_for_content(&sha256_bytes(url.as_bytes()))),
     }
+}
+
+/// Identifiant de l'Entrée d'un fichier, d'après l'empreinte de son contenu.
+pub(super) fn entry_id_for_content(sha256: &str) -> String {
+    entry_id(&format!("source:{sha256}"))
 }
 
 /// Identifiant de l'Entrée d'un Envoi. Sa Capture fait foi dès qu'elle existe.

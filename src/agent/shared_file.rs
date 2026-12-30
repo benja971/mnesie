@@ -18,6 +18,8 @@ use crate::relay;
 const MAX_PART_BYTES: usize = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_PARTS: usize = 64;
+const EMPTY: &str = "Ce fichier est vide.";
+const TOO_LARGE: &str = "Ce fichier dépasse 50 Mo.";
 const MAX_ID_CHARS: usize = 64;
 const MAX_STEM_CHARS: usize = 80;
 /// Au-delà, un envoi incomplet ne se terminera plus.
@@ -36,6 +38,57 @@ pub(super) struct SharedFile {
     pub(super) path: Option<String>,
 }
 
+/// Un nouveau type de fichier s'ajoute ici, si la Capture locale sait le lire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Format {
+    Pdf,
+    Markdown,
+    Text,
+}
+
+impl Format {
+    fn from_mime(mime: &str) -> Option<Self> {
+        match mime {
+            "application/pdf" => Some(Self::Pdf),
+            "text/markdown" => Some(Self::Markdown),
+            "text/plain" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "pdf" => Some(Self::Pdf),
+            "md" | "markdown" => Some(Self::Markdown),
+            "txt" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Markdown => "md",
+            Self::Text => "txt",
+        }
+    }
+
+    /// Contenu prêt pour sa Capture, ou la raison de le refuser.
+    pub(super) fn readable(self, content: Vec<u8>) -> std::result::Result<Vec<u8>, &'static str> {
+        match self {
+            Self::Pdf if content.starts_with(b"%PDF-") => Ok(content),
+            Self::Pdf => Err("Ce fichier n'est pas un PDF lisible."),
+            Self::Markdown | Self::Text => Ok(utf8(content)),
+        }
+    }
+
+    /// Nom sans danger pour un fichier de ce type.
+    pub(super) fn file_name(self, name: &str) -> String {
+        format!("{}.{}", stem(name), self.extension())
+    }
+}
+
 pub(super) enum Assembly {
     /// Il manque des morceaux.
     Incomplete,
@@ -45,31 +98,23 @@ pub(super) enum Assembly {
 }
 
 impl SharedFile {
-    fn extension(&self) -> Option<&'static str> {
-        // Un nouveau type de fichier s'ajoute ici, si la Capture locale sait le lire.
-        match self.mime.as_str() {
-            "application/pdf" => Some("pdf"),
-            "text/markdown" => Some("md"),
-            "text/plain" => Some("txt"),
-            _ => None,
-        }
-    }
-
     /// Raison de refuser ce fichier sans attendre son contenu.
     pub(super) fn refusal(&self) -> Option<&'static str> {
-        if self.extension().is_none() {
+        if Format::from_mime(&self.mime).is_none() {
             return Some("Mnésie garde les liens, les PDF et les textes, pas ce type de fichier.");
         }
-        if self.size == 0 || self.parts == 0 {
-            return Some("Ce fichier est vide.");
+        if self.parts == 0 {
+            return Some(EMPTY);
         }
-        (self.size > MAX_FILE_BYTES || self.parts > MAX_PARTS)
-            .then_some("Ce fichier dépasse 50 Mo.")
+        if self.parts > MAX_PARTS {
+            return Some(TOO_LARGE);
+        }
+        size_refusal(self.size)
     }
 
     /// Réunit les morceaux s'ils sont tous là.
     pub(super) fn assemble(&self, share_id: &str) -> Result<Assembly> {
-        let Some(extension) = self.extension() else {
+        let Some(format) = Format::from_mime(&self.mime) else {
             return Ok(Assembly::Incomplete);
         };
         let directory = directory(share_id)?;
@@ -90,22 +135,30 @@ impl SharedFile {
                 "Ce fichier est arrivé abîmé. Partage-le de nouveau.",
             ));
         }
-        if extension == "pdf" && !content.starts_with(b"%PDF-") {
-            return Ok(Assembly::Refused("Ce fichier n'est pas un PDF lisible."));
-        }
-        if extension != "pdf" {
-            content = utf8(content);
-        }
-        let path = directory.join(format!("{}.{extension}", stem(&self.name)));
-        write(&path, &content)?;
-        let path = path
-            .canonicalize()
-            .context("resolving a shared file")?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("shared file path is not UTF-8"))?;
-        Ok(Assembly::Ready(path))
+        let content = match format.readable(content) {
+            Ok(content) => content,
+            Err(reason) => return Ok(Assembly::Refused(reason)),
+        };
+        publish(&directory, &format.file_name(&self.name), &content).map(Assembly::Ready)
     }
+}
+
+pub(super) fn size_refusal(size: u64) -> Option<&'static str> {
+    if size == 0 {
+        return Some(EMPTY);
+    }
+    (size > MAX_FILE_BYTES).then_some(TOO_LARGE)
+}
+
+/// Écrit un fichier vérifié et rend le chemin à donner à sa Capture.
+pub(super) fn publish(directory: &Path, name: &str, content: &[u8]) -> Result<String> {
+    let path = directory.join(name);
+    write(&path, content)?;
+    path.canonicalize()
+        .context("resolving a shared file")?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("shared file path is not UTF-8"))
 }
 
 /// Garde un morceau sur le disque, avant son accusé de réception. Rend `false` pour
@@ -156,7 +209,7 @@ pub(super) fn remove_stale() -> Result<()> {
     Ok(())
 }
 
-fn remove_directory(path: &Path) -> Result<()> {
+pub(super) fn remove_directory(path: &Path) -> Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(error).with_context(|| format!("removing {}", path.display()))
