@@ -69,8 +69,8 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
         <h2>Sur ton téléphone</h2>
         <ol class="steps">
           <li>Installe l’app Android.</li>
-          <li>Sur le PC, clique sur « Relier un téléphone ».</li>
-          <li>Scanne le QR code : tes fiches arrivent, et Mnésie rejoint le menu Partager.</li>
+          <li>Sur le PC, clique sur « Relier un appareil ».</li>
+          <li>Vise le QR code avec l’appareil photo du téléphone, puis accepte : tes fiches arrivent, et Mnésie rejoint le menu Partager.</li>
         </ol>
         {android ? <a class="button" href={android.url}>APK pour Android</a> : <span class="soon">APK bientôt disponible</span>}
       </div>
@@ -86,7 +86,7 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
     <section class="part half" id="web">
       <div class="say">
         <h2>Dans un navigateur</h2>
-        <p>Les mêmes écrans, sans rien installer de plus. Clique sur « Relier un téléphone » sur ton PC, copie le lien, et colle‑le dans l’app web à la première ouverture.</p>
+        <p>Les mêmes écrans, sans rien installer de plus. Clique sur « Relier un appareil » sur ton PC, copie le lien, et colle‑le dans l’app web à la première ouverture.</p>
         <a class="button" href={WEB_APP}>Ouvrir l’app web</a>
       </div>
       <div class="peek" aria-hidden="true"><span>{WEB_APP.replace('https://', '')}</span><img src="/screens/pc.webp" alt="" width="1920" height="1200" loading="lazy" /></div>
