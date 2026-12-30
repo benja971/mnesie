@@ -269,7 +269,9 @@ jobs:
           printf %s "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.p12"
           printf '%s\n' "$PASSWORD" > "$RUNNER_TEMP/android.pass"
           android/sign.sh "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass" \
-            artifacts/mnesie-unsigned.apk release/mnesie.apk
+            artifacts/mnesie-unsigned.apk release/mnesie.apk | tee "$RUNNER_TEMP/certificate"
+          # Avec une autre clé, Android n'ouvrirait plus l'app quand on scanne le QR code.
+          grep -qi "$(jq -r '.[0].target.sha256_cert_fingerprints[0]' app/.well-known/assetlinks.json | tr -d :)" "$RUNNER_TEMP/certificate"
           rm "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass"
       # Le site en ligne et les liens déjà partagés demandent encore ces noms. À retirer après la v0.7.0.
       - run: |

@@ -73,7 +73,7 @@ const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode
 // Chiffre puis range un message : il partira dès que le réseau le permet.
 const queue = async (message, id = crypto.randomUUID(), alongside = [], change = () => {}) => {
   const known = await pairing();
-  if (!known) throw new Error("Ce téléphone n'est pas appairé.");
+  if (!known) throw new Error("Cet appareil n'est pas appairé.");
   const envelope = await connect(known).seal(id, { v: 1, ...message });
   await write(['outbox', ...alongside], (store) => {
     store('outbox').put({ id, type: message.type, envelope, queued_at: Date.now() }, id);

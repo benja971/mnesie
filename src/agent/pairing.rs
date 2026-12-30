@@ -60,8 +60,8 @@ pub(super) fn revoke(name: &str) -> Result<()> {
 
 fn free_name(phones: &[Phone]) -> String {
     let is_free = |name: &String| phones.iter().all(|phone| phone.name != *name);
-    std::iter::once("telephone".to_string())
-        .chain((2..=phones.len().saturating_add(1)).map(|rank| format!("telephone-{rank}")))
+    std::iter::once("appareil".to_string())
+        .chain((2..=phones.len().saturating_add(1)).map(|rank| format!("appareil-{rank}")))
         .find(is_free)
         .unwrap_or_default()
 }
