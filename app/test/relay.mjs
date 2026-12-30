@@ -32,6 +32,11 @@ const serve = (state) => async (request, response) => {
     }
   }
   const token = sha256((request.headers.authorization ?? '').replace('Bearer ', ''));
+  if (resource === 'relay') return reply(200, '{"signup":"open"}');
+  if (resource === 'accounts') {
+    state.devices.set('laptop', token);
+    return reply(201);
+  }
   const caller = [...state.devices].find(([, known]) => known === token)?.[0];
   if (!caller) return reply(401);
   if (resource === 'devices' && last) {
@@ -42,9 +47,9 @@ const serve = (state) => async (request, response) => {
     return reply(201);
   }
   if (resource === 'devices') {
-    if (request.method === 'DELETE') state.devices.delete(first);
-    else state.devices.set(first, JSON.parse(body).token_sha256);
-    return reply(204);
+    if (request.method === 'DELETE') return reply(state.devices.delete(first) ? 204 : 404);
+    state.devices.set(first, JSON.parse(body).token_sha256);
+    return reply(201);
   }
   const mine = () => state.messages.filter((message) => message.recipient === caller && !message.gone);
   if (first) {
@@ -91,6 +96,7 @@ const startReal = (binary, laptopToken) => {
     MNESIE_RELAY_LISTEN: `127.0.0.1:${PORT}`,
     MNESIE_RELAY_DATABASE: join(mkdtempSync(join(tmpdir(), 'relay-')), 'relay.db'),
     MNESIE_RELAY_APP: APP,
+    MNESIE_RELAY_SIGNUP: 'open',
   };
   let running;
   return {

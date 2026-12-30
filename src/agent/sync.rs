@@ -21,7 +21,10 @@ use super::descriptions::Descriptions;
 use super::entries::{self, Entry, SharedSource};
 use super::sends::{self, Send, SendState};
 use super::shared_file::{self, Assembly, SharedFile};
-use super::{StructuredError, now_secs, print_json, repository_dir, sha256_bytes};
+use super::{
+    StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
+};
+use crate::model::Download;
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
 };
@@ -44,6 +47,10 @@ pub(super) struct SyncCommand {
     /// Fait un seul échange, sans attendre de nouveau message.
     #[arg(long)]
     once: bool,
+    /// Lancé par l'app : s'arrête avec le dernier appareil, ou si Mnésie est
+    /// désinstallée, et suit ses mises à jour.
+    #[arg(long, hide = true, conflicts_with = "once")]
+    background: bool,
 }
 
 #[derive(Args)]
@@ -363,7 +370,7 @@ pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
 
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
-    let _lock = lock(&directory)?.context("another mnesie sync is already running")?;
+    let lock = lock(&directory)?.context("another mnesie sync is already running")?;
     let shares_path = directory.join("shares.json");
     let mut sync = Sync {
         client: Client::connect()?,
@@ -386,8 +393,21 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
     if command.once {
         return sync.exchange(Duration::ZERO);
     }
+    let download = Download::default();
+    thread::spawn(move || transcriptions::keep_up(&download));
+    let installed = background::installed_file();
     let mut failing = false;
     loop {
+        if command.background {
+            if relay::phones()?.is_empty() {
+                return Ok(());
+            }
+            let current = background::installed_file();
+            if current != installed {
+                drop(lock);
+                return background::follow_update(current.as_ref());
+            }
+        }
         let wait = if sync.is_busy() { BUSY_WAIT } else { IDLE_WAIT };
         match sync.exchange(wait) {
             Ok(()) if failing => {

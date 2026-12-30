@@ -26,4 +26,4 @@ La fenêtre démarre `mnesie serve` et l'arrête en se fermant. Si un service r�
 
 Un programme qui ferme ses descripteurs puis en lance un autre par un chemin réécrit échoue. C'est le cas de GLib pour `gio-launch-desktop`, d'où `GIO_LAUNCH_DESKTOP` dans `AppRun`. Une nouvelle dépendance peut poser le même problème : `packaging/appimage/test.sh` doit passer.
 
-Le Modèle de transcription n'est pas embarqué. Il doublerait presque la taille du fichier, et resterait à télécharger à chaque mise à jour.
+Le Modèle de transcription n'est pas embarqué. Il doublerait presque la taille du fichier, et resterait à télécharger à chaque mise à jour. L'app le télécharge au premier lancement : voir l'ADR 0019.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Point d'entrée de l'AppImage, lancé par le shell du PC.
-#   sans argument     ouvre la fenêtre, avec le service local
+#   sans argument     installe Mnésie si besoin, puis ouvre la fenêtre avec le service local
 #   --install         ajoute Mnésie au lanceur d'applications et la commande `mnesie`
 #   --uninstall       retire ce que --install a posé, sans toucher à la bibliothèque
 #   autre             commande `mnesie`, dont --download-model
@@ -12,7 +12,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 command=$HOME/.local/bin/mnesie
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-model=$data/mnesie/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$id.sync.desktop
 
 fail() {
   echo "mnesie : $1" >&2
@@ -37,6 +37,27 @@ remove_files() {
   for file in "$@"; do
     [ ! -e "$file" ] || unlink "$file"
   done
+}
+
+version() {
+  "$app/bin/mnesie" --version | cut -d' ' -f2
+}
+
+# Vrai si ce fichier n'est pas encore installé, ou s'il est plus récent. Un programme d'une
+# autre origine, comme un paquet Nix, garde la main.
+should_install() {
+  [ -n "${APPIMAGE:-}" ] || return 1
+  if [ ! -e "$command" ] && [ ! -L "$command" ]; then
+    # Déjà installé autrement : pas de doublon dans le lanceur.
+    ! command -v mnesie >/dev/null 2>&1
+    return
+  fi
+  is_appimage "$command" || return 1
+  [ "$(readlink -f "$APPIMAGE")" != "$(readlink -f "$command")" ] || return 1
+  installed=$(sed -n 's/^X-AppImage-Version=//p' "$entry" 2>/dev/null) || installed=
+  current=$(version)
+  [ "$installed" != "$current" ] &&
+    [ "$(printf '%s\n%s\n' "$installed" "$current" | sort -V | tail -1)" = "$current" ]
 }
 
 open_window() {
@@ -70,7 +91,10 @@ install_app() {
     chmod 755 "$command.new"
     mv "$command.new" "$command"
   fi
-  sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop" >"$entry"
+  {
+    sed "s|^Exec=.*|Exec=\"$command\"|" "$app/$id.desktop"
+    echo "X-AppImage-Version=$(version)"
+  } >"$entry"
   # Remplace aussi une icône en lecture seule, comme le sont les fichiers de l'AppImage.
   install -m644 "$app/$id.svg" "$icon"
   if is_appimage "$former_command"; then
@@ -81,16 +105,19 @@ install_app() {
     *":$HOME/.local/bin:"*) ;;
     *) echo "Pour la commande mnesie, ajoute ~/.local/bin à ton PATH." ;;
   esac
-  [ -e "$model" ] || echo "Pour transcrire les vidéos (669 Mo à télécharger) : $command --download-model"
 }
 
 uninstall_app() {
-  remove_files "$command" "$entry" "$icon"
+  remove_files "$command" "$entry" "$icon" "$autostart"
   echo "Mnésie est désinstallée. Ta bibliothèque reste dans $data/mnesie."
 }
 
 case ${1:-} in
-  "") open_window ;;
+  "")
+    # Une installation qui échoue n'empêche pas d'ouvrir Mnésie.
+    if should_install; then "$app/AppRun" --install || true; fi
+    open_window
+    ;;
   --install) install_app ;;
   --uninstall) uninstall_app ;;
   *) exec "$app/bin/mnesie" "$@" ;;

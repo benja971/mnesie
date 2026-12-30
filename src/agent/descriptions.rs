@@ -13,6 +13,7 @@ use fs2::FileExt;
 use super::{
     DescriptionState, Job, JobOperation, Manifest, REMOTE_DERIVE_PROVIDER, captures_dir,
     is_not_found, is_terminal, jobs_dir, now_secs, read_json, repository_dir, sends,
+    transcriptions,
 };
 use crate::config::Config;
 
@@ -128,6 +129,9 @@ fn attempts(jobs: &[Job]) -> Vec<Attempt<'_>> {
                 || batch.state == "cancelled"
                 // Sans Fiche locale, l'Envoi a échoué : il se relance en entier.
                 || item.reference.is_none()
+                // Sa version transcrite a sa propre description, qu'une plus tardive
+                // cacherait.
+                || transcriptions::replacement(jobs, capture_id).is_some()
                 || !matches!(
                     item.description,
                     Some(DescriptionState::Pending | DescriptionState::Failed)
@@ -154,7 +158,7 @@ fn describe_again(attempt: &Attempt<'_>) -> Result<bool> {
     if !is_remote_source(attempt.capture_id)? {
         return Ok(false);
     }
-    sends::describe_again(attempt.capture_id, attempt.retry_of)?;
+    sends::describe_again(attempt.capture_id, REMOTE_DERIVE_PROVIDER, attempt.retry_of)?;
     Ok(true)
 }
 

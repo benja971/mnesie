@@ -258,7 +258,8 @@ token_file = "/home/<nom>/.config/mnesie/relay.token"
 ```
 
 - `mnesie sync` reçoit les partages, lance leur capture et tient les téléphones
-  à jour. Il doit tourner en permanence, dans un service utilisateur.
+  à jour. Il doit tourner en permanence, dans un service utilisateur. L'AppImage s'en
+  charge seule dès qu'un téléphone est relié depuis l'app.
 - `mnesie device pair <nom>` affiche un QR code pour un téléphone, et le même
   lien à ouvrir dans un navigateur de PC. `device list` et `device revoke`
   gèrent les appareils appairés. Chacun a sa boîte, son jeton et sa clé :

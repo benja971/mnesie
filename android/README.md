@@ -62,7 +62,7 @@ Sans ces secrets, la version sort sans APK.
 
 1. Sur le téléphone, ouvrir `https://<relais>/mnesie.apk`, puis autoriser le navigateur à
    installer des apps.
-2. Sur le PC, `mnesie device pair <nom>`. Un nom déjà pris se libère avec
+2. Sur le PC, « Relier un téléphone » dans l'app, ou `mnesie device pair <nom>`. Un nom déjà pris se libère avec
    `mnesie device revoke <nom>`.
 3. Dans l'app, « Scanner le QR code ».
 

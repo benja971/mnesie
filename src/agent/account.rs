@@ -5,10 +5,10 @@ use clap::{Args, Subcommand};
 use serde_json::json;
 
 use super::{print_json, sync};
-use crate::relay::{self, Client, Signup};
+use crate::relay::{self, Client, Description, Signup};
 
 /// Relais ouvert à tous, proposé à qui n'héberge pas le sien.
-const PUBLIC_RELAY: &str = "https://app-mnesie.benjamin-niddam.dev";
+pub(super) const PUBLIC_RELAY: &str = "https://app-mnesie.benjamin-niddam.dev";
 
 #[derive(Args)]
 pub(super) struct RelayCommand {
@@ -44,7 +44,9 @@ pub(super) fn run(command: &RelayCommand) -> Result<()> {
         }
         RelaySubcommand::Leave => {
             let Some(_lock) = sync::lock(&relay::directory()?)? else {
-                bail!("arrête d'abord `mnesie sync`, qui se sert encore de ce relais");
+                bail!(
+                    "arrête d'abord `mnesie sync`, ou retire tes appareils dans l'app : ce relais sert encore"
+                );
             };
             let url = Client::leave()?;
             println!(
@@ -56,6 +58,18 @@ pub(super) fn run(command: &RelayCommand) -> Result<()> {
 }
 
 fn join(url: &str, code: Option<&str>) -> Result<()> {
+    let description = sign_up(url, code)?;
+    println!("Ce PC est inscrit. Le relais transmet des messages chiffrés qu'il ne peut pas lire.");
+    if let Some(information) = description.information {
+        println!("Qui le tient et ce qu'il garde : {information}");
+    }
+    println!(
+        "\nLaisse tourner `mnesie sync`, puis relie un téléphone avec `mnesie device pair telephone`."
+    );
+    Ok(())
+}
+
+pub(super) fn sign_up(url: &str, code: Option<&str>) -> Result<Description> {
     if let Some(current) = relay::current_url()? {
         bail!(
             "ce PC utilise déjà {current}. Pour en changer, lance `mnesie relay leave` : tes appareils seront à relier de nouveau"
@@ -66,17 +80,10 @@ fn join(url: &str, code: Option<&str>) -> Result<()> {
     match description.signup {
         Signup::Closed => bail!("ce relais n'accepte pas de nouveau PC"),
         Signup::Code if code.is_none() => {
-            bail!("ce relais demande un code : ajoute `--code <code>`")
+            bail!("ce relais demande un code d'inscription (`--code <code>`)")
         }
         Signup::Code | Signup::Open => {}
     }
     client.sign_up(code)?;
-    println!("Ce PC est inscrit. Le relais transmet des messages chiffrés qu'il ne peut pas lire.");
-    if let Some(information) = description.information {
-        println!("Qui le tient et ce qu'il garde : {information}");
-    }
-    println!(
-        "\nLaisse tourner `mnesie sync`, puis relie un téléphone avec `mnesie device pair telephone`."
-    );
-    Ok(())
+    Ok(description)
 }

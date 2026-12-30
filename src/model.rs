@@ -4,10 +4,15 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use fs2::FileExt;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::binary::ensure_present_in;
@@ -21,12 +26,112 @@ const PUBLISHED: Published<'_> = Published {
     size: 668_757_119,
 };
 
+/// Code de sortie de `curl` quand le disque est plein.
+const CURL_WRITE_ERROR: i32 = 23;
+const ELSEWHERE_DELAY: Duration = Duration::from_secs(2);
+const RETRY_DELAY: Duration = Duration::from_mins(1);
+/// Un fichier abîmé se retélécharge en entier : pas la peine d'insister.
+const DAMAGED_DELAY: Duration = Duration::from_hours(1);
+
 struct Published<'a> {
     url: &'a str,
     sha256: &'a str,
     size: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Ready,
+    /// Une autre Mnésie le télécharge déjà.
+    Elsewhere,
+    Damaged,
+}
+
+/// Ce que l'app montre du Modèle.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    Ready,
+    Downloading { percent: u64, total_bytes: u64 },
+    Failed { message: String },
+}
+
+struct Failure {
+    message: String,
+    /// Octets déjà là : s'il en arrive d'autres, l'échec est passé.
+    received: u64,
+}
+
+/// Le téléchargement fait en arrière-plan par l'app et par `mnesie sync`.
+#[derive(Default)]
+pub struct Download {
+    failure: Mutex<Option<Failure>>,
+}
+
+impl Download {
+    /// Rend la main quand le Modèle est là, ou s'il y en a un autre dans la
+    /// configuration : la personne s'en occupe alors elle-même.
+    pub fn finish(&self) {
+        let path_env = env::var_os("PATH").unwrap_or_default();
+        loop {
+            let (failure, delay) = match attempt(&path_env) {
+                Ok(Outcome::Ready) => return,
+                Ok(Outcome::Elsewhere) => (None, ELSEWHERE_DELAY),
+                Ok(Outcome::Damaged) => {
+                    (Some("le fichier reçu est abîmé".to_string()), DAMAGED_DELAY)
+                }
+                Err(error) => (Some(format!("{error:#}")), RETRY_DELAY),
+            };
+            if let Some(message) = failure {
+                eprintln!("Modèle de transcription : {message}");
+                let received = Config::load().map_or(0, |config| {
+                    received(&partial(&config.published_model_path()))
+                });
+                *self.failure.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(Failure { message, received });
+            }
+            thread::sleep(delay);
+        }
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        let config = Config::load()?;
+        let destination = config.published_model_path();
+        if config.model != NAME || destination.exists() {
+            return Ok(Status::Ready);
+        }
+        let received = received(&partial(&destination));
+        let failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(match &*failure {
+            Some(failure) if received <= failure.received => Status::Failed {
+                message: failure.message.clone(),
+            },
+            _ => Status::Downloading {
+                percent: received
+                    .saturating_mul(100)
+                    .checked_div(PUBLISHED.size)
+                    .unwrap_or_default()
+                    .min(100),
+                total_bytes: PUBLISHED.size,
+            },
+        })
+    }
+}
+
+fn attempt(path_env: &OsStr) -> Result<Outcome> {
+    let config = Config::load()?;
+    if config.model != NAME {
+        return Ok(Outcome::Ready);
+    }
+    fetch(
+        &PUBLISHED,
+        &config.published_model_path(),
+        path_env,
+        &["--silent", "--show-error"],
+    )
+}
+
+/// `mnesie --download-model`
 pub fn download() -> Result<()> {
     let destination = Config::load()?.published_model_path();
     if destination.exists() {
@@ -34,29 +139,65 @@ pub fn download() -> Result<()> {
         return Ok(());
     }
     let path_env = env::var_os("PATH").unwrap_or_default();
-    fetch(&PUBLISHED, &destination, &path_env)?;
-    println!("Modèle prêt : {}", destination.display());
+    match fetch(&PUBLISHED, &destination, &path_env, &[])
+        .context("Relance la même commande pour reprendre")?
+    {
+        Outcome::Ready => println!("Modèle prêt : {}", destination.display()),
+        Outcome::Elsewhere => println!("Mnésie télécharge déjà le Modèle."),
+        Outcome::Damaged => bail!("le fichier reçu est abîmé. Relance la même commande."),
+    }
     Ok(())
 }
 
+fn partial(destination: &Path) -> PathBuf {
+    destination.with_extension("bin.part")
+}
+
+fn received(partial: &Path) -> u64 {
+    fs::metadata(partial).map_or(0, |file| file.len())
+}
+
 /// Reprend un téléchargement coupé, et ne donne son nom au fichier qu'une fois vérifié.
-fn fetch(published: &Published<'_>, destination: &Path, path_env: &OsStr) -> Result<()> {
+fn fetch(
+    published: &Published<'_>,
+    destination: &Path,
+    path_env: &OsStr,
+    options: &[&str],
+) -> Result<Outcome> {
     let directory = destination.parent().context("resolving models directory")?;
     fs::create_dir_all(directory)
         .with_context(|| format!("creating models directory {}", directory.display()))?;
-    let partial = destination.with_extension("bin.part");
+    let lock = File::create(destination.with_extension("bin.lock"))
+        .context("opening the model download lock")?;
+    if lock.try_lock_exclusive().is_err() {
+        return Ok(Outcome::Elsewhere);
+    }
+    // Une autre Mnésie a pu le finir juste avant ce verrou.
+    if destination.exists() {
+        return Ok(Outcome::Ready);
+    }
+    let partial = partial(destination);
     // `curl` échoue quand il reprend un fichier déjà complet.
-    if fs::metadata(&partial).map_or(0, |file| file.len()) < published.size {
+    if received(&partial) < published.size {
         ensure_present_in("curl", path_env)?;
         let status = Command::new("curl")
             .env("PATH", path_env)
             .args(["--fail", "--location", "--continue-at", "-", "--output"])
             .arg(&partial)
+            // Un réseau perdu ne doit pas laisser `curl` attendre sans fin.
+            .args(["--connect-timeout", "30"])
+            .args(["--speed-limit", "1", "--speed-time", "60"])
+            .args(options)
             .arg(published.url)
+            // `curl` peut survivre à Mnésie : il garde le verrou jusqu'à sa fin, pour
+            // que deux téléchargements n'écrivent jamais dans le même fichier.
+            .stdin(lock.try_clone().context("sharing the download lock")?)
             .status()
             .context("failed to launch `curl`")?;
-        if !status.success() {
-            bail!("téléchargement interrompu. Relance la même commande pour le reprendre.");
+        match status.code() {
+            Some(0) => {}
+            Some(CURL_WRITE_ERROR) => bail!("il n'y a plus de place sur le disque"),
+            _ => bail!("le téléchargement a été interrompu"),
         }
     }
     let mut hasher = Sha256::new();
@@ -64,9 +205,10 @@ fn fetch(published: &Published<'_>, destination: &Path, path_env: &OsStr) -> Res
     io::copy(&mut file, &mut hasher).context("hashing downloaded model")?;
     if format!("{:x}", hasher.finalize()) != published.sha256 {
         fs::remove_file(&partial).context("removing damaged model")?;
-        bail!("le fichier reçu est abîmé. Relance la même commande.");
+        return Ok(Outcome::Damaged);
     }
-    fs::rename(&partial, destination).context("publishing downloaded model")
+    fs::rename(&partial, destination).context("publishing downloaded model")?;
+    Ok(Outcome::Ready)
 }
 
 #[cfg(test)]
@@ -78,8 +220,9 @@ mod tests {
 
     use anyhow::Result;
     use assert_fs::TempDir;
+    use fs2::FileExt;
 
-    use super::{Published, fetch};
+    use super::{Outcome, Published, fetch};
     use crate::fake_binary::write_executable;
 
     /// `printf 'modele entier' | sha256sum`
@@ -90,7 +233,7 @@ mod tests {
     };
 
     /// Ajoute `received` au fichier partiel, comme `curl --continue-at -`.
-    fn model(partial: Option<&str>, received: &str) -> Result<(TempDir, PathBuf, Result<()>)> {
+    fn model(partial: Option<&str>, received: &str) -> Result<(TempDir, PathBuf, Result<Outcome>)> {
         let root = TempDir::new()?;
         let destination = root.path().join("models/model.bin");
         if let Some(partial) = partial {
@@ -102,7 +245,7 @@ mod tests {
             "curl",
             &format!("#!/bin/sh\n[ -n '{received}' ] || exit 22\nprintf '{received}' >> \"$6\"\n"),
         );
-        let result = fetch(&PUBLISHED, &destination, root.path().as_os_str());
+        let result = fetch(&PUBLISHED, &destination, root.path().as_os_str(), &[]);
         Ok((root, destination, result))
     }
 
@@ -114,7 +257,7 @@ mod tests {
             (Some("modele entier"), ""),
         ] {
             let (_root, destination, result) = model(partial, received)?;
-            result?;
+            assert_eq!(result?, Outcome::Ready);
             assert_eq!(fs::read_to_string(destination)?, "modele entier");
         }
         Ok(())
@@ -132,9 +275,24 @@ mod tests {
     #[test]
     fn a_damaged_file_is_never_published() -> Result<()> {
         let (_root, destination, result) = model(None, "autre contenu")?;
-        assert!(result.unwrap_err().to_string().contains("abîmé"));
+        assert_eq!(result?, Outcome::Damaged);
         assert!(!destination.exists());
         assert!(!destination.with_extension("bin.part").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn two_downloads_never_write_to_the_same_file() -> Result<()> {
+        let root = TempDir::new()?;
+        let destination = root.path().join("model.bin");
+        let lock = fs::File::create(destination.with_extension("bin.lock"))?;
+        lock.lock_exclusive()?;
+        let fetch = || fetch(&PUBLISHED, &destination, root.path().as_os_str(), &[]);
+        assert_eq!(fetch()?, Outcome::Elsewhere);
+        // L'autre l'a fini : rien n'est téléchargé, ce qui demanderait `curl`.
+        fs::write(&destination, "modele entier")?;
+        FileExt::unlock(&lock)?;
+        assert_eq!(fetch()?, Outcome::Ready);
         Ok(())
     }
 }

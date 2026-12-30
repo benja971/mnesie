@@ -62,6 +62,8 @@ button { cursor: pointer; }
 .nav[aria-current] .icon { color: var(--text-2); }
 .side h2 { padding: 18px 8px 6px; font-size: 12px; font-weight: 500; color: var(--text-3); }
 .status { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 20px 8px 8px; font-size: 12px; line-height: 16px; color: var(--text-3); }
+.device { flex: none; margin-top: auto; }
+.device + .status { margin-top: 0; padding-top: 10px; }
 
 /* Panneau central */
 main { position: relative; min-width: 0; min-height: 0; padding: 8px 8px 8px 0; }
@@ -298,6 +300,26 @@ html:has(.alone), body:has(.alone) { background: none; }
 
 /* Envois */
 .sends { max-width: 760px; margin: 0 auto; padding: 40px 20px; display: flex; flex-direction: column; gap: 28px; }
+.sends .banner { margin: 0; }
+.phones { max-width: 620px; margin: 0 auto; padding: 40px 20px; display: flex; flex-direction: column; gap: 36px; }
+.phones h2 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; }
+.phones p { line-height: 20px; color: var(--text-2); }
+.phones p.muted { font-size: 12px; line-height: 18px; color: var(--text-3); }
+.phones p a { color: var(--accent); }
+.phones p a:hover { text-decoration: underline; }
+.inviter, .invitation > div { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.inviter > .pill { min-width: 200px; margin: 10px 0 4px; }
+.inviter output:empty { display: none; }
+.inviter details { align-self: stretch; }
+.inviter summary { width: max-content; font-size: 12px; color: var(--text-3); cursor: pointer; }
+.inviter label { display: flex; flex-direction: column; gap: 6px; max-width: 340px; margin-top: 12px; font-size: 12px; color: var(--text-2); }
+.invitation { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; }
+.invitation .code { flex: none; width: 240px; height: 240px; border-radius: 16px; background: #fff; }
+.invitation > div { flex: 1 1 260px; }
+.invitation-acts { display: flex; gap: 8px; margin: 6px 0; }
+.phones ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.phones li { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid var(--line); }
+.phones li .icon { color: var(--text-3); }
 .adder { display: flex; flex-direction: column; gap: 8px; }
 .adder output:empty, .pairing output:empty { display: none; }
 .adder output { padding: 0 18px; }
@@ -510,9 +532,7 @@ main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); pad
 .pairing li { counter-increment: step; display: flex; flex-direction: column; gap: 12px; }
 .pairing li > p { display: flex; gap: 10px; font-size: 14px; line-height: 22px; color: var(--text-2); }
 .pairing li > p::before { content: counter(step); flex: none; width: 22px; height: 22px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12px; line-height: 20px; text-align: center; color: var(--text); }
-.command { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 8px 0 18px; border: 1px solid var(--line); border-radius: 999px; background: var(--ground); }
-.command code { flex: 1; min-width: 0; font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
-.command .pill { height: 34px; padding: 0 16px; font-size: 13px; }
+.pairing code { font: 13px ui-monospace, monospace; color: var(--text); overflow-wrap: anywhere; }
 .pairing output { padding: 0 18px; }
 .pairing .aside { padding-top: 18px; color: var(--text-3); text-align: center; }
 .pairing a { color: var(--accent); }

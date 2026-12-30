@@ -193,19 +193,37 @@ fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> R
     )
 }
 
-/// Redemande au modèle distant la description d'une Capture déjà publiée.
-pub(super) fn describe_again(capture_id: &str, retry_of: Option<&str>) -> Result<()> {
+/// Demande une Fiche de plus à une Capture déjà publiée, sans la refaire.
+pub(super) fn describe_again(
+    capture_id: &str,
+    provider: &str,
+    retry_of: Option<&str>,
+) -> Result<()> {
+    let policy = if provider == REMOTE_DERIVE_PROVIDER {
+        REMOTE_DERIVE_POLICY_NAME
+    } else {
+        POLICY_NAME
+    };
     let mut command =
         Command::new(std::env::current_exe().context("resolving current executable")?);
     command
         .args(["derive", capture_id, "--whole-capture"])
-        .args(["--policy", REMOTE_DERIVE_POLICY_NAME])
+        .args(["--policy", policy])
         .args(["--recipe", "knowledge-card"])
-        .args(["--provider", REMOTE_DERIVE_PROVIDER]);
+        .args(["--provider", provider]);
     if let Some(retry_of) = retry_of {
         command.args(["--retry-of", retry_of]);
     }
     run_mnesie(&mut command)
+}
+
+/// Refait la transcription d'une publication, depuis ses médias conservés.
+pub(super) fn transcribe_again(capture_id: &str) -> Result<()> {
+    run_mnesie(
+        Command::new(std::env::current_exe().context("resolving current executable")?)
+            .args(["capture", "reextract", capture_id])
+            .args(["--policy", POLICY_NAME]),
+    )
 }
 
 /// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui

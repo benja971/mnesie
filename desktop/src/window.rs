@@ -110,7 +110,8 @@ pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
     screens.add_named(view, Some(APP));
     let no_answer = format!(
         "Le service local n'est pas joignable sur localhost:{port}.\n\
-         La bibliothèque s'ouvrira dès qu'il aura démarré."
+         La bibliothèque s'ouvrira dès qu'il aura démarré.\n\
+         Si Scriptor, son ancien nom, tourne encore sur ce PC, ferme-le puis relance Mnésie."
     );
     screens.add_named(
         &waiting::screen("Mnésie ne répond pas encore", &no_answer),

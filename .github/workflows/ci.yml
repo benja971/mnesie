@@ -104,7 +104,7 @@ jobs:
       - run: packaging/appimage/test.sh mnesie-x86_64.AppImage
         env:
           MNESIE_TEST_WEB: 1
-          # 488 Mo : seulement avant une version, ou à la demande.
+          # 669 Mo : seulement avant une version, ou à la demande.
           MNESIE_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
           MNESIE_SHOTS: target/appimage
       - uses: actions/upload-artifact@v4
