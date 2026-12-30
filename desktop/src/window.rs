@@ -8,7 +8,7 @@ use webkit6::prelude::*;
 use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
 
 use crate::link::{self, Destination};
-use crate::{LOG_DOMAIN, open_in_browser, size, waiting};
+use crate::{LOG_DOMAIN, clipboard, open_in_browser, size, waiting};
 
 const MAIN: &str = "main";
 const APP: &str = "app";
@@ -169,6 +169,7 @@ pub(crate) fn web_view() -> webkit6::WebView {
         .build();
     // Pas de page blanche avant le premier affichage.
     view.set_background_color(&gdk::RGBA::new(0.035, 0.039, 0.043, 1.0));
+    clipboard::listen(&view);
     view
 }
 
@@ -257,9 +258,11 @@ fn wait_for_service(view: &webkit6::WebView, screens: &gtk::Stack, port: u16) {
     view.connect_load_changed(glib::clone!(
         #[weak]
         screens,
-        move |_, event| {
+        move |view, event| {
             if event == webkit6::LoadEvent::Committed {
                 screens.set_visible_child_name(APP);
+                // L'écran d'attente avait pris le clavier.
+                view.grab_focus();
             }
         }
     ));

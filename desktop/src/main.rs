@@ -4,6 +4,7 @@
 //! GTK garantit une seule instance : relancer Mnésie ramène la fenêtre ouverte, et
 //! `--search` ouvre ou referme la petite fenêtre de recherche.
 
+mod clipboard;
 mod environment;
 mod link;
 mod search;

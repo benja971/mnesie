@@ -17,6 +17,10 @@
   --text-2: #c3c7cf;
   --text-3: #8a8f98;
   --accent: #f0b84a;
+  /* Mouvements organiques : ce qui gonfle, ce qui se pose, ce qui se referme sans rebond. */
+  --swell: 640ms linear(0, 0.059, 0.200, 0.377, 0.557, 0.719, 0.852, 0.952, 1.021, 1.061, 1.080, 1.083, 1.076, 1.063, 1.048, 1.033, 1.020, 1.010, 1.002, 0.997, 0.994, 0.993, 0.993, 0.994, 0.995, 0.996, 0.998, 0.999, 1);
+  --land: 620ms linear(0, 0.074, 0.245, 0.454, 0.657, 0.829, 0.958, 1.043, 1.090, 1.106, 1.102, 1.085, 1.063, 1.041, 1.022, 1.007, 0.997, 0.991, 0.989, 0.989, 0.990, 0.993, 0.995, 0.997, 0.999, 1.000, 1.001, 1.001, 1);
+  --fold: 240ms cubic-bezier(0.3, 0, 0.1, 1);
   --alert: #ff7b7b;
   /* L'app Android remplace ces marges par celles de ses barres système. */
   --top: env(safe-area-inset-top, 0px);
@@ -134,7 +138,29 @@ kbd { font: inherit; }
 .sends .item > .quick { border-radius: 0 7px 7px 0; padding-right: 10px; }
 .main .keys > kbd { border-color: #0000002e; border-bottom-color: #00000052; background: #0000000d; color: inherit; }
 .main { gap: 7px; }
-.doing { display: flex; gap: 6px; }
+.doing { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.doing.open { z-index: 5; }
+.doing > :is(.pill, .round) { z-index: 1; }
+/* Le paquet d'images : un fond qui gonfle en bulle, et des images qui en sortent. */
+.pack { --shown: 4; position: relative; z-index: 1; display: flex; align-items: center; gap: 5px; height: 44px; margin: -8px 0; padding: 0 10px 0 calc(22px + var(--shown) * 12px); border: 0; border-radius: 22px; background: none; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pack.below { margin: 0; }
+.pack.waiting { visibility: hidden; width: 136px; }
+.pack[aria-expanded='true'] { justify-content: flex-end; }
+.pack .icon { transition: rotate 240ms; }
+.pack[aria-expanded='true'] .icon { rotate: 180deg; }
+.bubble { position: absolute; border: 1px solid var(--line-strong); border-radius: 22px; background: #1c1d1f; }
+.pack:hover ~ .sorting { --fan: 2.2; }
+.sorting { position: absolute; inset: 0; pointer-events: none; }
+.told { position: absolute; left: 0; right: 0; color: #a3a8b1; opacity: 0; transform: translateY(-10px); }
+.told strong { display: block; color: var(--text); font-size: 14px; font-weight: 600; }
+.told.apart { padding-top: 12px; border-top: 1px solid var(--line-strong); }
+.told.apart strong { display: inline; font-size: 13px; font-weight: 500; }
+.open .told { opacity: 1; transform: none; }
+.shot { position: absolute; left: 0; top: 0; width: 91px; height: 162px; padding: 0; border: 0; border-radius: 11px; overflow: hidden; background: var(--ground); box-shadow: 0 0 0 1px #ffffff2e, 0 6px 18px #0008; }
+.shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.open .shot { pointer-events: auto; }
+.open .shot:is(:hover, :focus-visible) { scale: 1.05; z-index: 1; opacity: 1 !important; }
+.open > .bubble { border-radius: 28px; box-shadow: 0 24px 60px #000d; }
 .tip { display: none; }
 .tick path { stroke-dasharray: 16; animation: draw 220ms cubic-bezier(0.2, 0, 0, 1) backwards; }
 @keyframes draw { from { stroke-dashoffset: 16; } }
@@ -542,6 +568,18 @@ main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); pad
 .pairing a:not(.pill):hover { text-decoration: underline; }
 .scanner { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: #000; }
 @media (prefers-reduced-motion: no-preference) {
+  .bubble { transition: all var(--fold); }
+  .open > .bubble { transition: all var(--swell); animation: swell 640ms ease-out; }
+  @keyframes swell { 0% { border-radius: 22px; } 22% { border-radius: 46% 54% 38% 62% / 58% 40% 60% 42%; } 48% { border-radius: 22% 14% 24% 12% / 16% 24% 14% 26%; } 100% { border-radius: 28px; } }
+  .told { transition: opacity 140ms, transform 140ms; }
+  .open .told { transition: opacity 260ms 200ms, transform 420ms 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .shot { transition: transform var(--fold), opacity 160ms, scale 180ms; }
+  .open .shot { transition: transform var(--land), opacity 180ms, scale 180ms; }
+  .sending .shot { transition: transform 300ms cubic-bezier(0.5, 0, 0.8, 0.4), opacity 300ms cubic-bezier(1, 0, 1, 0); }
+  .landing .shot { transition: opacity 200ms; }
+  .still :is(.shot, .bubble) { transition: none; }
+  .sending > .main { animation: gulp 520ms cubic-bezier(0.3, 0, 0.2, 1); }
+  @keyframes gulp { 35% { scale: 0.97; } 70% { scale: 1.05; } }
   .nav, .row, .pill, .chip { transition: background 80ms; }
   .quick, .row :is(.tag, time) { transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1); }
   :is(.item > a, .option) > .thumb, :is(.item > a, .option)::before { transition: transform 240ms cubic-bezier(0.2, 0, 0, 1); }

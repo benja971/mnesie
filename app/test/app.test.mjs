@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -321,7 +321,7 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   assert.equal(await page.locator('.row[aria-current]').count(), 1);
 
   await press('c');
-  await said('Fiche copiée pour Claude');
+  await said('Fiche copiée avec');
   const text = await copied();
   assert.ok(text.startsWith(`# ${await title(2)}`));
   assert.match(text, /https:\/\/www\.instagram\.com\//);
@@ -341,7 +341,7 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   await press('x', 'ArrowDown', 'x');
   await page.locator('.many', { hasText: '2 fiches' }).waitFor();
   await press('c');
-  await said('2 fiches copiées pour Claude');
+  await said('2 fiches copiées avec');
   assert.equal((await copied()).match(/^# /gm).length, 2);
   await press('l');
   await said('2 liens copiés');
@@ -352,7 +352,7 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
 
   // Le clic droit montre les mêmes actions, avec leurs touches.
   await page.locator('.row').nth(3).click({ button: 'right' });
-  assert.deepEqual(await page.locator('.actions button').evaluateAll((items) => items.map(({ dataset }) => dataset.key)), ['C', 'I', 'L', 'O', 'N', 'X']);
+  assert.deepEqual(await page.locator('.actions button').evaluateAll((items) => items.map(({ dataset }) => dataset.key)), ['C', 'J', 'I', 'L', 'O', 'N', 'X']);
   await press('l');
   await page.locator('.actions').waitFor({ state: 'detached' });
   await said('Lien copié');
@@ -375,6 +375,47 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   await context.close();
 });
 
+test('le PC : choisir les images que Claude reçoit avec la fiche', async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await openPage(context, PC);
+  const pack = page.locator('.pack');
+  const pasted = async () => (await page.evaluate(() => navigator.clipboard.readText())).split('\n').filter((line) => line.startsWith('@'));
+  // La même image deux fois dans la vidéo n'est proposée qu'une fois.
+  await page.locator('.shot').nth(5).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.shot').count(), 6);
+  assert.match(await pack.textContent(), /4 images/);
+
+  await page.keyboard.press('c');
+  await page.locator('.toast', { hasText: 'Fiche copiée avec 4 images' }).waitFor();
+  const paths = await pasted();
+  assert.equal(paths.length, 4);
+  for (const path of paths) assert.ok(existsSync(path.slice(1)), path);
+
+  await pack.click();
+  await page.getByText('Claude verra ces 4 images').waitFor();
+  await page.locator('.shot[aria-pressed="false"]').first().click();
+  await page.getByText('Claude verra ces 5 images').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await pack.getAttribute('aria-expanded'), 'false');
+
+  await page.keyboard.press('j');
+  for (let left = 5; left > 0; left -= 1) await page.locator('.shot[aria-pressed="true"]').first().press('Enter');
+  await page.getByText('Claude ne verra aucune image').waitFor();
+  await page.keyboard.press('c');
+  await page.locator('.toast', { hasText: 'Fiche copiée pour Claude' }).waitFor();
+  assert.deepEqual(await pasted(), []);
+  // La copie referme la bulle, et la fiche garde le choix.
+  await page.locator('.pack[aria-expanded="false"]').waitFor();
+  assert.match(await pack.textContent(), /Sans image/);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.getByText('Sans image').waitFor();
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
 test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', async () => {
   const { context, page, press, said, copied, hasImage } = await openPc();
   await page.locator('.row').first().waitFor();
@@ -386,7 +427,7 @@ test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', as
   await first.locator('i', { hasText: "À l'écran" }).waitFor();
   assert.deepEqual((await first.locator('mark').allInnerTexts()).map((word) => word.toLowerCase()), ['courbe', 'violette']);
   await press('Control+c');
-  await said('Fiche copiée pour Claude');
+  await said('Fiche copiée avec 4 images');
   assert.match(await copied(), /^# Dashboard SaaS : une seule métrique/);
   await press('Control+i');
   await said('Image copiée');

@@ -44,6 +44,7 @@ mod descriptions;
 mod entries;
 mod error;
 mod instagram_profile;
+mod key_images;
 mod library;
 mod mcp;
 mod pairing;

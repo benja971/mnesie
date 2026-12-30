@@ -25,7 +25,9 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
-use super::{background, entries, pairing, print_json, sends, sha256_bytes, transcriptions};
+use super::{
+    background, entries, key_images, pairing, print_json, sends, sha256_bytes, transcriptions,
+};
 use crate::model::Download;
 use crate::relay;
 
@@ -65,6 +67,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         "/actions.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/actions.js"),
+    ),
+    (
+        "/pictures.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/pictures.js"),
     ),
     (
         "/seek.js",
@@ -269,6 +276,11 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .with_state(download)
         .route("/api/thumbnails/{capture_id}", get(read_thumbnail))
         .route("/api/media/{capture_id}/{artifact_id}", get(read_media))
+        .route("/api/key-images/{capture_id}", get(read_key_images))
+        .route(
+            "/api/key-images/{capture_id}/{artifact_id}",
+            get(read_key_image),
+        )
         .layer(
             CompressionLayer::new().compress_when(
                 DefaultPredicate::new()
@@ -425,6 +437,19 @@ async fn read_media(
         Some((path, mime)) => file(path, Some(mime), request).await,
         None => Ok(StatusCode::NOT_FOUND.into_response()),
     }
+}
+
+async fn read_key_images(Path(capture_id): Path<String>) -> ApiResult {
+    let images = blocking(move || key_images::list(&capture_id)).await?;
+    Ok(Json(json!({"images": images})).into_response())
+}
+
+async fn read_key_image(
+    Path((capture_id, artifact_id)): Path<(String, String)>,
+    request: Request,
+) -> ApiResult {
+    let path = blocking(move || entries::cover(&capture_id, &artifact_id)).await?;
+    file(path, None, request).await
 }
 
 /// Sert un fichier immuable, par plages d'octets pour avancer dans une vidéo.

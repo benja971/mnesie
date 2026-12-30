@@ -1,4 +1,5 @@
-import { copyImage, copyText, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
+import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
+import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
 import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
@@ -144,6 +145,7 @@ const ACTIONS = [
   { id: 'retry', key: 'R', icon: 'retry', label: 'Relancer', fits: ({ send }) => send?.state === 'failed' && send.url },
   { id: 'claude', key: 'C', icon: 'claude', label: 'Copier pour Claude', fits: ({ entry }) => entry },
   // Le téléphone et le site n'ont que des miniatures.
+  { id: 'pictures', key: 'J', icon: 'image', label: 'Choisir les images à joindre', fits: ({ entry }) => entry?.has_thumbnail && source.pictures },
   { id: 'image', key: 'I', icon: 'image', label: "Copier l'image", fits: ({ entry }) => entry?.has_thumbnail && source.state.kind === 'laptop' },
   { id: 'link', key: 'L', icon: 'link', label: 'Copier le lien', fits: linkOf },
   { id: 'open', key: 'O', icon: 'external', label: "Voir l'original", fits: linkOf },
@@ -223,20 +225,52 @@ const say = async (copying, text) => {
 };
 const visit = (address) => h('a', { href: address, target: '_blank', rel: 'noreferrer' }).click();
 const writeNote = (entry) => {
-  if (!document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(entry.id)}"]`)) {
-    location.hash = entryLink(entry);
-    showRoute();
-  }
+  showCard(entry);
   document.getElementById('note')?.focus();
 };
 
+const copyPictured = async (entries, copied) => {
+  let count = 0;
+  let failure = null;
+  const prepare = async () => {
+    // Des images illisibles ne retiennent pas le texte.
+    const lists = await attached(source, entries).catch((error) => {
+      failure = error;
+      return [];
+    });
+    const pictured = entries.map((entry, position) => ({ ...entry, pictures: lists[position] }));
+    const images = lists.flat().map(({ path }) => path);
+    count = images.length;
+    return { text: brief(pictured), attached: brief(pictured, false), images };
+  };
+  await copyWithPictures(prepare());
+  sendPack();
+  if (failure) toast(`${copied} sans image : ${failure.message}`, { failed: true });
+  else toast(count ? `${copied} avec ${plural(count, 'image')}` : `${copied} pour Claude`);
+};
+
+const choosePictures = async (entry, byKey) => {
+  showCard(entry);
+  // Une fiche tout juste montrée lit d'abord ses images.
+  await attached(source, [entry]);
+  document.querySelector('.shell:not(.leaving) .card .pack')?.toggle?.(byKey);
+};
+
+const showCard = (entry) => {
+  if (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(entry.id)}"]`)) return;
+  location.hash = entryLink(entry);
+  showRoute();
+};
+
 /** Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait. */
-const act = async (id, subject, { button, from, all = false } = {}) => {
+const act = async (id, subject, { button, from, all = false, byKey = false } = {}) => {
   const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
   try {
     if (id === 'claude') {
-      const text = brief(entries.map((entry) => ({ ...entry, note: noteOf(entry) })));
-      await say(copyText(text), entries.length > 1 ? `${entries.length} fiches copiées pour Claude` : 'Fiche copiée pour Claude');
+      const noted = entries.map((entry) => ({ ...entry, note: noteOf(entry) }));
+      const copied = entries.length > 1 ? `${entries.length} fiches copiées` : 'Fiche copiée';
+      if (source.pictures) await copyPictured(noted, copied);
+      else await say(copyText(brief(noted)), `${copied} pour Claude`);
     } else if (id === 'link') {
       const links = entries.length ? entries.map(({ url }) => webLink(url)).filter(Boolean) : [linkOf(subject)];
       await say(copyText(links.join('\n')), links.length > 1 ? `${links.length} liens copiés` : 'Lien copié');
@@ -248,6 +282,7 @@ const act = async (id, subject, { button, from, all = false } = {}) => {
       toast('Image copiée', { image: await source.thumbnail(entry), from });
     } else if (id === 'open') visit(linkOf(subject));
     else if (id === 'note') writeNote(entries[0]);
+    else if (id === 'pictures') choosePictures(entries[0], byKey);
     else if (id === 'pick') togglePick(entries[0]);
     else if (id === 'clear') clearPicks();
     else if (id === 'retry') document.querySelector(`[data-send="${CSS.escape(subject.send.id ?? subject.send.job_id)}"] .retry`)?.click();
@@ -671,6 +706,9 @@ const byline = (entry) => {
 const card = (entry) => {
   const link = webLink(entry.url);
   const names = headings(entry);
+  const doing = h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link']));
+  const images = pack(source, entry, doing, () => pending && !isBusy() && render());
+  if (images) doing.append(images);
   return h(
     'article',
     { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
@@ -687,7 +725,7 @@ const card = (entry) => {
         link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
       ),
     ),
-    h('div', { class: 'doing only-pc' }, mainButton(), roundButtons({ entry }, ['image', 'link'])),
+    doing,
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
     entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
@@ -896,7 +934,8 @@ const seekTools = () => ({
   empty: () => "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici.",
   thumbnail,
   noteOf,
-  actions: (entry) => actionsFor({ entry }),
+  // Les images se choisissent dans la fiche.
+  actions: (entry) => actionsFor({ entry }).filter(({ id }) => id !== 'pictures'),
   picks: () => pickedEntries().length,
   isPicked: (entry) => ui.picked.has(entry.id),
 });
@@ -1456,6 +1495,7 @@ const render = () => {
   const scale = settle();
   refreshResults = null;
   leaveMenu();
+  closePack();
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
   for (const name of scrolls.keys()) if (name.startsWith('card-')) scrolls.delete(name);
   keepScrolls();
@@ -1529,6 +1569,7 @@ const showRoute = () => {
 const isBusy = () =>
   isMoving() ||
   isMenuOpen() ||
+  isPackOpen() ||
   document.activeElement?.matches('input:not(#link:placeholder-shown), textarea, select') ||
   document.querySelector('dialog[open], details[open], .sheet') !== null;
 const update = () => {
@@ -1553,6 +1594,7 @@ const follow = (entry, { keep = false } = {}) => {
   before?.removeAttribute('aria-current');
   next.setAttribute('aria-current', 'true');
   if (before) glide(before.parentElement, next.parentElement);
+  closePack();
   document.querySelector('.split > .card').replaceWith(card(entry));
 };
 
@@ -1590,6 +1632,7 @@ const goBack = () => {
 const escape = () => {
   const menu = document.querySelector('.menu[open]');
   if (menu) menu.open = false;
+  else if (closePack()) return;
   else if (document.activeElement?.matches('#note, #link, select')) {
     document.activeElement.blur();
     document.querySelector('.row[aria-current]')?.focus({ preventScroll: true });
@@ -1634,10 +1677,10 @@ const listenToKeys = () => {
     }
     const isAll = ui.picked.size > 0 && !viewing && (key === 'c' || key === 'l');
     const action = isAll ? ACTIONS.find((candidate) => candidate.key.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key.toLowerCase() === key);
-    if (!action || event.repeat || (viewing && ['note', 'pick'].includes(action.id))) return;
+    if (!action || event.repeat || (viewing && ['note', 'pick', 'pictures'].includes(action.id))) return;
     event.preventDefault();
     const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (activeElement?.closest('.item') ?? document.querySelector('.shell:not(.leaving) .card'));
-    act(action.id, subject, { all: isAll, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
+    act(action.id, subject, { all: isAll, byKey: true, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
     const menu = document.querySelector('.menu[open]');
