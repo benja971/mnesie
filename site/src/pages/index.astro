@@ -1,14 +1,39 @@
 ---
 import Page from '../layouts/Page.astro';
 import { MEMORIES, layWall } from '../data/memories.js';
+import { REPO } from '../data/links.js';
 
 const { columns, places } = layWall();
 const first = MEMORIES[0];
 const place = (id) => places.get(id);
 const wall = MEMORIES.map(({ id, color, title, source, pieces, summary, points, tall }) => ({ id, color, title, source, pieces, summary, points, tall, ...place(id) }));
 const look = `--x:${place(first.id).x};--y:${place(first.id).y};--light:${first.color};--ratio:${16 / 9}`;
+
+const DESCRIPTION = 'Envoie à Mnésie un reel Instagram, une page web ou un PDF. Plus tard, décris ce dont tu te souviens : elle le retrouve. Gratuit, au code ouvert, sur Linux et Android.';
+const author = { '@type': 'Person', name: 'Benjamin Niddam' };
+const data = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'WebSite', name: 'Mnésie', alternateName: 'Mnesie', url: Astro.site, inLanguage: 'fr' },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'Mnésie',
+      url: Astro.site,
+      description: DESCRIPTION,
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'Linux, Android 13',
+      offers: { '@type': 'Offer', price: 0, priceCurrency: 'EUR' },
+      license: `${REPO}/blob/main/LICENSE`,
+      downloadUrl: new URL('/telecharger.html', Astro.site),
+      image: new URL('/partage.jpg', Astro.site),
+      screenshot: new URL('/screens/pc.webp', Astro.site),
+      sameAs: REPO,
+      author,
+    },
+  ],
+};
 ---
-<Page title="Mnésie : décris-le, elle le retrouve" description="Envoie à Mnésie un reel, une page ou un document. Plus tard, décris ce dont tu te souviens : elle le retrouve." current="accueil">
+<Page title="Mnésie : retrouve un reel ou une page en les décrivant" description={DESCRIPTION} current="accueil" data={data}>
   <section class="story" style={look}>
     <div class="stage">
       <div class="hero">
