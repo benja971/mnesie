@@ -684,6 +684,25 @@ test('le téléphone : un écran, la recherche et l’ajout sous le pouce', asyn
     await page.touchscreen.tap(width / 2, 30);
     await page.locator('.adding').waitFor({ state: 'detached' });
 
+    // Le menu coche le filtre choisi, et lui seul. Le toucher de nouveau le retire.
+    const filters = page.locator('.menu > summary');
+    const checked = () => page.locator('.menu .nav').evaluateAll((nodes) => nodes.filter((node) => getComputedStyle(node.querySelector('.icon')).visibility === 'visible').map((node) => node.textContent));
+    await filters.tap();
+    assert.deepEqual(await checked(), ['Tout']);
+    const names = (await page.locator('.menu .nav').allInnerTexts()).filter((name) => name !== 'Tout');
+    assert.ok(names.length > 2);
+    for (const name of names) {
+      await page.locator('.menu').getByRole('button', { name, exact: true }).tap();
+      await still();
+      await filters.tap();
+      assert.deepEqual(await checked(), [name]);
+    }
+    await page.locator('.menu').getByRole('button', { name: names.at(-1), exact: true }).tap();
+    await still();
+    await filters.tap();
+    assert.deepEqual(await checked(), ['Tout']);
+    await filters.tap();
+
     // Les vues et la liste défilent au doigt, sans changer de page.
     await page.setViewportSize({ width: 340, height: 500 });
     const finger = await fingerOn(page);
