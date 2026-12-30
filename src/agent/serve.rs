@@ -26,7 +26,8 @@ use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
 use super::{
-    background, entries, key_images, pairing, print_json, sends, sha256_bytes, transcriptions,
+    background, dropped_files, entries, key_images, pairing, print_json, sends, sha256_bytes,
+    transcriptions,
 };
 use crate::model::Download;
 use crate::relay;
@@ -112,6 +113,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         "/adder.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/adder.js"),
+    ),
+    (
+        "/drop.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/drop.js"),
     ),
     (
         "/sw.js",
@@ -249,6 +255,11 @@ async fn serve(port: u16) -> Result<()> {
     let watched = Arc::clone(&download);
     std::thread::spawn(move || transcriptions::keep_up(&watched));
     std::thread::spawn(background::keep_syncing);
+    std::thread::spawn(|| {
+        if let Err(error) = dropped_files::remove_finished() {
+            eprintln!("Anciens dépôts non effacés : {error:#}");
+        }
+    });
     axum::serve(listener, router(address, download))
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
@@ -270,6 +281,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .route("/api/entries/{entry_id}", put(annotate))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
+        .route("/api/drops", post(add_dropped_files))
         .route("/api/sends/{job_id}/{position}", delete(forget_send))
         .route("/api/setup", get(read_setup))
         .route("/api/devices", post(invite))
@@ -390,6 +402,16 @@ async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
     })
     .await?;
     Ok(StatusCode::ACCEPTED.into_response())
+}
+
+#[derive(Deserialize)]
+struct Drop {
+    id: String,
+}
+
+async fn add_dropped_files(Json(drop): Json<Drop>) -> ApiResult {
+    let files = blocking(move || dropped_files::add(&drop.id)).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"files": files}))).into_response())
 }
 
 async fn forget_send(Path((job_id, position)): Path<(String, usize)>) -> ApiResult {

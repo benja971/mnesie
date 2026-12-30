@@ -108,6 +108,8 @@ ln -s ~/.local/share/mnesie/desktop/share/icons/hicolor/scalable/apps/dev.niddam
 
 Un lien vers Instagram s'ouvre dans le navigateur par défaut.
 
+Dépose des PDF, du Markdown ou du texte n'importe où dans la fenêtre : ils rejoignent ta bibliothèque.
+
 Les flèches choisissent une fiche, puis une touche agit dessus :
 
 | Touche | Action |

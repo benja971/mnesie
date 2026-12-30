@@ -404,6 +404,28 @@ a.sent > .icon { color: var(--text-3); }
 .sent .meta { display: block; font-size: 12px; line-height: 17px; color: var(--text-3); }
 .sent.bad :is(.meta, .thumb) { color: var(--alert); }
 .sentlist .none { padding: 16px 10px 10px; color: var(--text-3); }
+.sentlist .none:has(.icon) { display: flex; align-items: center; gap: 9px; margin-top: 8px; padding: 12px 10px 4px; border-top: 1px solid var(--line); font-size: 12px; }
+
+/* Déposer des fichiers */
+.veil { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 10px; border: 0; background: #090a0be0; color: var(--text); pointer-events: none; }
+.veil .frame { height: 100%; border: 1.5px solid var(--accent); border-radius: 14px; background: radial-gradient(560px 300px at 50% 50%, var(--ground) 45%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.veil strong { margin-top: 26px; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
+.veil strong + span { margin-top: 4px; font-size: 14px; color: var(--text-2); }
+.veil.refused .frame { border-color: var(--line-strong); background: radial-gradient(560px 300px at 50% 50%, var(--ground) 45%, transparent); }
+.papers { display: flex; align-items: center; height: 104px; }
+.paper { position: relative; display: flex; flex-direction: column; gap: 7px; width: 74px; height: 96px; padding: 15px 12px; border-radius: 9px; background: #f4efe4; box-shadow: 0 10px 26px #000a, 0 0 0 1px #0003; }
+.papers > * + * { margin-left: -20px; }
+.paper:nth-child(odd) { rotate: -5deg; }
+.paper:nth-child(even) { rotate: 4deg; translate: 0 5px; }
+.paper:only-child { rotate: -3deg; }
+.paper i { height: 4px; border-radius: 2px; background: #d3cbb9; }
+.paper i:nth-child(2) { width: 78%; }
+.paper i:nth-child(3) { width: 56%; }
+.paper b { position: absolute; left: 10px; bottom: 10px; padding: 0 6px; border-radius: 5px; background: var(--accent); color: #17140c; font-size: 11px; line-height: 18px; font-weight: 650; }
+.paper.no { background: #232427; box-shadow: 0 10px 26px #000a, 0 0 0 1px var(--line-strong); }
+.paper.no i { background: #37383c; }
+.paper.no b { background: #3a2628; color: var(--alert); }
+.papers .more { z-index: 1; margin-left: -8px; padding: 0 10px; border-radius: 999px; background: #1f2022; box-shadow: 0 0 0 1px var(--line-strong); font-size: 13px; line-height: 28px; font-weight: 600; }
 
 /* Lecteur */
 dialog { padding: 0; border: 1px solid var(--line-strong); border-radius: 14px; background: #000; color: var(--text); overflow: hidden; }

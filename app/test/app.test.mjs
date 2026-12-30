@@ -351,6 +351,91 @@ test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () =
   await context.close();
 });
 
+// La fenêtre du PC reçoit les fichiers : ici, une page joue son rôle et écrit les copies.
+test('la fenêtre du PC : déposer des fichiers', async (t) => {
+  mkdirSync(join(home, 'drops'));
+  writeLibrary(join(home, 'drops'), images);
+  const port = PORT + 4;
+  const child = await serve('drops', port);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'fr-FR' });
+  t.after(async () => {
+    await context.close();
+    child.kill();
+  });
+  context.setDefaultTimeout(20_000);
+  const TEXTS = { 'Recette.md': '# Pâte à crêpes\n\nDeux œufs et du lait.', 'Faux.pdf': 'pas un PDF', 'Copie.md': '# Pâte à crêpes\n\nDeux œufs et du lait.' };
+  let last = [];
+  let isFull = false;
+  await context.exposeFunction('copyDropped', (ranks) => {
+    if (isFull) return null;
+    const id = webcrypto.randomUUID();
+    ranks.forEach((rank, place) => {
+      const directory = join(home, 'drops', 'mnesie', 'drops', id, String(place));
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, last[rank]), TEXTS[last[rank]]);
+    });
+    return id;
+  });
+  await context.addInitScript(() => {
+    const postMessage = async (ranks) => {
+      const id = await globalThis.copyDropped(ranks);
+      if (!id) throw new Error("Les fichiers n'ont pas pu être copiés.");
+      return id;
+    };
+    globalThis.webkit = { messageHandlers: { files: { postMessage } } };
+  });
+  const page = await openPage(context, `http://localhost:${port}`);
+  await page.locator('.row').first().waitFor();
+  const tell = (step, files = []) => page.evaluate((detail) => dispatchEvent(new CustomEvent('mnesie-files', { detail })), { step, files });
+  const drop = async (files) => {
+    last = files.map(({ name }) => name);
+    await tell('drop', files);
+  };
+  const veil = page.locator('.veil');
+  const group = (name) => page.locator('.adding section', { has: page.getByRole('heading', { name, exact: true }) });
+
+  // Le voile annonce ce qui sera ajouté, et part avec les fichiers.
+  await tell('over', [{ name: 'Recette.md' }, { name: 'photo.heic' }]);
+  await veil.getByText('Ajouter 1 fichier').waitFor();
+  await veil.getByText("1 autre ne sera pas ajouté").waitFor();
+  await tell('leave');
+  await veil.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.adding').count(), 0);
+  await tell('over', [{ name: '<b>photo</b>.heic' }]);
+  await veil.getByText('Mnésie ne lit pas ce fichier').waitFor();
+  assert.ok(await veil.evaluate((node) => node.classList.contains('refused')));
+
+  // Refusés par la page, refusé par le service, ajouté : chacun a sa ligne.
+  await drop([{ name: 'photo.heic', size: 9 }, { name: 'Recette.md', size: 40 }, { name: 'Notes', size: 4096, isFolder: true }, { name: 'Faux.pdf', size: 3 }]);
+  await veil.waitFor({ state: 'detached' });
+  await group('Pas ajoutés').getByText('photo.heic').waitFor();
+  await group('Pas ajoutés').getByText("Ce dossier ne s'ajoute pas.").waitFor();
+  await group('Pas ajoutés').getByText('Faux.pdf').waitFor();
+  await group('Ajoutés').locator('a').waitFor();
+  assert.equal(await group('Pas ajoutés').locator('li').count(), 3);
+  assert.equal(await page.locator('.adding li').count(), 4);
+  await group('Pas ajoutés').locator('li', { hasText: 'photo.heic' }).getByRole('button', { name: 'Oublier cet envoi' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.adding .bad').length === 2);
+
+  // Fermer la fenêtre montre la fiche arrivée pendant qu'elle était ouverte.
+  await page.keyboard.press('Escape');
+  await page.locator('.row', { hasText: 'Recette' }).waitFor({ timeout: 2_000 });
+
+  // Le même contenu, sous un autre nom, mène à la fiche qu'il a déjà.
+  await drop([{ name: 'Copie.md', size: 40 }]);
+  await group('Déjà dans ta bibliothèque').getByText(/^Ajouté le/).waitFor();
+  await group('Déjà dans ta bibliothèque').locator('a').click();
+  await page.locator('.adding').waitFor({ state: 'detached' });
+  await page.locator('.card').getByText('Pâte à crêpes').first().waitFor();
+
+  // Une copie impossible se dit, et rien n'est annoncé ajouté.
+  isFull = true;
+  await drop([{ name: 'Recette.md', size: 40 }]);
+  await group('Pas ajoutés').getByText("Les fichiers n'ont pas pu être copiés.").waitFor();
+  assert.equal(await page.locator('.adding li').count(), 1);
+  assert.deepEqual(page.problems, []);
+});
+
 // Un PC avec son presse-papiers, et de quoi le lire.
 const openPc = async (address = PC) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });

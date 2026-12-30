@@ -41,6 +41,7 @@ mod admission;
 mod background;
 mod derive;
 mod descriptions;
+mod dropped_files;
 mod entries;
 mod error;
 mod instagram_profile;

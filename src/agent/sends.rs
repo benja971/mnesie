@@ -204,24 +204,30 @@ pub(super) fn start(url: &str) -> Result<()> {
     } else {
         (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
     };
-    launch(&source, CAPTURE_POLICY, provider, policy)
+    launch(&[source], CAPTURE_POLICY, provider, policy)
 }
 
 /// Confie un fichier partagé. Son texte reste sur ce PC : il n'est pas envoyé au
 /// modèle distant, car il peut être personnel.
 pub(super) fn start_file(path: &str) -> Result<()> {
+    start_files(&[path.to_string()])
+}
+
+/// Confie plusieurs fichiers en un lot, qui les prend un par un.
+pub(super) fn start_files(paths: &[String]) -> Result<()> {
     launch(
-        path,
+        paths,
         FILE_CAPTURE_POLICY,
         LOCAL_DERIVE_PROVIDER,
         POLICY_NAME,
     )
 }
 
-fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
+fn launch(sources: &[String], capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
     run_mnesie(
         Command::new(std::env::current_exe().context("resolving current executable")?)
-            .args(["knowledge", "batch", "--source", source])
+            .args(["knowledge", "batch"])
+            .args(sources.iter().flat_map(|source| ["--source", source]))
             .args(["--capture-policy", capture_policy])
             .args(["--derive-policy", policy])
             .args(["--recipe", "knowledge-card", "--provider", provider]),

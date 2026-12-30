@@ -7,6 +7,8 @@ import { fold, resettle, swellFrom, unroll, wantsMotion } from './motion.js';
 import { android } from './phone.js';
 
 const CLOSING = 110;
+const KNOWN = 'Déjà dans ta bibliothèque';
+const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long' });
 
 export const SEND_STATES = {
   waiting_network: ['En attente du réseau', 0.05],
@@ -25,7 +27,7 @@ const CAPTURE_FAILURES = {
 // Le PC envoie déjà une phrase en français quand il connaît la cause.
 const failureText = ({ error }) => {
   const message = error?.message ?? '';
-  if (/^(Ce|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
+  if (/^(Ce|Ces|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
   if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
   if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
   if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
@@ -35,10 +37,12 @@ const failureText = ({ error }) => {
 // « exemple.fr/page » est complété ; un texte sans adresse est refusé.
 const typedLink = (text) => (/\s/.test(text) ? null : /^https?:/i.test(text) ? webLink(text) : /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(text) ? webLink(`https://${text}`) : null);
 
-const idOf = (send) => send.id ?? send.job_id;
+// Un dépôt de plusieurs fichiers ne fait qu'un job.
+const idOf = (send) => send.id ?? `${send.job_id}-${send.position}`;
 
 /**
- * Ouvre la fenêtre. `tools` : `sends`, `entryOf`, `thumbnail`, `send`, `retry`, `forget`, `open`.
+ * Ouvre la fenêtre. `tools` : `sends`, `entryOf`, `thumbnail`, `send`, `retry`, `forget`, `open`,
+ * et `takesFiles` quand la fenêtre reçoit des fichiers.
  * `isPhone` : en feuille, depuis `button`. `typing` : prêt à écrire. `closed` reçoit le texte en cours.
  */
 export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }) => {
@@ -109,8 +113,10 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
     const entry = tools.entryOf(send);
     const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
     const isFailed = send.state === 'failed';
-    const isDone = send.state === 'done';
-    const [label, share] = SEND_STATES[send.state] ?? ['Ajouté à ta bibliothèque', 1];
+    // Un fichier déposé deux fois mène à la fiche qu'il a déjà.
+    const isKnown = send.state === 'known';
+    const isDone = isKnown || send.state === 'done';
+    const [label, share] = SEND_STATES[send.state] ?? [isKnown ? `Ajouté le ${day.format(entry.added_at * 1000)}` : 'Ajouté à ta bibliothèque', 1];
     const content = [
       isDone && entry ? tools.thumbnail(entry) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : isDone ? icon('check') : progress(share)),
       h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, isFailed ? failureText(send) : label)),
@@ -128,12 +134,14 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
   const draw = () => {
     const groups = Map.groupBy(tools.sends(), (send) => {
       if (SEND_STATES[send.state]) watched.add(idOf(send));
+      if (send.state === 'known') return KNOWN;
       return send.state === 'failed' ? 'Pas ajoutés' : SEND_STATES[send.state] ? 'En cours' : watched.has(idOf(send)) ? 'Ajoutés' : null;
     });
-    const names = ['En cours', 'Ajoutés', 'Pas ajoutés'].filter((name) => groups.has(name));
+    const names = ['En cours', 'Ajoutés', KNOWN, 'Pas ajoutés'].filter((name) => groups.has(name));
     list.replaceChildren(
       ...names.map((name) => h('section', {}, h('h3', { 'data-move': name }, name), h('ul', {}, groups.get(name).map(row)))),
-      ...(names.length ? [] : [h('p', { class: 'none', 'data-move': 'none' }, isPhone ? 'Tu peux aussi envoyer à Mnésie depuis le menu Partager.' : 'Depuis ton téléphone, passe par le menu Partager.')]),
+      ...(isPhone && !names.length ? [h('p', { class: 'none', 'data-move': 'none' }, 'Tu peux aussi envoyer à Mnésie depuis le menu Partager.')] : []),
+      ...(isPhone || !tools.takesFiles ? [] : [h('p', { class: 'none', 'data-move': 'none' }, icon('document', 14), "Tu peux aussi déposer des PDF, du Markdown ou du texte n'importe où dans la fenêtre.")]),
     );
   };
 
