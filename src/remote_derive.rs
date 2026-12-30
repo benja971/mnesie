@@ -21,9 +21,11 @@ use crate::profile_derive;
 /// Limite de l'API visée : quatre images par appel.
 const MAX_REQUEST_IMAGES: usize = 4;
 const TILES_PER_MOSAIC: usize = 4;
-const MAX_TEXT_CHARS: usize = 6_000;
-/// Un article est bien plus long qu'une légende.
-const MAX_PAGE_CHARS: usize = 20_000;
+/// Par texte : autant que la recherche en garde, et environ 60 000 jetons.
+/// Cette borne n'arrête qu'un texte démesuré.
+const MAX_TEXT_CHARS: usize = 200_000;
+/// Arrête une énumération sans fin, sans priver une longue liste de ses derniers outils.
+const MAX_TOOLS: usize = 40;
 pub const MAX_TOKENS: u32 = 2_500;
 /// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
 pub const THEMES: [&str; 8] = [
@@ -159,22 +161,19 @@ fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
         if content.is_empty() {
             continue;
         }
-        let (title, limit) = if local_derive::is_caption(input) {
-            ("Légende", MAX_TEXT_CHARS)
+        let title = if local_derive::is_caption(input) {
+            "Légende"
         } else if local_derive::is_page_text(input) {
-            ("Texte de la page web", MAX_PAGE_CHARS)
+            "Texte de la page web"
         } else if local_derive::is_uncertain(input) {
-            (
-                "Paroles mal lues par endroits : n'en tire aucun fait que le reste ne confirme pas",
-                MAX_TEXT_CHARS,
-            )
+            "Paroles mal lues par endroits : n'en tire aucun fait que le reste ne confirme pas"
         } else {
-            ("Transcription ou texte", MAX_TEXT_CHARS)
+            "Transcription ou texte"
         };
         prompt.push_str("\n\n# ");
         prompt.push_str(title);
         prompt.push('\n');
-        prompt.extend(content.chars().take(limit));
+        prompt.extend(content.chars().take(MAX_TEXT_CHARS));
     }
     if !screen.is_empty() {
         prompt.push_str("\n\n# Texte lu sur les images, avec des erreurs de lecture\n");
@@ -211,7 +210,7 @@ fn describe(
                 "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en"],
                 "properties": {
                     "titre": text, "theme": {"type": "string", "enum": THEMES},
-                    "resume": text, "points_cles": list(12), "outils": list(15),
+                    "resume": text, "points_cles": list(12), "outils": list(MAX_TOOLS),
                     "visuel": text, "termes_fr": list(14), "termes_en": list(14),
                 },
             },
@@ -450,7 +449,47 @@ fn described_statements(
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "un test doit échouer bruyamment")]
 mod tests {
-    use super::INSTRUCTIONS;
+    use std::fs;
+
+    use assert_fs::TempDir;
+    use serde_json::json;
+
+    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, render_prompt};
+    use crate::local_derive::Input;
+
+    #[test]
+    fn long_texts_reach_the_model_whole() {
+        let directory = TempDir::new().expect("dossier de test");
+        let long = "mot ".repeat(10_000);
+        let inputs = [
+            "extraction-caption",
+            "extraction-media-0-transcription",
+            "extraction-markdown",
+        ]
+        .map(|id| {
+            let path = directory.path().join(id);
+            fs::write(&path, format!("{long}fin-{id}")).expect("texte de test");
+            Input {
+                reference: json!({"artifact_id": id}),
+                path,
+                mime: "text/plain".to_string(),
+            }
+        });
+        let screen = [format!("{long}fin-ecran")];
+        let prompt = render_prompt(&inputs.each_ref(), &screen).expect("prompt");
+        for ending in [
+            "fin-extraction-caption",
+            "fin-extraction-media-0-transcription",
+            "fin-extraction-markdown",
+            "fin-ecran",
+        ] {
+            assert!(prompt.contains(ending), "{ending}");
+        }
+
+        let endless = ["~".repeat(MAX_TEXT_CHARS.saturating_mul(2))];
+        let prompt = render_prompt(&[], &endless).expect("prompt");
+        assert_eq!(prompt.matches('~').count(), MAX_TEXT_CHARS);
+    }
 
     #[test]
     fn instructions_describe_images_apart_from_the_caption() {
