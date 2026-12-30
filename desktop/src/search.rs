@@ -46,6 +46,12 @@ fn build(app: &gtk::Application, port: u16) -> Option<gtk::ApplicationWindow> {
         .hide_on_close(true)
         .child(&screens)
         .build();
+    // Cachée, elle garde sa page jusqu'à l'arrêt de Mnésie.
+    app.connect_shutdown(glib::clone!(
+        #[weak]
+        view,
+        move |_| window::stop(&view)
+    ));
     listen(&view, &window, port);
     window::follow_links(&window, &view, port);
     // Un clic ailleurs la referme, comme un menu.
