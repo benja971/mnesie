@@ -124,9 +124,19 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/fonts/inter.woff2"),
     ),
     (
+        "/icons/favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../../app/icons/favicon.svg"),
+    ),
+    (
         "/icons/icon.svg",
         "image/svg+xml",
         include_bytes!("../../app/icons/icon.svg"),
+    ),
+    (
+        "/icons/mnesie.svg",
+        "image/svg+xml",
+        include_bytes!("../../app/icons/mnesie.svg"),
     ),
     (
         "/icons/icon-192.png",

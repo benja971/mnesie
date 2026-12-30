@@ -297,7 +297,7 @@ const side = (screen) => {
     h(
       'div',
       { class: 'brand' },
-      h('img', { src: '/icons/icon.svg', alt: '' }),
+      h('img', { src: '/icons/mnesie.svg', alt: '' }),
       h('span', { class: 'grow' }, 'Mnésie'),
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
@@ -1198,7 +1198,7 @@ const pairScreen = () => {
   return h(
     'div',
     { class: 'pairing' },
-    h('img', { src: '/icons/icon.svg', alt: '' }),
+    h('img', { src: '/icons/mnesie.svg', alt: '' }),
     h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie ce téléphone à ton PC'),
     h(
       'ol',

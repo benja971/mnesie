@@ -2,7 +2,7 @@
 import { flush, share } from './phone.js';
 
 // Empreinte des fichiers de l'app, tenue par `node app/version.mjs`.
-const VERSION = '58121bcb7e2abfc1';
+const VERSION = 'e26906b33b34d7fb';
 const FILES = [
   '/',
   '/app.css',
@@ -21,7 +21,9 @@ const FILES = [
   '/vendor/snowball.js',
   '/manifest.webmanifest',
   '/fonts/inter.woff2',
+  '/icons/favicon.svg',
   '/icons/icon.svg',
+  '/icons/mnesie.svg',
 ];
 
 self.addEventListener('install', (event) => {

@@ -541,7 +541,7 @@ summary:focus-visible, .terminal button:focus-visible { outline: 2px solid var(-
 .out img { width: 100%; height: auto; border-radius: 4px; }
 .out small { grid-column: 1 / -1; color: var(--text-3); font-size: 14px; line-height: 1.35; }
 .post { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; height: 210px; }
-.dev { width: 120px; height: 82px; border: 2px solid #5a5d68; border-radius: 9px; background: var(--night-sky) url('/icon.svg') center / 26px no-repeat; box-shadow: 0 8px 0 -2px #5a5d68; }
+.dev { width: 120px; height: 82px; border: 2px solid #5a5d68; border-radius: 9px; background: var(--night-sky) url('/mnesie.svg') center / 26px no-repeat; box-shadow: 0 8px 0 -2px #5a5d68; }
 .dev.tall { width: 62px; height: 124px; border-radius: 13px; box-shadow: none; }
 .wire { overflow: hidden; margin: 0 -2px; padding: 11px 0; border-block: 1px solid var(--line-strong); mask-image: linear-gradient(90deg, #0000, #000 14%, #000 86%, #0000); }
 .wire p { margin: 0; width: max-content; color: var(--accent); font: 500 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
