@@ -544,13 +544,15 @@ const kinds = () => {
 };
 
 const filterMenu = () => {
-  const option = (label, filter) =>
-    h('button', { class: 'nav', type: 'button', 'aria-pressed': String(ui.filter === filter), onclick: () => refine({ filter }) }, icon('check'), label);
+  const option = (label, filter) => {
+    const isChosen = ui.filter === filter;
+    return h('button', { class: 'nav', type: 'button', 'aria-pressed': String(isChosen), onclick: () => refine({ filter: isChosen ? null : filter }) }, icon('check'), label);
+  };
   return h(
     'details',
     { class: 'menu' },
     h('summary', { class: `round ${ui.filter ? 'on' : ''}`, 'aria-label': ui.filter ? `Filtrer : ${ui.filter}` : 'Filtrer' }, icon('filter')),
-    h('div', {}, option('Tout', null), usefulFilters().map((name) => option(name, ui.filter === name ? null : name))),
+    h('div', {}, option('Tout', null), usefulFilters().map((name) => option(name, name))),
   );
 };
 
