@@ -598,6 +598,6 @@ summary:focus-visible, .terminal button:focus-visible { outline: 2px solid var(-
   .brand { padding-right: 0; }
   header nav { gap: 16px; font-size: 14px; }
   header nav i { inset: 2px -8px; }
-  header nav .app { margin-left: 0; }
-  header nav .app::after { content: none; }
+  /* Quatre mots n'y tiennent pas : l'app web reste en bas de page et dans Télécharger. */
+  header nav .app { display: none; }
 }

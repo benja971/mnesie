@@ -175,6 +175,17 @@ const checks = {
       }
     }
   },
+  'le menu ramène à l’accueil depuis chaque page': async () => {
+    for (const viewport of [{ width: 1440, height: 810 }, { width: 360, height: 740 }]) {
+      for (const path of ['/fonctionnement.html', '/le-projet.html', '/telecharger.html']) {
+        const page = await open({ viewport }, path);
+        await page.locator('nav').getByText('Accueil', { exact: true }).click();
+        await page.waitForSelector('.story');
+        assert.equal(await page.locator('nav [aria-current]').innerText(), 'Accueil');
+        await page.close();
+      }
+    }
+  },
   'le relais ouvert à tous et sa page vont ensemble': async () => {
     const page = await open({}, '/telecharger.html');
     const links = await page.locator('a[href="/confidentialite.html"]').count();
