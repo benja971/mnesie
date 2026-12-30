@@ -136,8 +136,8 @@ test('le Modèle se télécharge tout seul, et l’app dit où il en est', async
     const page = await openPage(context, `http://localhost:${PORT + 7}`);
     await page.getByText('Les vidéos attendent leur transcription : le téléchargement a été interrompu').waitFor();
     // Rien n'est bloqué : l'app s'utilise en attendant.
-    await page.getByRole('link', { name: 'Ajouter un lien' }).last().click();
-    await page.getByLabel('Ajouter un lien').last().waitFor();
+    await page.keyboard.press('a');
+    await page.locator('#link').waitFor();
     child.kill();
     writeFileSync(join(bin, 'network'), '');
     child = await start();
@@ -206,7 +206,7 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
   }
 });
 
-test('le PC : bibliothèque, recherche, inspirations, envois et note', async () => {
+test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await openPage(context, PC);
   await page.getByRole('heading', { name: 'Bibliothèque', exact: true }).waitFor();
@@ -258,42 +258,96 @@ test('le PC : bibliothèque, recherche, inspirations, envois et note', async () 
   await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
   await page.keyboard.press('Escape');
 
-  await page.getByRole('link', { name: 'Inspirations' }).click();
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  // La fiche affichée reste choisie d'une présentation à l'autre, et d'une vue à l'autre.
+  const still = () => page.waitForFunction(() => !document.querySelector('.ghosts') && !document.getAnimations().some(({ effect }) => effect.target?.matches?.('.shell .item, .shell .day')));
+  const shown = () => page.evaluate(() => [document.querySelector('.item > [aria-current]')?.dataset.id ?? null, document.querySelector('.card')?.dataset.entry ?? null]);
+  const [chosen] = await shown();
+  assert.ok(chosen);
+  await page.getByRole('button', { name: 'Afficher en grille' }).click();
+  await still();
+  assert.deepEqual(await shown(), [chosen, chosen]);
+  const views = page.locator('.side');
+  await views.getByRole('button', { name: 'Dashboards' }).click();
+  await still();
   assert.equal(await page.locator('.tiles .tile').count(), 2);
+  assert.deepEqual(await shown(), [chosen, chosen]);
   // Les vignettes gardées glissent, les autres s'effacent, même si on change d'avis en route.
   const leaving = await page.evaluate(() => {
-    const press = (name) => [...document.querySelectorAll('main button')].find((button) => button.textContent === name).click();
-    press('Liste');
+    const press = (name) => [...document.querySelectorAll('.side .nav')].find((button) => button.textContent.startsWith(name)).click();
+    press('Listes');
     const count = document.querySelectorAll('.ghosts .tile').length;
-    press('Plus récentes');
-    press('Tout');
+    press('Interfaces');
+    press('Bibliothèque');
     return count;
   });
   assert.equal(leaving, 2);
-  await page.waitForFunction(() => !document.querySelector('.ghosts') && !document.getAnimations().length);
-  assert.ok((await page.locator('.tiles .tile').count()) > 2);
-  assert.match(await page.locator('.tiles .tile').first().innerText(), /Trois graphiques/);
-  await page.getByRole('button', { name: 'Plus anciennes' }).click();
+  await still();
+  // La fiche ouverte n'était pas dans la vue : elle s'est refermée avec elle.
+  assert.deepEqual(await shown(), [null, null]);
+  assert.equal(await page.locator('.tiles .tile').count(), REELS.length);
+  await page.getByRole('button', { name: 'Afficher en liste' }).click();
+  await page.locator('.kind', { hasText: 'Images' }).click();
+  await still();
+  const [first, card] = await shown();
+  assert.equal(first, card);
+  assert.ok((await page.locator('.row').count()) < REELS.length);
+  await page.locator('.kind', { hasText: 'Tout' }).click();
+  await still();
+  assert.equal(await page.locator('.row').count(), REELS.length);
+
+  // Les actions d'une ligne n'apparaissent qu'au survol ; la fiche les a toutes derrière « ⋯ ».
+  const visible = () => page.locator('.item > .quick').evaluateAll((nodes) => nodes.map((node, rank) => (getComputedStyle(node).opacity > 0 ? rank : -1)).filter((rank) => rank >= 0));
+  await page.locator('.row').nth(1).click();
+  await page.mouse.move(1000, 780);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await visible(), []);
+  await page.locator('.row').nth(2).hover();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await visible(), [2]);
+  await page.locator('.card .doing').getByRole('button', { name: 'Toutes les actions' }).click();
+  assert.ok((await page.locator('.actions button').count()) >= 5);
+  await page.keyboard.press('Escape');
+
   // Les puces tiennent sur une ligne : la molette les fait défiler, et celle choisie se montre.
   const wide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 800 });
-  const chips = page.locator('[data-strip="categories"]');
+  await page.goto(`${PC}/#/bibliotheque`);
+  const chips = page.locator('[data-strip="themes"]');
   await page.locator('.strip.after').waitFor();
   assert.equal(await chips.evaluate((row) => new Set([...row.children].map((chip) => chip.offsetTop)).size), 1);
   await chips.hover();
-  await page.mouse.wheel(0, 400);
+  await page.mouse.wheel(0, 900);
   await page.locator('.strip.before:not(.after)').waitFor();
-  await page.getByRole('button', { name: 'Tout', exact: true }).evaluate((chip) => chip.click());
+  await chips.getByRole('button', { name: 'Tout', exact: true }).evaluate((chip) => chip.click());
   await page.locator('.strip.after:not(.before)').waitFor();
   await page.setViewportSize(wide);
-  await page.getByRole('link', { name: 'Envois' }).first().click();
-  await page.getByText('Description des images').waitFor();
-  await page.getByText('Post privé ou supprimé.').waitFor();
-  await page.getByLabel('Ajouter un lien', { exact: true }).last().fill('http://192.168.1.1/');
+
+  // La fenêtre d'ajout : ce qui avance, ce qui a échoué, et rien d'autre.
+  await page.locator('.side').getByRole('button', { name: 'Ajouter un lien' }).click();
+  await page.locator('.adding').getByText('Description des images').waitFor();
+  await page.locator('.adding').getByText('Post privé ou supprimé.').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'link');
+  await page.locator('#link').fill('http://192.168.1.1/');
   assert.deepEqual(page.problems, []);
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await page.getByText("Cette adresse n'est pas publique.").waitFor();
+  await page.locator('#link').fill('exemple.fr/brouillon');
+  await page.keyboard.press('Escape');
+  await page.locator('.adding').waitFor({ state: 'detached' });
+  await page.keyboard.press('a');
+  await page.locator('.adding').waitFor();
+  assert.match(await page.locator('#link').inputValue(), /brouillon$/);
+
+  // Un échec oublié ne revient pas.
+  const failures = page.locator('.adding .bad');
+  const before = await failures.count();
+  await page.locator('.adding .bad', { hasText: 'Post privé ou supprimé.' }).getByRole('button', { name: 'Oublier cet envoi' }).click();
+  await page.waitForFunction((count) => document.querySelectorAll('.adding .bad').length === count, before - 1);
+  await page.reload();
+  await page.locator('.row').first().waitFor();
+  await page.keyboard.press('Control+n');
+  await page.locator('.adding').waitFor();
+  assert.equal(await failures.count(), before - 1);
   await context.close();
 });
 
@@ -357,20 +411,21 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   await page.locator('.actions').waitFor({ state: 'detached' });
   await said('Lien copié');
 
-  // Échap ramène d'une fiche vers les inspirations, sur la même vignette.
-  await page.getByRole('link', { name: 'Inspirations' }).click();
-  await page.locator('.tile').first().waitFor();
+  // Dans la grille, Échap referme la fiche et revient sur la même vignette.
+  await page.goto(`${PC}/#/bibliotheque`);
+  await page.getByRole('button', { name: 'Afficher en grille' }).click();
+  const shut = page.locator('.card > .shut');
+  await shut.waitFor();
+  const opened = await page.locator('.card').getAttribute('data-entry');
+  await press('Escape');
+  await page.waitForURL('**/#/bibliotheque');
+  await shut.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.id), opened);
+  await page.waitForFunction(() => !document.getAnimations().length);
   await press('ArrowRight', 'ArrowRight', 'Enter');
   await page.waitForURL('**/#/reel/*');
-  await press('Escape');
-  await page.waitForURL('**/#/inspirations');
-  await page.waitForFunction(() => document.activeElement.matches('.tile'));
+  await shut.waitFor();
 
-  await page.getByRole('link', { name: 'Envois' }).first().click();
-  const failed = page.locator('[data-send]', { hasText: 'Post privé ou supprimé.' });
-  await failed.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Relancer' }).waitFor();
-  await press('Escape');
   assert.deepEqual(page.problems, []);
   await context.close();
 });
@@ -494,126 +549,73 @@ const fingerOn = async (page) => {
   return finger;
 };
 
-test('le téléphone : glisser de côté change de page', async () => {
+test('le téléphone : un écran, la recherche et l’ajout sous le pouce', async () => {
   const context = await browser.newContext(devices['Pixel 7']);
   context.setDefaultTimeout(10_000);
   try {
     const page = await openPage(context, `${PC}/#/bibliotheque`);
     await page.locator('.row').first().waitFor();
-    const finger = await fingerOn(page);
-    const { width } = page.viewportSize();
-    const [left, middle, right] = [width * 0.15, width * 0.5, width * 0.85];
     const still = () => page.waitForFunction(() => document.body.children.length === 1 && !document.querySelector('.leaving, .arriving') && !document.getAnimations().length);
-    const isOn = async (hash, title) => {
-      await still();
-      assert.equal(await page.evaluate(() => location.hash), hash);
-      assert.equal(await page.locator('.head h1').innerText(), title);
-      assert.equal(await page.locator('.tabs [aria-current]').getAttribute('href'), hash);
-      assert.equal((await page.locator('main').boundingBox()).x, 0);
-    };
+    const box = (selector) => page.locator(selector).last().boundingBox();
+    const hash = () => page.evaluate(() => location.hash);
+    const { width } = page.viewportSize();
 
-    // La page suit le doigt, sa voisine arrive à côté, et la barre reste en place.
-    await finger.down(right, 400);
-    await finger.move([right, 400], [middle, 400]);
-    const [current, next] = await page.locator('main').all();
-    const moved = (await current.boundingBox()).x;
-    assert.ok(moved < -80, `La page a suivi le doigt (${moved})`);
-    assert.ok(Math.abs((await next.boundingBox()).x - moved - width) < 1, 'La voisine est juste à droite');
-    assert.equal((await page.locator('.shell:not(.leaving) .tabs').boundingBox()).x, 16);
-    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
-    await finger.move([middle, 400], [left, 400]);
-    await finger.up();
-    await isOn('#/inspirations', 'Inspirations');
-
-    // Deux gestes à la suite : le second n'attend pas la fin du premier.
-    await finger.swipe([left, 600], [right, 600], 5);
-    await finger.swipe([right, 600], [left, 600], 5);
-    await isOn('#/inspirations', 'Inspirations');
-    await finger.swipe([right, 600], [left, 600], 5);
-    await isOn('#/envois', 'Envois');
-
-    // Au bout, la page résiste puis revient. Le retour refait le chemin.
-    await finger.swipe([right, 600], [left, 600]);
-    await isOn('#/envois', 'Envois');
+    // Le champ de recherche s'ouvre là où on l'a touché.
+    const closed = await box('.dock .find');
+    await page.locator('.dock .find').tap();
+    await still();
+    const open = await box('.finding .ask');
+    assert.ok(Math.abs(open.y - closed.y) < 2 && Math.abs(open.x - closed.x) < 2, `Le champ n'a pas bougé (${JSON.stringify([closed, open])})`);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
+    await page.keyboard.type('courbe violette');
+    await page.locator('.result').first().tap();
+    await page.locator('.detail .card h2', { hasText: 'une seule métrique' }).waitFor();
+    await still();
     await page.goBack();
-    await isOn('#/inspirations', 'Inspirations');
+    await still();
+    assert.equal(await hash(), '#/recherche');
+    assert.equal(await page.locator('#query').inputValue(), 'courbe violette');
+    await page.getByRole('link', { name: 'Fermer' }).tap();
+    await still();
+    assert.equal(await hash(), '#/bibliotheque');
 
-    // Un petit geste, ou un geste repris par Android, ne change rien.
-    await finger.down(right, 600);
-    await finger.move([right, 600], [right - 60, 600]);
-    await page.waitForTimeout(150);
-    await finger.up();
-    await isOn('#/inspirations', 'Inspirations');
-    await finger.down(right, 600);
-    await finger.move([right, 600], [left, 600]);
-    await finger.cancel();
-    await isOn('#/inspirations', 'Inspirations');
+    // Le + devient une feuille, que le geste retour referme.
+    const plus = page.locator('.dock .plus');
+    await plus.tap();
+    await page.locator('.adding').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'link');
+    await page.goBack();
+    await page.locator('.adding').waitFor({ state: 'detached' });
+    await still();
+    assert.equal(await hash(), '#/bibliotheque');
+    assert.ok(await plus.isVisible());
+    // Le bandeau montre les envois sans appeler le clavier. Un toucher à côté referme.
+    await page.locator('.banner', { hasText: /envoi|cours|revoir/i }).tap();
+    await page.locator('.adding .sent').first().waitFor();
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'link');
+    await page.touchscreen.tap(width / 2, 30);
+    await page.locator('.adding').waitFor({ state: 'detached' });
 
-    // Un téléphone lent regroupe tout le geste en un seul mouvement : la page change quand même.
-    await finger.swipe([right, 600], [left, 600], 1);
-    await isOn('#/envois', 'Envois');
-    await finger.swipe([left, 600], [right, 600], 1);
-    await isOn('#/inspirations', 'Inspirations');
-
-    // Ou n'annonce la fin du chemin qu'au moment où le doigt se lève, plus de 80 ms après.
-    await page.evaluate(async ([from, to]) => {
-      const node = document.querySelector('.shell main');
-      const touch = (type, clientX) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 7, pointerType: 'touch', clientX, clientY: 600 }));
-      touch('pointerdown', from);
-      touch('pointermove', from - 20);
-      touch('pointermove', from - 100);
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      touch('pointerup', to);
-    }, [right, left]);
-    await isOn('#/envois', 'Envois');
-    await finger.swipe([left, 600], [right, 600]);
-    await isOn('#/inspirations', 'Inspirations');
-
-    // Les bords sont au geste retour d'Android, les puces défilent, la liste aussi.
-    await finger.swipe([5, 600], [right, 600]);
-    await isOn('#/inspirations', 'Inspirations');
+    // Les vues et la liste défilent au doigt, sans changer de page.
     await page.setViewportSize({ width: 340, height: 500 });
-    const chips = page.locator('[data-strip="categories"]');
-    const { y, height } = await chips.boundingBox();
+    const finger = await fingerOn(page);
+    const { y, height } = await box('[data-strip="themes"]');
     await finger.swipe([280, y + height / 2], [60, y + height / 2]);
-    await page.waitForFunction(() => document.querySelector('[data-strip="categories"]').scrollLeft > 20);
-    await isOn('#/inspirations', 'Inspirations');
-    const board = page.locator('[data-scroll="board"]');
-    await finger.swipe([170, 400], [185, 200]);
-    await page.waitForFunction(() => document.querySelector('[data-scroll="board"]').scrollTop > 50);
-    await isOn('#/inspirations', 'Inspirations');
-
-    // Une page retrouvée d'un geste est là où on l'a laissée.
-    await page.waitForTimeout(500);
-    const top = await board.evaluate((node) => node.scrollTop);
-    await finger.swipe([290, 400], [50, 400], 5);
-    await isOn('#/envois', 'Envois');
-    await finger.swipe([50, 400], [290, 400], 5);
-    await isOn('#/inspirations', 'Inspirations');
-    assert.equal(await board.evaluate((node) => node.scrollTop), top);
-
-    // Le menu ouvert et une fiche ne glissent pas. Un simple toucher ouvre toujours une fiche.
-    await page.goto(`${PC}/#/bibliotheque`);
-    await isOn('#/bibliotheque', 'Bibliothèque');
-    await page.locator('.menu summary').tap();
-    await page.locator('details[open]').waitFor();
-    await finger.swipe([290, 400], [50, 400], 5);
-    assert.equal(await page.evaluate(() => location.hash), '#/bibliotheque');
-    await page.locator('.menu summary').tap();
-    await page.locator('details:not([open])').waitFor();
-    await page.locator('.row').first().tap();
-    await page.locator('.detail .card').waitFor();
-    const opened = await page.evaluate(() => location.hash);
-    await finger.swipe([290, 400], [50, 400], 5);
-    assert.equal(await page.evaluate(() => location.hash), opened);
+    await page.waitForFunction(() => document.querySelector('[data-strip="themes"]').scrollLeft > 20);
+    await finger.swipe([170, 380], [180, 200]);
+    await page.waitForFunction(() => document.querySelector('[data-scroll="list"]').scrollTop > 50);
+    assert.equal(await hash(), '#/bibliotheque');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 340);
     assert.deepEqual(page.problems, []);
 
-    // Sans animations, la page change quand même.
+    // Sans animations, tout s'ouvre quand même. Un toucher pendant l'élan ne ferait que l'arrêter.
+    await page.waitForTimeout(600);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${PC}/#/bibliotheque`);
-    await still();
-    await finger.swipe([290, 400], [50, 400], 5);
-    await isOn('#/inspirations', 'Inspirations');
+    await page.locator('.dock .find').tap();
+    await page.locator('.finding').waitFor();
+    await page.goBack();
+    await page.locator('.dock .plus').tap();
+    await page.locator('.adding').waitFor();
   } finally {
     await context.close();
   }
@@ -652,8 +654,7 @@ test('le PC : un profil montre ses derniers posts, à garder un par un', async (
   context.setDefaultTimeout(10_000);
   t.after(() => context.close());
   const page = await openPage(context, origin);
-  await page.locator('summary', { hasText: 'Filtrer' }).click();
-  await page.getByRole('button', { name: 'Profils', exact: true }).click();
+  await page.locator('.kind', { hasText: 'Profils' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.row').length === 1);
   await page.locator('.row', { hasText: PROFILE.title }).click();
   await page.locator('.card h2', { hasText: PROFILE.title }).waitFor();
@@ -677,9 +678,6 @@ test('le PC : un profil montre ses derniers posts, à garder un par un', async (
   // Le post déjà gardé mène à sa fiche, et sa fiche au profil.
   await posts.first().getByRole('link', { name: 'Gardé' }).click();
   await page.locator('.card h2', { hasText: REELS.find(({ post }) => post === 'DEMO6').title }).waitFor();
-  await page.goto(`${origin}/#/inspirations`);
-  await page.locator('.tiles .tile').first().waitFor();
-  assert.equal(await page.locator('.tiles .tile', { hasText: PROFILE.title }).count(), 0);
   assert.equal(profile.kind, 'reel');
 });
 
@@ -748,7 +746,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     const screen = page.viewportSize();
     await page.setViewportSize({ width: screen.width, height: 500 });
     await list.evaluate((node) => (node.scrollTop = 60));
-    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await page.locator('.dock .find').click();
     await moving();
     await still();
     assert.equal(await page.evaluate(() => document.activeElement.id), 'query');
@@ -757,13 +755,12 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await still();
     assert.equal(await list.evaluate((node) => node.scrollTop), 60);
     await page.setViewportSize(screen);
-    await page.getByRole('link', { name: 'Envois' }).last().click();
-    await moving();
-    await page.getByRole('link', { name: 'Rechercher' }).click();
+    await page.locator('.dock .find').click();
     await still();
     await page.getByRole('link', { name: 'Fermer' }).click();
     await still();
-    assert.equal(await page.evaluate(() => location.hash), '#/envois');
+    await page.locator('.dock').waitFor();
+    assert.doesNotMatch(await page.evaluate(() => location.hash), /recherche/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
     assert.deepEqual(page.problems, []);
 
@@ -792,13 +789,14 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     assert.match(share.text, /reel\/NOUVEAU\//);
     const note = await relay.next();
     assert.deepEqual([note.type, note.share_id, note.note, note.theme], ['annotate', share.id, 'Pour ma page de tarifs', 'Interface']);
+    await page.locator('.banner.only-phone', { hasText: 'en cours' }).click();
     await page.getByText('En attente du PC').waitFor();
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'failed', error: 'This post is private', updated_at: date() });
     await page.getByText('Post privé ou supprimé.').waitFor();
     await page.getByRole('button', { name: 'Relancer' }).click();
     assert.deepEqual(await relay.next().then(({ type, share_id: id }) => [type, id]), ['retry', share.id]);
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });
-    await page.locator('.sends a.row', { hasText: 'une seule métrique' }).click();
+    await page.locator('.adding a.sent', { hasText: 'une seule métrique' }).click();
     await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
 
     // Messages effacés faute d'avoir été lus : le téléphone redemande tout, une seule fois.
@@ -909,8 +907,10 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     const pdf = await received('pdf-1');
     assert.deepEqual([pdf.name, pdf.mime, pdf.size, pdf.parts, pdf.content.length], ['guide.pdf', 'application/pdf', size, 2, size]);
     await page.getByRole('button', { name: 'Terminé' }).click();
-    await page.getByRole('link', { name: 'Envois' }).last().click();
-    await page.locator('.sends', { hasText: 'guide.pdf' }).waitFor();
+    await page.locator('.dock .plus').click();
+    await page.locator('.adding .sent', { hasText: 'guide.pdf' }).waitFor();
+    await page.goBack();
+    await page.locator('.adding').waitFor({ state: 'detached' });
 
     await page.evaluate(() => {
       localStorage.setItem('shares', JSON.stringify([{ id: 'refus', error: 'Ce fichier dépasse 50 Mo.' }]));
@@ -965,9 +965,9 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await page.locator('.row', { hasText: 'Une grille CSS' }).click();
     await page.locator('.split .card', { hasText: 'exemple.fr' }).waitFor();
     assert.equal(await page.locator('.card a.pill', { hasText: 'Ouvrir la page' }).getAttribute('href'), webPage.url);
-    await page.getByRole('link', { name: 'Envois' }).first().click();
-    await page.locator('.sends', { hasText: 'une seule métrique' }).waitFor();
-    await page.locator('.sends', { hasText: 'Une grille CSS' }).waitFor();
+    await page.locator('.side').getByRole('button', { name: 'Ajouter un lien' }).click();
+    // Pas d'historique : ce qui était déjà arrivé n'est plus un envoi.
+    assert.equal(await page.locator('.adding .sent').count(), 0);
 
     // Ajouter un lien : un texte est refusé, une adresse sans « https:// » est complétée.
     const link = page.getByRole('textbox', { name: 'Ajouter un lien' });
@@ -977,17 +977,18 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
     await link.fill('exemple.fr/article');
     await link.press('Enter');
     assert.deepEqual(await relay.next().then(({ type, text }) => [type, text]), ['share', 'https://exemple.fr/article']);
-    await page.locator('.sends li', { hasText: 'exemple.fr/article' }).waitFor();
+    await page.locator('.adding li', { hasText: 'exemple.fr/article' }).waitFor();
     assert.equal(await link.inputValue(), '');
     // Une saisie en cours survit aux nouvelles du PC.
     await link.fill('https://exemple.fr/en-cours');
     await link.blur();
     await relay.send('navigateur', { type: 'share_status', share_id: 'autre', state: 'failed', error: 'Le site est introuvable.', url: 'https://introuvable.example/', sent_at: Date.now() / 1000, updated_at: date() });
-    await page.locator('.sends li', { hasText: 'Le site est introuvable.' }).waitFor();
+    await page.locator('.adding li', { hasText: 'Le site est introuvable.' }).waitFor();
     assert.equal(await link.inputValue(), 'https://exemple.fr/en-cours');
 
+    await page.keyboard.press('Escape');
+    await page.locator('.adding').waitFor({ state: 'detached' });
     await relay.revoke('navigateur');
-    await page.getByRole('link', { name: 'Bibliothèque' }).first().click();
     await page.reload();
     await page.getByRole('link', { name: 'Relier de nouveau ce navigateur' }).click();
     await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();

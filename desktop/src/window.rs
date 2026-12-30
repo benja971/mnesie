@@ -63,6 +63,8 @@ fn find(app: &gtk::Application) -> Option<gtk::Window> {
 fn view_of(window: &gtk::Window) -> Option<webkit6::WebView> {
     window
         .child()
+        .and_downcast::<gtk::Overlay>()?
+        .child()
         .and_downcast::<gtk::Stack>()?
         .child_by_name(APP)
         .and_downcast()

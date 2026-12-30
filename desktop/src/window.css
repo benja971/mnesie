@@ -5,13 +5,14 @@ window {
 }
 
 windowcontrols {
-  margin: 14px 14px 0 0;
+  margin: 18px 14px 0 0;
+  border-spacing: 2px;
 }
 
 windowcontrols > button {
   min-width: 28px;
   min-height: 28px;
-  margin: 0 0 0 2px;
+  margin: 0;
   padding: 0;
   border-radius: 8px;
   color: #c3c7cf;

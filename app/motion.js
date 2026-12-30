@@ -438,7 +438,7 @@ const travel = (leaving, arriving, from, to, name, others, ended) => {
     to.style.visibility = 'hidden';
     from.style.visibility = 'hidden';
   }
-  run(motion, [flight?.run(), ...others].filter(Boolean), () => ended());
+  run(motion, [flight && flight.run(), ...others].filter(Boolean), () => ended());
   // Un mouvement interrompu rend aussi son image à la page.
   const show = () => to && (to.style.visibility = '');
   motion.animations[0]?.finished.then(show, show);
