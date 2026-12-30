@@ -4,11 +4,14 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
+use super::key_images::{self, KeyImage};
 use super::{
     KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
     RemoteProvenance, Why, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
@@ -105,6 +108,22 @@ pub(super) struct TextContent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<i64>")]
     pub next_offset: Option<u64>,
+}
+
+/// Des images d'une Source, à montrer à un modèle.
+pub(super) struct Pictures {
+    pub shown: Vec<Picture>,
+    /// Nombre d'images proposées, sur toutes les pages.
+    pub total: usize,
+    pub next_offset: Option<usize>,
+}
+
+pub(super) struct Picture {
+    pub artifact_id: String,
+    pub time_secs: Option<f64>,
+    /// L'image d'origine sur ce PC, sans réduction.
+    pub path: PathBuf,
+    pub jpeg: Vec<u8>,
 }
 
 /// Cherche dans les Fiches et retourne une page de Résultats, un par Source.
@@ -238,6 +257,47 @@ fn describe(
         texts,
         other_capture_ids,
     }
+}
+
+/// Les images clés d'une Source, la plus utile en premier.
+pub(super) fn pictures(capture_id: &str, offset: usize, limit: usize) -> Result<Pictures> {
+    validate_page_limit(limit)?;
+    let mut images = key_images::list(capture_id)?;
+    images.sort_by_key(|image| image.rank);
+    let total = images.len();
+    Ok(Pictures {
+        shown: images
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|image| picture(capture_id, image))
+            .collect::<Result<_>>()?,
+        total,
+        next_offset: Some(offset.saturating_add(limit)).filter(|next| *next < total),
+    })
+}
+
+/// Les images demandées par leur identifiant, clés ou non.
+pub(super) fn named_pictures(capture_id: &str, artifact_ids: &[String]) -> Result<Pictures> {
+    let shown = key_images::named(capture_id, artifact_ids)?
+        .into_iter()
+        .map(|image| picture(capture_id, image))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Pictures {
+        total: shown.len(),
+        shown,
+        next_offset: None,
+    })
+}
+
+fn picture(capture_id: &str, image: KeyImage) -> Result<Picture> {
+    let reduced = entries::view(capture_id, &image.artifact_id)?;
+    Ok(Picture {
+        jpeg: fs::read(&reduced).with_context(|| format!("reading {}", reduced.display()))?,
+        artifact_id: image.artifact_id,
+        time_secs: image.time_secs,
+        path: image.path,
+    })
 }
 
 /// Lit au plus `length` octets d'un texte publié, à partir de `offset`.

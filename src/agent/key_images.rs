@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::{
     ArtifactMetadata, Locator, Manifest, artifact_from_extraction, artifact_from_proof, derive,
-    entries, read_json, sha256_bytes, write_json,
+    entries, read_json, sha256_bytes, structured_error, write_json,
 };
 
 /// Vignette comparée, et côté de ses carreaux : une étiquette qui change en remplit un.
@@ -42,16 +42,16 @@ const PICKED: usize = 12;
 /// Une image tirée de la Source : une Frame de la vidéo, ou une photo du post.
 #[derive(Debug, Serialize)]
 pub(super) struct KeyImage {
-    artifact_id: String,
+    pub artifact_id: String,
     /// Média dont elle vient : lui-même pour une photo.
     media_id: String,
     /// Instant dans la vidéo.
     #[serde(skip_serializing_if = "Option::is_none")]
-    time_secs: Option<f64>,
+    pub time_secs: Option<f64>,
     /// Chemin sur ce PC, pour la joindre.
-    path: PathBuf,
+    pub path: PathBuf,
     /// Rang parmi les images proposées, la plus utile en premier.
-    rank: usize,
+    pub rank: usize,
 }
 
 /// Une image réduite, pour la comparer aux autres.
@@ -79,25 +79,49 @@ pub(super) fn list(capture_id: &str) -> Result<Vec<KeyImage>> {
         .into_iter()
         .zip(paths)
         .enumerate()
-        .filter_map(|(position, image)| {
+        .filter_map(|(position, (image, path))| {
             let rank = picked.iter().position(|kept| *kept == position)?;
-            Some((rank, image))
-        })
-        .map(|(rank, (image, path))| KeyImage {
-            time_secs: match &image.locator {
-                Some(Locator::MediaTimestamp { timestamps_secs }) => {
-                    timestamps_secs.first().copied()
-                }
-                _ => None,
-            },
-            media_id: image
-                .proof_artifact_id
-                .unwrap_or_else(|| image.artifact_id.clone()),
-            artifact_id: image.artifact_id,
-            path,
-            rank,
+            Some(key_image(image, path, rank))
         })
         .collect())
+}
+
+/// Les images demandées, dans l'ordre de la demande, même si elles ressemblent à d'autres.
+pub(super) fn named(capture_id: &str, artifact_ids: &[String]) -> Result<Vec<KeyImage>> {
+    let (directory, manifest) = entries::capture(capture_id)?;
+    let images = images(&manifest);
+    artifact_ids
+        .iter()
+        .enumerate()
+        .map(|(rank, artifact_id)| {
+            let image = images
+                .iter()
+                .find(|image| image.artifact_id == *artifact_id)
+                .ok_or_else(|| {
+                    structured_error(
+                        "unknown_image",
+                        format!("this post has no image named {artifact_id}"),
+                    )
+                })?;
+            let path = derive::artifact_path(&directory, image)?;
+            Ok(key_image(image.clone(), path, rank))
+        })
+        .collect()
+}
+
+fn key_image(image: ArtifactMetadata, path: PathBuf, rank: usize) -> KeyImage {
+    KeyImage {
+        time_secs: match &image.locator {
+            Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+            _ => None,
+        },
+        media_id: image
+            .proof_artifact_id
+            .unwrap_or_else(|| image.artifact_id.clone()),
+        artifact_id: image.artifact_id,
+        path,
+        rank,
+    }
 }
 
 fn images(manifest: &Manifest) -> Vec<ArtifactMetadata> {
