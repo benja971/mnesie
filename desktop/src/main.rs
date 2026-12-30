@@ -1,7 +1,7 @@
-//! Fenêtre de Scriptor sur le PC.
+//! Fenêtre de Mnésie sur le PC.
 //!
-//! Elle affiche l'app servie par `scriptor serve`, sans navigateur ni copie des écrans.
-//! GTK garantit une seule instance : relancer Scriptor ramène la fenêtre ouverte, et
+//! Elle affiche l'app servie par `mnesie serve`, sans navigateur ni copie des écrans.
+//! GTK garantit une seule instance : relancer Mnésie ramène la fenêtre ouverte, et
 //! `--search` ouvre ou referme la petite fenêtre de recherche.
 
 mod environment;
@@ -21,9 +21,9 @@ use gtk::{gio, glib};
 use crate::environment::Change;
 
 /// Nom de l'app pour le bureau : fichier `.desktop`, icône, regroupement des fenêtres.
-const APP_ID: &str = "dev.niddam.scriptor";
-const LOG_DOMAIN: &str = "scriptor-desktop";
-/// Port par défaut de `scriptor serve`.
+const APP_ID: &str = "dev.niddam.mnesie";
+const LOG_DOMAIN: &str = "mnesie-desktop";
+/// Port par défaut de `mnesie serve`.
 const DEFAULT_PORT: u16 = 8420;
 const SEARCH: &str = "search";
 
@@ -38,7 +38,7 @@ fn main() -> glib::ExitCode {
         glib::Char::from(0),
         glib::OptionFlags::NONE,
         glib::OptionArg::Int,
-        "Port de `scriptor serve` sur ce PC",
+        "Port de `mnesie serve` sur ce PC",
         Some("PORT"),
     );
     app.add_main_option(

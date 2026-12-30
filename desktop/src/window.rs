@@ -78,7 +78,7 @@ pub(crate) fn ensure_text_size() {
     }
 }
 
-/// Arrête Scriptor, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille.
+/// Arrête Mnésie, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille.
 pub(crate) fn quit(app: &gtk::Application) {
     if let Some(window) = find(app) {
         window.close();
@@ -113,7 +113,7 @@ pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
          La bibliothèque s'ouvrira dès qu'il aura démarré."
     );
     screens.add_named(
-        &waiting::screen("Scriptor ne répond pas encore", &no_answer),
+        &waiting::screen("Mnésie ne répond pas encore", &no_answer),
         Some(WAITING),
     );
     screens.add_named(
@@ -134,7 +134,7 @@ fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
         .build();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Scriptor")
+        .title("Mnésie")
         .name(MAIN)
         .titlebar(&bar)
         .width_request(360)
@@ -234,7 +234,7 @@ pub(crate) fn follow_links(window: &gtk::ApplicationWindow, view: &webkit6::WebV
     ));
 }
 
-/// Attend `scriptor serve` : au démarrage du PC, la fenêtre peut s'ouvrir avant lui.
+/// Attend `mnesie serve` : au démarrage du PC, la fenêtre peut s'ouvrir avant lui.
 fn wait_for_service(view: &webkit6::WebView, screens: &gtk::Stack, port: u16) {
     let retry = glib::clone!(
         #[weak]

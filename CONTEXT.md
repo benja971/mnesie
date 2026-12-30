@@ -1,4 +1,4 @@
-# scriptor
+# mnesie
 
 Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens : reels, pages web,
 PDF et documents. L'app du PC, l'app Android, le serveur MCP et le CLI s'appuient sur les mêmes
@@ -11,7 +11,7 @@ L’enregistrement immuable publié pour une Source, ses preuves, extractions,
 artefacts, capacités et provenance.
 
 **Source**:
-Le fichier local ou Locator web demandé à `scriptor capture`.
+Le fichier local ou Locator web demandé à `mnesie capture`.
 
 **Profil Instagram**:
 Une Source qui désigne un compte Instagram et non une publication. Sa Capture
@@ -41,7 +41,7 @@ selon un contrat stable et inspectable par un humain à partir des mêmes
 Le premier Dérivé explicitement demandé pour rendre une Capture réutilisable
 et contrôlable, sans répondre à une question particulière. Elle expose des
 éléments attribués à cette Capture et leurs preuves, plutôt que des vérités
-établies par Scriptor.
+établies par Mnésie.
 
 **Noyau de connaissance**:
 La structure stable partagée par les Dérivés de connaissance : les Énoncés
@@ -77,7 +77,7 @@ une Extraction, sans en déduire intention, causalité ou validité.
 
 **Recommandation attribuée**:
 L’Énoncé attribué qui rapporte ce que la Source conseille de faire. Elle n’est
-pas un conseil donné par Scriptor.
+pas un conseil donné par Mnésie.
 
 **Interprétation**:
 L’Énoncé attribué qui conclut une proposition à partir de prémisses référencées.
@@ -121,7 +121,7 @@ Une Capture existante pour la même identité de Source, réutilisée seulement 
 la Policy l’autorise.
 
 **Contrat agent**:
-L’interface JSON stable de Scriptor pour créer, suivre, inspecter, lire,
+L’interface JSON stable de Mnésie pour créer, suivre, inspecter, lire,
 rechercher et dériver des Captures.
 
 **Policy**:
@@ -196,13 +196,13 @@ La note et le thème que l'utilisateur donne à une Entrée. Elle appartient à
 l'utilisateur : elle vit hors des Captures et ne modifie ni Fiche ni Énoncé.
 
 **Envoi**:
-Un lien confié à Scriptor depuis l'app, suivi jusqu'à sa Fiche ou son échec. Sur le
+Un lien confié à Mnésie depuis l'app, suivi jusqu'à sa Fiche ou son échec. Sur le
 PC, il se lit dans les Jobs. Sur le téléphone, il attend d'abord le réseau et le PC.
 
 **Réponse à question**:
 L'usage externe où un Agent sélectionne des résultats de Recherche de
 connaissance, les interprète et peut effectuer d'autres recherches. Elle ne
-fait pas partie de Scriptor et ne transforme pas ses résultats en nouvelle
+fait pas partie de Mnésie et ne transforme pas ses résultats en nouvelle
 affirmation publiée.
 
 **Job**:

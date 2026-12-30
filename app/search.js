@@ -1,4 +1,4 @@
-// Recherche de l'app. Elle reprend celle de `scriptor knowledge search` (ADR-0009)
+// Recherche de l'app. Elle reprend celle de `mnesie knowledge search` (ADR-0009)
 // pour que le téléphone trouve les mêmes reels, dans le même ordre, sans le laptop.
 // `app/test/app.test.mjs` compare les deux classements.
 import { englishStemmer, frenchStemmer } from './vendor/snowball.js';

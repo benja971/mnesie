@@ -7,15 +7,15 @@ plateforme documente pour une application. Ils ne sont pas équivalents.
 ## Conclusion
 
 L'API officielle Instagram ne permet pas d'énumérer les publications
-sauvegardées ni les collections sauvegardées. Scriptor ne doit donc ni promettre
+sauvegardées ni les collections sauvegardées. Mnésie ne doit donc ni promettre
 un import Graph API, ni appeler des endpoints privés observés dans le trafic
 du site.
 
 Le premier flux utile est plus étroit : l'utilisateur connecté ouvre sa
 collection, copie lui-même les permaliens publics qu'il veut traiter, puis les
-fournit au futur lot de Capture. Scriptor ne reçoit que ces URLs publiques et
+fournit au futur lot de Capture. Mnésie ne reçoit que ces URLs publiques et
 les traite avec le Provider Instagram public existant. Cette voie ne transmet
-ni mot de passe, ni cookie, ni token, ni URL de collection à Scriptor.
+ni mot de passe, ni cookie, ni token, ni URL de collection à Mnésie.
 
 Le futur contrat de lot de l'issue #78 est un prérequis. L'import ne doit pas
 inventer une seconde orchestration de Jobs.
@@ -67,11 +67,11 @@ identifiants, cookies et tokens. Ne pas l'élargir pour cette issue.
 
 Règles non négociables :
 
-- Scriptor ne lance pas de connexion Instagram et ne lit pas le profil de
+- Mnésie ne lance pas de connexion Instagram et ne lit pas le profil de
   navigateur de l'utilisateur.
-- Scriptor ne lit, ne copie, ne journalise et ne persiste ni cookies, ni mots
+- Mnésie ne lit, ne copie, ne journalise et ne persiste ni cookies, ni mots
   de passe, ni token OAuth, ni en-têtes d'authentification.
-- Scriptor ne navigue pas une page authentifiée et ne clique pas, ne scrolle
+- Mnésie ne navigue pas une page authentifiée et ne clique pas, ne scrolle
   pas et ne charge pas automatiquement la collection.
 - Le nom et l'URL de collection sont des préférences privées. Ils ne sont pas
   de la provenance d'une Capture et ne doivent pas figurer dans un Manifest ou
@@ -109,7 +109,7 @@ cookies, ni interception réseau, ni chargement automatique de pages, ni
 synchronisation périodique.
 
 L'utilisateur colle ensuite ces lignes dans un fichier local UTF-8 et appelle
-`scriptor knowledge batch --source-file <chemin>` avec les Policies explicites.
+`mnesie knowledge batch --source-file <chemin>` avec les Policies explicites.
 Ce helper n'est pas un import automatisé de collection : l'utilisateur reste
 responsable de l'ouverture, du défilement, de la sélection et de la relecture.
 L'absence d'API officielle pour Saved rend toute automatisation authentifiée

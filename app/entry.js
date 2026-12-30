@@ -93,7 +93,7 @@ const describe = (entry) => {
   return [
     [`# ${entry.title}`, joined(nature(entry), length(entry.duration_secs), `enregistré le ${day.format(entry.added_at * 1000)}`), link && `Original : ${link}`].filter(Boolean).join('\n'),
     ...parts.filter(([, text]) => text?.trim()).map(([title, text]) => `## ${title}\n${text.trim()}`),
-    `Fiche Scriptor : ${entry.capture_id} (outil get_record du MCP scriptor)`,
+    `Fiche Mnésie : ${entry.capture_id} (outil get_record du MCP mnesie)`,
   ].join('\n\n');
 };
 

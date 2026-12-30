@@ -1,5 +1,5 @@
 // Relais en mémoire, pour les tests : les routes de relay/README.md dont l'app se sert.
-// `SCRIPTOR_RELAY` désigne un vrai binaire du relais, testé à la place.
+// `MNESIE_RELAY` désigne un vrai binaire du relais, testé à la place.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, webcrypto } from 'node:crypto';
 import { once } from 'node:events';
@@ -87,10 +87,10 @@ const startFake = (laptopToken) => {
 const startReal = (binary, laptopToken) => {
   const env = {
     ...process.env,
-    SCRIPTOR_RELAY_LAPTOP_TOKEN_SHA256: sha256(laptopToken),
-    SCRIPTOR_RELAY_LISTEN: `127.0.0.1:${PORT}`,
-    SCRIPTOR_RELAY_DATABASE: join(mkdtempSync(join(tmpdir(), 'relay-')), 'relay.db'),
-    SCRIPTOR_RELAY_APP: APP,
+    MNESIE_RELAY_LAPTOP_TOKEN_SHA256: sha256(laptopToken),
+    MNESIE_RELAY_LISTEN: `127.0.0.1:${PORT}`,
+    MNESIE_RELAY_DATABASE: join(mkdtempSync(join(tmpdir(), 'relay-')), 'relay.db'),
+    MNESIE_RELAY_APP: APP,
   };
   let running;
   return {
@@ -109,7 +109,7 @@ const startReal = (binary, laptopToken) => {
 // Un relais et le laptop qui lui parle, avec les mêmes enveloppes que l'app.
 export const startRelay = async () => {
   const token = randomBytes(32).toString('base64url');
-  const relay = process.env.SCRIPTOR_RELAY ? startReal(process.env.SCRIPTOR_RELAY, token) : startFake(token);
+  const relay = process.env.MNESIE_RELAY ? startReal(process.env.MNESIE_RELAY, token) : startFake(token);
   await relay.up();
   const origin = `http://localhost:${PORT}`;
   // Sans `Connection: close`, l'appel suivant reprendrait la connexion d'un relais arrêté.

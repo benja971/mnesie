@@ -136,7 +136,7 @@ form { margin-top: 20px; }
 .sheet :is(img, svg) { width: calc(var(--w) * 0.24); height: calc(var(--w) * 0.24); border-radius: 28%; }
 .sheet svg { padding: calc(var(--w) * 0.055); background: #34363c; fill: none; stroke: #a5a8b2; stroke-width: 1.6; stroke-linejoin: round; }
 .sheet .ours { color: var(--text); font-weight: 600; }
-/* Le doigt, posé sur Scriptor. */
+/* Le doigt, posé sur Mnésie. */
 .sheet .ours::after { content: ''; position: absolute; top: calc(var(--w) * -0.03); width: calc(var(--w) * 0.3); height: calc(var(--w) * 0.3); border-radius: 50%; border: 2px solid var(--light); background: color-mix(in srgb, var(--light) 30%, transparent); }
 .pc { display: none; }
 .pieces > div { padding: 13px 16px; border-radius: 14px; }

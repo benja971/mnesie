@@ -12,7 +12,7 @@ use crate::{LOG_DOMAIN, link, window};
 const NAME: &str = "search";
 const SCREEN: &str = "#/recherche-rapide";
 /// Nom que la page connaît : elle y envoie l'écran à montrer, ou rien pour s'effacer.
-const CHANNEL: &str = "scriptor";
+const CHANNEL: &str = "mnesie";
 const SIZE: (i32, i32) = (840, 540);
 
 pub(crate) fn toggle(app: &gtk::Application, port: u16) {
@@ -39,7 +39,7 @@ fn build(app: &gtk::Application, port: u16) -> Option<gtk::ApplicationWindow> {
     // D'une taille fixe, elle flotte au centre, même là où les fenêtres se rangent en tuiles.
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Recherche Scriptor")
+        .title("Recherche Mnésie")
         .name(NAME)
         .decorated(false)
         .resizable(false)

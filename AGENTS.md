@@ -19,7 +19,7 @@ pas à chaque PR.
 - **`appimage`** puis **`appimage-test`** : construit l'AppImage avec Nix, puis l'essaie sans Nix
   sur Ubuntu et dans d'autres distributions en conteneur.
 - **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe les autres jobs. Joint
-  `scriptor-x86_64.AppImage`, `scriptor.apk` et `SHA256SUMS` à une **release GitHub**. Le site
+  `mnesie-x86_64.AppImage`, `mnesie.apk` et `SHA256SUMS` à une **release GitHub**. Le site
   vitrine pointe vers ces noms dans `/releases/latest` : ne pas les changer. GitHub y ignore les
   préversions, donc un tag avec un tiret (`v1.0.0-beta`) n'y apparaît pas. Aucune release n'est
   créée par un simple push ou merge de PR. Un lancement à la main du workflow prépare les mêmes
@@ -61,7 +61,7 @@ changelog vit uniquement dans le corps de chaque release GitHub.
 
 ### Issue tracker
 
-Issues tracked as GitHub issues (github.com/benja971/scriptor) via `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues tracked as GitHub issues (github.com/benja971/mnesie) via `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

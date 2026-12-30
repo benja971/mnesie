@@ -19,7 +19,7 @@ impl TestRepository {
     fn new(label: &str) -> Self {
         let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "scriptor-agent-repository-{label}-{}-{counter}",
+            "mnesie-agent-repository-{label}-{}-{counter}",
             std::process::id()
         ));
         let data = root.join("data");
@@ -30,13 +30,13 @@ impl TestRepository {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::cargo_bin("scriptor").expect("binaire scriptor introuvable");
+        let mut command = Command::cargo_bin("mnesie").expect("binaire mnesie introuvable");
         command.env("XDG_DATA_HOME", &self.data);
         command
     }
 
     fn rebuild_command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_scriptor"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"));
         command
             .env("XDG_DATA_HOME", &self.data)
             .stdout(std::process::Stdio::null())
@@ -83,7 +83,7 @@ impl TestRepository {
     }
 
     fn repository_path(&self) -> PathBuf {
-        self.data.join("scriptor").join("v2")
+        self.data.join("mnesie").join("v2")
     }
 
     fn inspect(&self, capture_id: &str) -> Value {
@@ -135,7 +135,7 @@ fn explicit_local_policy(duplicate_mode: &str) -> String {
                 "pdftotext",
                 "pdfinfo",
                 "tesseract",
-                "scriptor-local-derive"
+                "mnesie-local-derive"
             ],
             "allowed_recipes": [
                 "structured-summary",

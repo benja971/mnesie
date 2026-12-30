@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.Manifest;
 import android.app.Activity;
@@ -119,7 +119,7 @@ public final class MainActivity extends Activity {
     }
   }
 
-  /** Une autre app ne doit pas pouvoir faire lire les fichiers privés de Scriptor. */
+  /** Une autre app ne doit pas pouvoir faire lire les fichiers privés de Mnésie. */
   private static boolean isFromAnotherApp(Uri uri) {
     return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme());
   }
@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
 
   private void announceShares() {
     if (!isDestroyed()) {
-      web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-share'))", null);
+      web.evaluateJavascript("window.dispatchEvent(new Event('mnesie-share'))", null);
     }
   }
 
@@ -168,7 +168,7 @@ public final class MainActivity extends Activity {
     view.setPadding(bars.left, 0, bars.right, keyboard);
     double density = getResources().getDisplayMetrics().density;
     bridge.setInsets(bars.top / density, keyboard > 0 ? 0 : bars.bottom / density);
-    web.evaluateJavascript("window.dispatchEvent(new Event('scriptor-insets'))", null);
+    web.evaluateJavascript("window.dispatchEvent(new Event('mnesie-insets'))", null);
     return WindowInsets.CONSUMED;
   }
 

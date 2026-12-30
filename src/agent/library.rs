@@ -1,4 +1,4 @@
-//! Lectures du Référentiel partagées par les interfaces de Scriptor. Chaque
+//! Lectures du Référentiel partagées par les interfaces de Mnésie. Chaque
 //! fonction retourne une valeur, n'imprime rien et ne crée aucune Capture.
 //! Le schéma annonce les entiers en `i64` : Claude Code ignore le format `uint`.
 

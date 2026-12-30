@@ -184,7 +184,7 @@ pub(super) fn start_file(path: &str) -> Result<()> {
 }
 
 fn launch(source: &str, capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
-    run_scriptor(
+    run_mnesie(
         Command::new(std::env::current_exe().context("resolving current executable")?)
             .args(["knowledge", "batch", "--source", source])
             .args(["--capture-policy", capture_policy])
@@ -205,20 +205,20 @@ pub(super) fn describe_again(capture_id: &str, retry_of: Option<&str>) -> Result
     if let Some(retry_of) = retry_of {
         command.args(["--retry-of", retry_of]);
     }
-    run_scriptor(&mut command)
+    run_mnesie(&mut command)
 }
 
 /// Passe par la commande publique : le Worker n'est pas un enfant du serveur, qui
 /// peut donc s'arrêter sans l'interrompre.
-fn run_scriptor(command: &mut Command) -> Result<()> {
+fn run_mnesie(command: &mut Command) -> Result<()> {
     let output = command
         .stdin(Stdio::null())
         .output()
-        .context("launching scriptor")?;
+        .context("launching mnesie")?;
     let response: Value =
-        serde_json::from_slice(&output.stdout).context("parsing scriptor response")?;
+        serde_json::from_slice(&output.stdout).context("parsing mnesie response")?;
     if let Some(message) = response.pointer("/error/message").and_then(Value::as_str) {
-        bail!("scriptor refused the request: {message}");
+        bail!("mnesie refused the request: {message}");
     }
     Ok(())
 }
@@ -239,7 +239,7 @@ mod tests {
                 "job_id": "job-1", "state": batch_state, "source": "knowledge-batch",
                 "operation": {
                     "kind": "knowledge_batch", "sources": sources, "derive_policy": policy,
-                    "provider": "scriptor-remote-derive",
+                    "provider": "mnesie-remote-derive",
                 },
                 "policy": policy, "created_at": 1, "updated_at": 1, "worker_pid": null,
                 "capture_id": null, "error": null,

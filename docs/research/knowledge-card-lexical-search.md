@@ -12,7 +12,7 @@ entière. Une Fiche reste le document immuable, lisible et vérifiable. L'index
 en projette un enregistrement par Énoncé, avec la Référence de la Fiche, le
 type de l'Énoncé et ses Ancrages de preuve. Ainsi une requête remonte la
 proposition précise qui correspond, sans transformer le résultat en assertion
-de Scriptor ou perdre le chemin vers le matériau source.
+de Mnésie ou perdre le chemin vers le matériau source.
 
 Cette granularité est cohérente avec le Noyau de connaissance actuel : un
 Énoncé est déjà atomique, typé, identifié dans sa Fiche et muni d'Ancrages. À
@@ -107,7 +107,7 @@ Un extrait surligné est facultatif et ne remplace jamais `statement_text` ni
 un Ancrage. Les moteurs peuvent produire ce type d'aperçu en repérant les
 termes de la requête et leur contexte, comme le fait le
 [générateur de snippets de Tantivy](https://docs.rs/tantivy/latest/tantivy/snippet/).
-Dans Scriptor, cet aperçu doit rester une aide de lecture : il n'est ni une
+Dans Mnésie, cet aperçu doit rester une aide de lecture : il n'est ni une
 nouvelle preuve, ni un Locator textuel plus précis que ceux effectivement
 publiés par la Fiche.
 
@@ -157,7 +157,7 @@ nombre de documents. [FacetCollector Tantivy](https://docs.rs/tantivy/latest/tan
 Le compte social, dont le nombre peut croître sans borne, doit d'abord être un
 filtre exact, non une liste de facettes à retourner automatiquement.
 
-## Conséquences pour la future spécification Scriptor
+## Conséquences pour la future spécification Mnésie
 
 Les décisions de contrat suivantes sont suffisamment étayées pour être fixées
 avant toute implémentation :
@@ -175,7 +175,7 @@ avant toute implémentation :
 - aucune déduction nouvelle, validation externe, agrégation multi-Capture,
   profil de dérivation, embedding ou recherche vectorielle.
 
-Ces choix s'appuient sur les contraintes déjà présentes dans Scriptor : le
+Ces choix s'appuient sur les contraintes déjà présentes dans Mnésie : le
 Référentiel possède les Captures et Dérivés immuables, l'Index est une
 projection reconstructible, une Fiche est mono-Capture et chaque Énoncé porte
 déjà un identifiant, un type et des Ancrages validés. La spec devra encore

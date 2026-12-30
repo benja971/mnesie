@@ -1,10 +1,10 @@
 [package]
-name = "scriptor-desktop"
+name = "mnesie-desktop"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Fenêtre de Scriptor sur le PC"
-repository = "https://github.com/benja971/scriptor"
+description = "Fenêtre de Mnésie sur le PC"
+repository = "https://github.com/benja971/mnesie"
 publish = false
 
 # Crate autonome : GTK et WebKitGTK ne pèsent ni sur le CLI, ni sur le relais.

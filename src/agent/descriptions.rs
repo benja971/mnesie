@@ -220,7 +220,7 @@ mod tests {
             &json!({
                 "kind": "knowledge_batch", "sources": ["https://example.com/"],
                 "derive_policy": super::super::policy_for("remote-derive@1").unwrap(),
-                "provider": "scriptor-remote-derive",
+                "provider": "mnesie-remote-derive",
             }),
             &json!([{
                 "source": "https://example.com/", "capture_job_id": null, "capture_id": CAPTURE,
@@ -236,7 +236,7 @@ mod tests {
             state,
             created_at,
             &json!({
-                "kind": "derive", "capture_id": CAPTURE, "provider": "scriptor-remote-derive",
+                "kind": "derive", "capture_id": CAPTURE, "provider": "mnesie-remote-derive",
                 "recipe": {
                     "kind": "knowledge-card",
                     "target": {"kind": "capture", "capture_id": CAPTURE},

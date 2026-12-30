@@ -1,5 +1,5 @@
 // Tests de l'app dans un vrai navigateur, sur des reels inventés.
-// Lancer avec `scriptor-app-test`, après `cargo build`.
+// Lancer avec `mnesie-app-test`, après `cargo build`.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
@@ -15,22 +15,22 @@ import { installAndroid, receiveShare } from './android.mjs';
 import { startRelay } from './relay.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
-const SCRIPTOR = resolve(process.env.SCRIPTOR_BIN ?? 'target/debug/scriptor');
+const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
 const PORT = 8432;
 const PC = `http://localhost:${PORT}`;
 
 let browser;
 let images;
 let server;
-const home = mkdtempSync(join(tmpdir(), 'scriptor-app-'));
+const home = mkdtempSync(join(tmpdir(), 'mnesie-app-'));
 const env = (name) => ({ ...process.env, XDG_DATA_HOME: join(home, name), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') });
-const scriptor = (name, ...args) => JSON.parse(execFileSync(SCRIPTOR, args, { env: env(name) }));
+const mnesie = (name, ...args) => JSON.parse(execFileSync(MNESIE, args, { env: env(name) }));
 
 const serve = async (name, port) => {
-  const child = spawn(SCRIPTOR, ['serve', '--port', String(port)], { env: env(name), stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(MNESIE, ['serve', '--port', String(port)], { env: env(name), stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ready, failed) => {
     child.stdout.once('data', ready);
-    child.once('exit', (code) => failed(new Error(`scriptor serve s'est arrêté (${code})`)));
+    child.once('exit', (code) => failed(new Error(`mnesie serve s'est arrêté (${code})`)));
   });
   return child;
 };
@@ -41,7 +41,7 @@ before(async () => {
   mkdirSync(join(home, 'demo'));
   writeLibrary(join(home, 'demo'), images);
   writeSends(join(home, 'demo'));
-  scriptor('demo', 'knowledge', 'index', 'rebuild');
+  mnesie('demo', 'knowledge', 'index', 'rebuild');
   server = await serve('demo', PORT);
 });
 
@@ -327,7 +327,7 @@ test('la recherche du PC : par-dessus l’écran, ou seule dans sa fenêtre', as
   const alone = await context.newPage();
   await alone.addInitScript(() => {
     window.asked = [];
-    window.webkit = { messageHandlers: { scriptor: { postMessage: (address) => window.asked.push(address) } } };
+    window.webkit = { messageHandlers: { mnesie: { postMessage: (address) => window.asked.push(address) } } };
   });
   await alone.goto(`${PC}/#/recherche-rapide`);
   await alone.locator('.option').first().waitFor();
@@ -604,7 +604,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.evaluate(() => navigator.serviceWorker.ready);
     assert.deepEqual(page.problems, []);
 
-    // Un lien vers un fichier du relais, comme /scriptor.apk, donne ce fichier et non l'app.
+    // Un lien vers un fichier du relais, comme /mnesie.apk, donne ce fichier et non l'app.
     const direct = await context.newPage();
     const file = await direct.goto(new URL('/icons/icon-512.png', page.url()).href);
     assert.equal(file.headers()['content-type'], 'image/png');
@@ -728,7 +728,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
     await page.getByLabel('Ou colle le lien').fill('https://example.com/');
     await page.getByRole('button', { name: 'Relier' }).click();
-    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Mnésie.").waitFor();
     await page.getByRole('button', { name: 'Scanner le QR code' }).click();
     await page.getByText('En attente de ton PC').waitFor();
     assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistration()), undefined);
@@ -736,7 +736,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await relay.down();
     const id = '0f1e2d3c-1111-4222-8333-444455556666';
     await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
-    await page.getByText('Envoyé à Scriptor').waitFor();
+    await page.getByText('Envoyé à Mnésie').waitFor();
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('kept')));
     assert.deepEqual(kept.map((message) => message.id), [id]);
     assert.match(Buffer.from(kept[0].envelope, 'base64').toString('latin1'), /^SCR1/);
@@ -746,7 +746,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
 
     // Le même partage relu après un arrêt brutal ne part pas deux fois.
     await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
-    await page.getByText('Envoyé à Scriptor').waitFor();
+    await page.getByText('Envoyé à Mnésie').waitFor();
     await relay.up();
     await page.reload();
     const share = await relay.next();
@@ -773,7 +773,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await page.evaluate((length) => {
       localStorage.setItem('file-pdf-1', '%PDF'.padEnd(length, 'x'));
       localStorage.setItem('shares', JSON.stringify([{ id: 'pdf-1', file: { name: 'guide.pdf', mime: 'application/pdf', size: length, sha256: 'a'.repeat(64) } }]));
-      window.dispatchEvent(new Event('scriptor-share'));
+      window.dispatchEvent(new Event('mnesie-share'));
     }, size);
     const pdf = await received('pdf-1');
     assert.deepEqual([pdf.name, pdf.mime, pdf.size, pdf.parts, pdf.content.length], ['guide.pdf', 'application/pdf', size, 2, size]);
@@ -783,7 +783,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
 
     await page.evaluate(() => {
       localStorage.setItem('shares', JSON.stringify([{ id: 'refus', error: 'Ce fichier dépasse 50 Mo.' }]));
-      window.dispatchEvent(new Event('scriptor-share'));
+      window.dispatchEvent(new Event('mnesie-share'));
     });
     await page.getByText('Ce fichier dépasse 50 Mo.').waitFor();
 
@@ -806,10 +806,10 @@ test('le site ouvert sur un PC : connexion par le lien, puis les fiches en mode 
   const page = await openPage(context, relay.origin);
   try {
     await page.getByRole('heading', { name: 'Connecte ce navigateur' }).waitFor();
-    await page.getByText('scriptor device pair navigateur').waitFor();
+    await page.getByText('mnesie device pair navigateur').waitFor();
     await page.getByLabel("Lien d'appairage").fill('https://example.com/');
     await page.getByRole('button', { name: 'Relier' }).click();
-    await page.getByText("Ce lien n'est pas un lien d'appairage de Scriptor.").waitFor();
+    await page.getByText("Ce lien n'est pas un lien d'appairage de Mnésie.").waitFor();
     await page.getByLabel("Lien d'appairage").fill(await relay.pair('navigateur'));
     await page.getByRole('button', { name: 'Relier' }).click();
     await page.getByText('En attente de ton PC').waitFor();

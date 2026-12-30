@@ -1,4 +1,4 @@
-//! Provider intégré `scriptor-remote-derive` : décrit une Capture avec un modèle
+//! Provider intégré `mnesie-remote-derive` : décrit une Capture avec un modèle
 //! distant qui lit les images, par une API de chat compatible `OpenAI`.
 
 use std::ffi::OsString;
@@ -86,7 +86,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
     let cli = Cli::parse_from(arguments);
     let config = Config::load()?
         .remote_derive
-        .context("scriptor-remote-derive requires a [remote_derive] section in config.toml")?;
+        .context("mnesie-remote-derive requires a [remote_derive] section in config.toml")?;
     let request = local_derive::read_request(&cli.request)?;
     if profile_derive::is_profile(&request.inputs) {
         return profile_derive::run(&config, &request, &cli.output);

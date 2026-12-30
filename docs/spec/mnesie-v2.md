@@ -1,6 +1,6 @@
-# Spec : Scriptor v2 - Captures multimodales exploitables par Agent
+# Spec : Mnésie v2 - Captures multimodales exploitables par Agent
 
-Publiée comme issue GitHub : [benja971/scriptor#30](https://github.com/benja971/scriptor/issues/30).
+Publiée comme issue GitHub : [benja971/mnesie#30](https://github.com/benja971/mnesie/issues/30).
 
 ## Problem Statement
 
@@ -19,7 +19,7 @@ d'appels distants implicites.
 
 ## Solution
 
-Scriptor v2 fournit un Contrat agent JSON pour créer, contrôler, consulter et
+Mnésie v2 fournit un Contrat agent JSON pour créer, contrôler, consulter et
 transformer des Captures. Une Capture est un dossier portable avec une identité
 immuable, son observation initiale, ses Preuves, Extractions, Dérivés et un
 ledger append-only. Les Jobs asynchrones sont persistants, versionnent leur
@@ -82,7 +82,7 @@ Recette, Dérivé et vérification bornée.
 
 ## Testing Decisions
 
-- Le seam unique est le binaire `scriptor` et son Contrat agent JSON. Les tests vérifient les commandes et fichiers observables, pas les modules internes ni les détails de processus.
+- Le seam unique est le binaire `mnesie` et son Contrat agent JSON. Les tests vérifient les commandes et fichiers observables, pas les modules internes ni les détails de processus.
 - Les tests d'intégration existants du binaire servent de prior art : environnement XDG isolé, Providers et binaires externes remplacés par des doubles contrôlés, et attente bornée des Jobs asynchrones.
 - Les doubles de Provider doivent exposer la version, les paramètres, les réponses, les échecs et les artefacts produits afin de vérifier la provenance et les états par Capacité.
 - Les tests doivent couvrir : publication atomique d'une Capture portable, hashes et ledger append-only, Locators, Dérivés immuables, Doublons sous chaque mode de Policy, tous les états de Job, interruption et annulation idempotente.

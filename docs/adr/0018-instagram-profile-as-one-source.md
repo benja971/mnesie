@@ -6,7 +6,7 @@ accepted
 
 Partager un profil Instagram publie une Fiche : le compte, ses sujets, son style. La Capture lit la page publique du profil, sans compte ni cookie, et conserve la bio, les 12 posts que cette page contient (légende et adresse) et leurs couvertures. Aucun de ces posts n'est capturé. L'app les montre sur la Fiche du profil, et « Garder » en fait un Envoi ordinaire, avec sa vidéo, sa transcription et sa propre Fiche.
 
-Instagram ne met les données du profil que dans la réponse à une ouverture de page par un navigateur. `scriptor-binary-acquirer --as-page` envoie donc les en-têtes d'une telle ouverture, avec les mêmes protections que tout autre téléchargement.
+Instagram ne met les données du profil que dans la réponse à une ouverture de page par un navigateur. `mnesie-binary-acquirer --as-page` envoie donc les en-têtes d'une telle ouverture, avec les mêmes protections que tout autre téléchargement.
 
 ## Considered Options
 

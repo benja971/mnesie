@@ -21,8 +21,8 @@ jobs:
       - run: nix develop -c cargo fmt --check
       - run: nix develop -c cargo clippy --all-targets -- -D warnings
       - run: nix develop -c cargo build
-      - run: nix develop -c scriptor-page-renderer-test
-      - run: nix develop -c scriptor-app-test
+      - run: nix develop -c mnesie-page-renderer-test
+      - run: nix develop -c mnesie-app-test
       - run: nix develop -c cargo test
       - run: nix develop -c cargo fmt --manifest-path relay/Cargo.toml --check
       - run: nix develop -c cargo clippy --manifest-path relay/Cargo.toml --all-targets -- -D warnings
@@ -52,7 +52,7 @@ jobs:
       - run: nix develop -c cargo build
       # La vue web s'isole avec des espaces de noms, qu'Ubuntu réserve par défaut à root.
       - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
-      - run: nix develop .#desktop -c scriptor-desktop-test
+      - run: nix develop .#desktop -c mnesie-desktop-test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,20 +69,20 @@ jobs:
         with:
           use-gha-cache: false
       - run: nix build .#appimage -L
-      - run: install -m755 result scriptor-x86_64.AppImage
+      - run: install -m755 result mnesie-x86_64.AppImage
       # La fenêtre de l'AppImage, vidéo et liens compris, avec les réglages de son AppRun.
-      - run: ./scriptor-x86_64.AppImage --appimage-extract > /dev/null
-      - run: nix develop .#desktop -c scriptor-desktop-test
+      - run: ./mnesie-x86_64.AppImage --appimage-extract > /dev/null
+      - run: nix develop .#desktop -c mnesie-desktop-test
         env:
-          SCRIPTOR_BIN: squashfs-root/bin/scriptor
-          SCRIPTOR_DESKTOP_BIN: squashfs-root/bin/scriptor-desktop
+          MNESIE_BIN: squashfs-root/bin/mnesie
+          MNESIE_DESKTOP_BIN: squashfs-root/bin/mnesie-desktop
           GIO_LAUNCH_DESKTOP: ${{ github.workspace }}/squashfs-root/bin/gio-launch-desktop
           GSK_RENDERER: gl
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
       - uses: actions/upload-artifact@v4
         with:
-          name: scriptor-appimage
-          path: scriptor-x86_64.AppImage
+          name: mnesie-appimage
+          path: mnesie-x86_64.AppImage
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -96,17 +96,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: scriptor-appimage
+          name: mnesie-appimage
       - run: |
           sudo apt-get update
           sudo apt-get install --yes xvfb xdotool imagemagick fuse3
-      - run: chmod +x scriptor-x86_64.AppImage
-      - run: packaging/appimage/test.sh scriptor-x86_64.AppImage
+      - run: chmod +x mnesie-x86_64.AppImage
+      - run: packaging/appimage/test.sh mnesie-x86_64.AppImage
         env:
-          SCRIPTOR_TEST_WEB: 1
+          MNESIE_TEST_WEB: 1
           # 488 Mo : seulement avant une version, ou à la demande.
-          SCRIPTOR_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
-          SCRIPTOR_SHOTS: target/appimage
+          MNESIE_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+          MNESIE_SHOTS: target/appimage
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -122,17 +122,17 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
-      - run: android/build.sh target/android/scriptor-unsigned.apk
+      - run: android/build.sh target/android/mnesie-unsigned.apk
       - name: Signer une version de test avec une clé jetable
         run: |
           android/build.sh target/android/test.apk --debug
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass scriptor -alias test -keyalg EC -dname CN=test
-          echo scriptor > "$RUNNER_TEMP/test.pass"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass mnesie -alias test -keyalg EC -dname CN=test
+          echo mnesie > "$RUNNER_TEMP/test.pass"
           android/sign.sh "$RUNNER_TEMP/test.jks" "$RUNNER_TEMP/test.pass" target/android/test.apk target/android/test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: scriptor-android
-          path: target/android/scriptor-unsigned.apk
+          name: mnesie-android
+          path: target/android/mnesie-unsigned.apk
           if-no-files-found: error
       - run: npm install --prefix "$RUNNER_TEMP/tests" playwright@1.56.1
         env:
@@ -194,29 +194,29 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f relay/Dockerfile -t scriptor-relay .
+      - run: docker build -f relay/Dockerfile -t mnesie-relay .
       - name: Inscrire un PC sur l'image, avec les réglages de relay/host
         working-directory: relay/host
         run: |
-          docker tag scriptor-relay ghcr.io/benja971/scriptor-relay:latest
+          docker tag mnesie-relay ghcr.io/benja971/mnesie-relay:latest
           printf 'RELAY_DOMAIN=localhost\nSIGNUP_CODE=0123456789abcdef\n' > .env
           # Le port 443 de la machine de CI est parfois déjà pris.
           printf 'services:\n  caddy:\n    ports: !override ["18080:80", "18443:443"]\n' > compose.override.yaml
           docker compose pull --quiet caddy
           docker compose up -d --wait --no-build --pull never || { sudo ss -ltnp; exit 1; }
           curl="curl -sS --fail --insecure --retry 10 --retry-all-errors --connect-to localhost:443:localhost:18443"
-          $curl https://localhost/ | grep '<title>Scriptor</title>'
+          $curl https://localhost/ | grep '<title>Mnésie</title>'
           $curl https://localhost/v1/accounts -H 'Content-Type: application/json' \
             -H "Authorization: Bearer $(openssl rand -hex 32)" -d '{"code":"0123456789abcdef"}'
-          docker compose exec -T relay scriptor-relay accounts | grep '"devices":0'
+          docker compose exec -T relay mnesie-relay accounts | grep '"devices":0'
           docker compose down -v
       - name: Publier l'image de cette architecture
         if: startsWith(github.ref, 'refs/tags/v')
         env:
-          IMAGE: ghcr.io/benja971/scriptor-relay:${{ github.ref_name }}-${{ matrix.arch }}
+          IMAGE: ghcr.io/benja971/mnesie-relay:${{ github.ref_name }}-${{ matrix.arch }}
         run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag scriptor-relay "$IMAGE"
+          docker tag mnesie-relay "$IMAGE"
           docker push "$IMAGE"
 
   relay-release:
@@ -226,7 +226,7 @@ jobs:
     permissions:
       packages: write
     env:
-      IMAGE: ghcr.io/benja971/scriptor-relay
+      IMAGE: ghcr.io/benja971/mnesie-relay
     steps:
       - run: |
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -248,13 +248,13 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          pattern: scriptor-a*
+          pattern: mnesie-a*
           path: artifacts
           merge-multiple: true
       # Le site vitrine pointe vers ces noms dans la dernière version : ils ne changent pas.
       - run: |
           mkdir release
-          mv artifacts/scriptor-x86_64.AppImage release/
+          mv artifacts/mnesie-x86_64.AppImage release/
       - name: Signer l'APK
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -268,9 +268,14 @@ jobs:
           printf %s "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.p12"
           printf '%s\n' "$PASSWORD" > "$RUNNER_TEMP/android.pass"
           android/sign.sh "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass" \
-            artifacts/scriptor-unsigned.apk release/scriptor.apk
+            artifacts/mnesie-unsigned.apk release/mnesie.apk
           rm "$RUNNER_TEMP/android.p12" "$RUNNER_TEMP/android.pass"
-      - run: sha256sum scriptor* > SHA256SUMS
+      # Le site en ligne et les liens déjà partagés demandent encore ces noms. À retirer après la v0.7.0.
+      - run: |
+          cp mnesie-x86_64.AppImage scriptor-x86_64.AppImage
+          if [ -e mnesie.apk ]; then cp mnesie.apk scriptor.apk; fi
+        working-directory: release
+      - run: sha256sum mnesie* scriptor* > SHA256SUMS
         working-directory: release
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'

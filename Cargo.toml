@@ -1,10 +1,10 @@
 [package]
-name = "scriptor"
+name = "mnesie"
 version = "0.6.0"
 edition = "2024"
 license = "MIT"
 description = "Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens"
-repository = "https://github.com/benja971/scriptor"
+repository = "https://github.com/benja971/mnesie"
 
 [dependencies]
 aes-gcm = "0.11.1"

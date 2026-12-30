@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.niddam.scriptor">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.niddam.mnesie">
   <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -9,9 +9,9 @@
 
   <!-- La copie des fiches et la clé ne vont pas dans une sauvegarde Google. -->
   <application
-      android:label="Scriptor"
+      android:label="Mnésie"
       android:icon="@mipmap/ic_launcher"
-      android:theme="@style/Scriptor"
+      android:theme="@style/Mnesie"
       android:allowBackup="false"
       android:dataExtractionRules="@xml/data_extraction_rules"
       android:networkSecurityConfig="@xml/network_security_config"

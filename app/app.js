@@ -116,7 +116,7 @@ const sendSummary = () =>
 
 const laptopStatus = () => {
   const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
-  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Scriptor est arrêté';
+  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Mnésie est arrêtée';
   if (revoked) return `${DEVICE.This} n'est plus appairé`;
   if (receiving) return `Réception : ${plural(entries.length, 'fiche')}`;
   const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
@@ -298,7 +298,7 @@ const side = (screen) => {
       'div',
       { class: 'brand' },
       h('img', { src: '/icons/icon.svg', alt: '' }),
-      h('span', { class: 'grow' }, 'Scriptor'),
+      h('span', { class: 'grow' }, 'Mnésie'),
       h('a', { class: 'round', href: '#/envois/ajouter', 'aria-label': 'Ajouter un lien', title: 'Ajouter un lien' }, icon('plus', 14)),
     ),
     h('button', { class: 'nav', type: 'button', onclick: openFinder }, icon('search'), h('span', { class: 'grow' }, 'Rechercher'), keys('Ctrl K')),
@@ -343,7 +343,7 @@ const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
   if (kind === 'laptop') {
-    return empty('Rien pour le moment', 'Colle un premier lien, Scriptor en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
+    return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('a', { class: 'pill primary', href: '#/envois/ajouter' }, 'Ajouter un lien'));
   }
   if (source.state.receiving) return empty('Réception en cours', 'Les fiches arrivent de ton PC.');
   return empty(
@@ -842,7 +842,7 @@ const finder = () => {
         h(
           'div',
           { class: 'box' },
-          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Scriptor'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
+          h('div', { class: 'ask' }, icon('search', 17), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
           count,
           results,
         ),
@@ -916,7 +916,7 @@ const openFinder = () => {
 
 // La recherche seule, dans la petite fenêtre qu'un raccourci du bureau ouvre. Sans cette
 // fenêtre, dans un navigateur, elle reste une page.
-const smallWindow = () => globalThis.webkit?.messageHandlers?.scriptor;
+const smallWindow = () => globalThis.webkit?.messageHandlers?.mnesie;
 const aloneFinder = () => {
   const goTo = (address) => (smallWindow() ? smallWindow().postMessage(address) : (location.hash = address));
   const leave = () => {
@@ -984,7 +984,7 @@ const CAPTURE_FAILURES = {
 // Le PC envoie déjà une phrase en français quand il connaît la cause.
 const failureText = ({ error }) => {
   const message = error?.message ?? '';
-  if (/^(Ce|Cet|Cette|Le|La|Les|Scriptor) .+\.$/.test(message)) return message;
+  if (/^(Ce|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
   if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
   if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
   if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
@@ -1135,8 +1135,8 @@ const shareSheet = (id) => {
   const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "La fiche sera prête dès que ton PC l'aura faite.";
   return h(
     'section',
-    { class: 'sheet', 'aria-label': 'Partage vers Scriptor' },
-    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Scriptor'), h('p', {}, later))),
+    { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
+    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Mnésie'), h('p', {}, later))),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
@@ -1177,9 +1177,9 @@ const pairScreen = () => {
     'Scanner le QR code',
   );
   const connect = (input) => {
-    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Scriptor.";
+    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Mnésie.";
   };
-  const command = `scriptor device pair ${DEVICE.name}`;
+  const command = `mnesie device pair ${DEVICE.name}`;
   const copy = h(
     'button',
     {
@@ -1203,7 +1203,7 @@ const pairScreen = () => {
     h(
       'ol',
       {},
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Scriptor est installé, lance cette commande.' : 'Sur ton PC, lance cette commande.'), h('div', { class: 'command' }, h('code', {}, command), DEVICE.isBrowser && copy)),
+      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Sur le PC où Mnésie est installée, lance cette commande.' : 'Sur ton PC, lance cette commande.'), h('div', { class: 'command' }, h('code', {}, command), DEVICE.isBrowser && copy)),
       h('li', {}, h('p', {}, DEVICE.isBrowser ? "Colle ici le lien qu'elle affiche." : "Scanne le QR code qu'elle affiche."), !DEVICE.isBrowser && [camera, start], link, output),
     ),
     DEVICE.isBrowser && h('p', { class: 'aside' }, 'Tu es sur ce PC ? ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche sans connexion, et lit les vidéos.'),
@@ -1221,7 +1221,7 @@ const SCREENS = {
   envois: sends,
   appairer: pairScreen,
   partage: shareSheet,
-  'partage-lecture': () => empty('Lecture du fichier…', 'Scriptor le copie sur ce téléphone.'),
+  'partage-lecture': () => empty('Lecture du fichier…', 'Mnésie le copie sur ce téléphone.'),
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
 const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
@@ -1542,7 +1542,7 @@ const followAndroidBars = () => {
     document.documentElement.style.setProperty('--top', `${top}px`);
     document.documentElement.style.setProperty('--bottom', `${bottom}px`);
   };
-  window.addEventListener('scriptor-insets', apply);
+  window.addEventListener('mnesie-insets', apply);
   apply();
 };
 
@@ -1578,7 +1578,7 @@ const start = async () => {
   render();
   await source.start(update);
   if (android) {
-    window.addEventListener('scriptor-share', openShares);
+    window.addEventListener('mnesie-share', openShares);
     await openShares();
   }
 };

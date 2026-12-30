@@ -4,7 +4,7 @@
 
 accepted
 
-Le Provider intégré `scriptor-remote-derive` décrit une Capture avec un modèle distant qui lit les images. Il exige la Policy `remote-derive@1`, seule à laisser sortir le contenu d'une Capture. `safe-local@1` et `safe-web@1` gardent leur sens et refusent ce Provider. L'adresse de l'API, le modèle et le fichier de clé viennent de la section `[remote_derive]` de `config.toml`. Sans cette section, aucun envoi n'est possible.
+Le Provider intégré `mnesie-remote-derive` décrit une Capture avec un modèle distant qui lit les images. Il exige la Policy `remote-derive@1`, seule à laisser sortir le contenu d'une Capture. `safe-local@1` et `safe-web@1` gardent leur sens et refusent ce Provider. L'adresse de l'API, le modèle et le fichier de clé viennent de la section `[remote_derive]` de `config.toml`. Sans cette section, aucun envoi n'est possible.
 
 ## Considered Options
 

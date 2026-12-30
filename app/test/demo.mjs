@@ -79,7 +79,7 @@ const snapshot = {
 const policy = { id: 'safe-web', version: 1, sha256: '0'.repeat(64), snapshot };
 
 export const writeLibrary = (dataHome, images, reels = REELS) => {
-  const root = join(dataHome, 'scriptor', 'v2');
+  const root = join(dataHome, 'mnesie', 'v2');
   const now = Math.floor(Date.now() / 1000);
   mkdirSync(join(root, 'jobs'), { recursive: true });
   for (const reel of reels) {
@@ -139,7 +139,7 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
 export const writeProfile = (dataHome, images, profile = PROFILE) => {
   const url = `https://www.instagram.com/${profile.handle}/`;
   const captureId = id('capture', profile.handle);
-  const directory = join(dataHome, 'scriptor', 'v2', 'captures', captureId);
+  const directory = join(dataHome, 'mnesie', 'v2', 'captures', captureId);
   const at = Math.floor(Date.now() / 1000) - 60;
   const link = { kind: 'url', value: url };
   const file = (path, data, artifactId, mime) => {
@@ -226,10 +226,10 @@ const writeCard = ({ reel, directory, captureId, extractions, at }) => {
 // Un lot par Envoi, comme `knowledge batch --source`.
 export const writeSends = (dataHome, worker = process.pid) => {
   const now = Math.floor(Date.now() / 1000);
-  const jobs = join(dataHome, 'scriptor', 'v2', 'jobs');
+  const jobs = join(dataHome, 'mnesie', 'v2', 'jobs');
   const base = { policy, capture_id: null, error: null };
   const batch = (name, url, ago, state, item) => {
-    const job = { ...base, job_id: id('job', name), state, source: 'knowledge-batch', operation: { kind: 'knowledge_batch', sources: [url], derive_policy: base.policy, provider: 'scriptor-remote-derive' }, created_at: now - ago, updated_at: now - ago, worker_pid: item || state !== 'running' ? null : worker, batch_items: item ? [{ source: url, capture_job_id: null, capture_id: null, derive_job_id: null, derive_id: null, reference: null, error: null, ...item }] : [] };
+    const job = { ...base, job_id: id('job', name), state, source: 'knowledge-batch', operation: { kind: 'knowledge_batch', sources: [url], derive_policy: base.policy, provider: 'mnesie-remote-derive' }, created_at: now - ago, updated_at: now - ago, worker_pid: item || state !== 'running' ? null : worker, batch_items: item ? [{ source: url, capture_job_id: null, capture_id: null, derive_job_id: null, derive_id: null, reference: null, error: null, ...item }] : [] };
     writeFileSync(join(jobs, `${job.job_id}.json`), JSON.stringify(job));
     return job;
   };

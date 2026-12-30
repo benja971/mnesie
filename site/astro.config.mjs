@@ -1,7 +1,7 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://scriptor.benjamin-niddam.dev',
+  site: 'https://mnesie.benjamin-niddam.dev',
   build: { format: 'file' },
   devToolbar: { enabled: false },
   // La police et la recherche viennent de l'app, à côté de ce dossier.

@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;

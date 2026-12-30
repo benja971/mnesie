@@ -1,4 +1,4 @@
-package dev.niddam.scriptor;
+package dev.niddam.mnesie;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /** Le relais appairé : son adresse, et le jeton qui permet d'y déposer un message. */
 final class Relay {
   /** Origine de l'app avant l'appairage. Le nom réservé `.invalid` n'existe sur aucun réseau. */
-  static final String UNPAIRED = "https://scriptor.invalid";
+  static final String UNPAIRED = "https://mnesie.invalid";
 
   private static final Pattern PAIRING =
       Pattern.compile("pair=v1\\.[A-Za-z0-9-]{1,64}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}");

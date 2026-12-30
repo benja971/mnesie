@@ -6,7 +6,7 @@ accepted
 
 Quand un lot confie ses Fiches au modèle distant, il publie d'abord une Fiche locale (légende, transcription, texte lu), puis demande la description. La Source est cherchable tout de suite, et le reste si le modèle ne répond pas. Une Fiche décrite, reconnue à son Énoncé `description-resume`, passe toujours devant une Fiche locale du même État observé, même plus récente.
 
-Après un échec ou un arrêt du PC, `scriptor sync` et `scriptor serve` redemandent la description seule, sans nouvelle Capture : après 1 min, 10 min, 1 h, 6 h, puis trois fois 24 h. Ensuite la Fiche locale reste, et un nouveau partage redonne toutes les tentatives.
+Après un échec ou un arrêt du PC, `mnesie sync` et `mnesie serve` redemandent la description seule, sans nouvelle Capture : après 1 min, 10 min, 1 h, 6 h, puis trois fois 24 h. Ensuite la Fiche locale reste, et un nouveau partage redonne toutes les tentatives.
 
 ## Considered Options
 

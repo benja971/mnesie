@@ -199,6 +199,6 @@ mod tests {
     #[test]
     fn directory_size_ignores_an_entry_that_disappeared() {
         assert_eq!(size_with_a_missing_entry().ok(), Some(5));
-        assert!(directory_size(Path::new("/nonexistent/scriptor")).is_err());
+        assert!(directory_size(Path::new("/nonexistent/mnesie")).is_err());
     }
 }

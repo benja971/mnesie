@@ -11,7 +11,7 @@ import { startRelay } from './relay.mjs';
 
 const { _android, chromium } = createRequire(import.meta.url)('playwright');
 const [apk, screenshots] = process.argv.slice(2);
-const APP = 'dev.niddam.scriptor';
+const APP = 'dev.niddam.mnesie';
 const ACTIVITY = `${APP}/.MainActivity`;
 const LINK = 'https://www.instagram.com/reel/NATIF/';
 
@@ -29,11 +29,11 @@ const until = async (what, check) => {
   }
   throw new Error(`Toujours pas : ${what}`);
 };
-const isInFront = () => /topResumedActivity=.*dev\.niddam\.scriptor/.test(shell('dumpsys activity activities'));
+const isInFront = () => /topResumedActivity=.*dev\.niddam\.mnesie/.test(shell('dumpsys activity activities'));
 // Arrêt brutal, comme quand Android manque de mémoire. `am force-stop` annulerait les envois.
 const kill = async () => {
   shell(`run-as ${APP} kill -9 $(pidof ${APP})`);
-  await until('Scriptor est fermé', () => !shell(`pidof ${APP} || true`).trim());
+  await until('Mnésie est fermée', () => !shell(`pidof ${APP} || true`).trim());
 };
 // Une image chargée n'est pas forcément peinte : seule la capture de l'écran le prouve.
 const paintedThumbnails = async (page) => {
@@ -114,7 +114,7 @@ const relay = await startRelay();
 adb('reverse', `tcp:${new URL(relay.origin).port}`, `tcp:${new URL(relay.origin).port}`);
 adb('install', '-r', apk);
 shell('settings put secure show_ime_with_hard_keyboard 1');
-// Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Scriptor.
+// Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Mnésie.
 shell('settings put global hide_error_dialogs 1');
 let device;
 // Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
@@ -128,8 +128,8 @@ const openPage = async () => {
 };
 
 try {
-  step('Scriptor est proposé pour un partage de texte');
-  assert.match(shell('cmd package query-activities --brief -a android.intent.action.SEND -t text/plain'), /dev\.niddam\.scriptor/);
+  step('Mnésie est proposée pour un partage de texte');
+  assert.match(shell('cmd package query-activities --brief -a android.intent.action.SEND -t text/plain'), /dev\.niddam\.mnesie/);
 
   step('la caméra du scan démarre, puis le lien collé relie le téléphone');
   shell(`pm grant ${APP} android.permission.CAMERA`);
@@ -175,7 +175,7 @@ try {
   // Chrome ouvre encore son écran d'accueil et repasserait devant.
   shell('am force-stop com.android.chrome');
   shell(`am start -W -n ${ACTIVITY}`);
-  await until('Scriptor est revenu devant', isInFront);
+  await until('Mnésie est revenue devant', isInFront);
   await page.waitForFunction(() => document.hasFocus());
   shell('input keyevent BACK');
   await page.locator('.row').first().waitFor();
@@ -233,9 +233,9 @@ try {
     await pause(700);
   }
   assert.ok(!isInFront(), "l'app est passée derrière");
-  assert.doesNotMatch(await page.evaluate(() => location.href), /scriptor\.invalid|chrome-error/);
+  assert.doesNotMatch(await page.evaluate(() => location.href), /mnesie\.invalid|chrome-error/);
   shell(`am start -W -n ${ACTIVITY}`);
-  await until('Scriptor est revenu devant', isInFront);
+  await until('Mnésie est revenue devant', isInFront);
   await page.locator('.tabs').waitFor();
 
   step('sans relais, un partage est gardé et rend la main');
@@ -243,7 +243,7 @@ try {
   shell('input keyevent HOME');
   await until("l'accueil est devant", () => !isInFront());
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK} -n ${ACTIVITY}`);
-  await page.getByText('Envoyé à Scriptor').waitFor();
+  await page.getByText('Envoyé à Mnésie').waitFor();
   await screenshot('4-partage');
   const height = await page.evaluate(() => innerHeight);
   await tap(page.getByRole('textbox'));
@@ -252,7 +252,7 @@ try {
   await screenshot('5-clavier');
   await page.getByRole('textbox').fill('Pour ma page de tarifs');
   await page.getByRole('button', { name: 'Terminé' }).click();
-  await until('Scriptor passe derrière', () => !isInFront());
+  await until('Mnésie passe derrière', () => !isInFront());
 
   step('Android envoie le partage et sa note, app fermée');
   await kill();

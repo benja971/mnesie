@@ -6,7 +6,7 @@
 
 ## Problem Statement
 
-Scriptor sait désormais publier une Fiche de connaissance sourcée avec des
+Mnésie sait désormais publier une Fiche de connaissance sourcée avec des
 Énoncés attribués, mais l'Index de recherche existant répond à une question
 technique : dans quels Artefacts un texte apparaît-il ? Il mélange Preuves,
 OCR, Frames, captions, transcriptions et Dérivés. Un Agent qui cherche une
@@ -22,7 +22,7 @@ l'immuabilité du Référentiel.
 
 ## Solution
 
-Scriptor ajoute la capacité `knowledge search`. Elle recherche dans une
+Mnésie ajoute la capacité `knowledge search`. Elle recherche dans une
 projection locale dédiée des Énoncés attribués issus des Fiches
 `knowledge-card` actives. Un Résultat de connaissance expose l'Énoncé entier,
 son type, une Référence vers sa Fiche et un résumé minimal de sa Source. La
@@ -68,7 +68,7 @@ chacune, sans prétendre répondre à la question de l'utilisateur.
 27. En tant qu'utilisateur local-first, je veux que la Recherche de connaissance n'effectue aucun appel réseau ni appel à un Provider, afin que la consultation de connaissances n'engage aucun coût ou traitement implicite.
 28. En tant qu'Agent, je veux recevoir une erreur structurée lorsque la projection de recherche est absente ou dégradée, afin de ne pas prendre un sous-ensemble silencieux pour une réponse exhaustive.
 29. En tant qu'utilisateur, je veux pouvoir reconstruire la projection de recherche depuis les Captures et Dérivés publiés, afin que l'Index reste reconstructible et ne possède jamais mes connaissances.
-30. En tant qu'utilisateur, je veux que la recherche reste utilisable par un harness d'IA, afin que celui-ci puisse sélectionner des informations, répondre avec elles et rechercher de nouveau si nécessaire sans que Scriptor génère lui-même une réponse.
+30. En tant qu'utilisateur, je veux que la recherche reste utilisable par un harness d'IA, afin que celui-ci puisse sélectionner des informations, répondre avec elles et rechercher de nouveau si nécessaire sans que Mnésie génère lui-même une réponse.
 
 ## Implementation Decisions
 
@@ -95,7 +95,7 @@ chacune, sans prétendre répondre à la question de l'utilisateur.
 - Les tests réutilisent le prior art des tests CLI de Capture, Dérivé, index, curseurs et lecture bornée. Les doubles du Provider local permettent de publier des Fiches déterministes contenant les cinq types d'Énoncé, des Ancrages et des États observés contrôlés.
 - Un test vérifie qu'une recherche ne retourne que des Énoncés de Fiches `knowledge-card` actives, jamais les captions, OCR, Frames, transcriptions ou autres Artefacts que `capture search` peut encore retrouver.
 - Un test vérifie qu'un Résultat contient le texte entier, son type, sa Référence de Fiche, son identifiant dans cette Fiche et un Locator de Source, sans Ancrages complets, puis que la lecture de la Fiche fournit ces détails.
-- Des tests vérifient que les cinq types, dont Incertitude, sont recherchables et que leur type visible empêche de les confondre avec une vérité externe validée par Scriptor.
+- Des tests vérifient que les cinq types, dont Incertitude, sont recherchables et que leur type visible empêche de les confondre avec une vérité externe validée par Mnésie.
 - Des tests vérifient les mots répartis sur plusieurs Énoncés, le seuil de la moitié des mots, les variantes de mots, les mots vides, la normalisation de casse et d'accents et la segmentation par ponctuation.
 - Des tests vérifient que les Termes de recherche d'une Fiche la rendent retrouvable sans être retournés comme Résultat.
 - Des tests vérifient qu'une Requête vide ou sans token est rejetée, tandis qu'une Requête valide sans correspondance retourne une page vide.

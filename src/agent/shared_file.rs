@@ -58,9 +58,7 @@ impl SharedFile {
     /// Raison de refuser ce fichier sans attendre son contenu.
     pub(super) fn refusal(&self) -> Option<&'static str> {
         if self.extension().is_none() {
-            return Some(
-                "Scriptor garde les liens, les PDF et les textes, pas ce type de fichier.",
-            );
+            return Some("Mnésie garde les liens, les PDF et les textes, pas ce type de fichier.");
         }
         if self.size == 0 || self.parts == 0 {
             return Some("Ce fichier est vide.");

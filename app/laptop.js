@@ -1,4 +1,4 @@
-// Source de données du PC : le serveur local `scriptor serve`.
+// Source de données du PC : le serveur local `mnesie serve`.
 const LIBRARY_DELAY = 60_000;
 const ACTIVE = new Set(['queued', 'capturing', 'describing']);
 
@@ -6,7 +6,7 @@ const request = async (path, options) => {
   const response = await fetch(path, options);
   if (response.ok) return response;
   const body = await response.json().catch(() => null);
-  throw new Error(body?.error?.message ?? `Scriptor a répondu ${response.status}`);
+  throw new Error(body?.error?.message ?? `Mnésie a répondu ${response.status}`);
 };
 
 const write = (method, path, body) =>

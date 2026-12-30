@@ -196,7 +196,7 @@ fn read_page(html: &str, username: &str) -> Result<Value> {
     if profile.get("is_private").and_then(Value::as_bool) == Some(true) {
         return Err(coded_error(
             AgentErrorCode::ProfilePrivate,
-            "Ce compte est privé : Scriptor ne lit que les profils publics.",
+            "Ce compte est privé : Mnésie ne lit que les profils publics.",
         ));
     }
     let timeline = found
@@ -300,7 +300,7 @@ pub(super) fn acquire(
         version: "1".to_string(),
         parameters: json!({"anonymous_get": true, "page": "profile", "max_posts": MAX_POSTS}),
         dependencies: vec![ProviderDependency {
-            name: "scriptor-binary-acquirer".to_string(),
+            name: "mnesie-binary-acquirer".to_string(),
             version: "1".to_string(),
         }],
     };

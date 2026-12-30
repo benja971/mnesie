@@ -3,7 +3,7 @@ import Page from '../layouts/Page.astro';
 import Terminal from '../components/Terminal.astro';
 import { RELAY, REPO, WEB_APP, findDownloads } from '../data/links.js';
 
-const [linux, android] = await findDownloads(['scriptor-x86_64.AppImage', 'scriptor.apk']);
+const [linux, android] = await findDownloads(['mnesie-x86_64.AppImage', 'mnesie.apk']);
 const detail = (...parts) => parts.filter(Boolean).join(' · ');
 // Un motif qui ressemble à un QR code, sans en être un : rien à scanner sur une image.
 const QR = Array.from({ length: 21 * 21 }, (_, at) => {
@@ -12,7 +12,7 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
   return !corner && (x * 7 + y * 13 + x * y * 5 + ((x ^ y) * 3)) % 7 < 3 ? `M${x} ${y}h1v1h-1z` : '';
 }).join('');
 ---
-<Page title="Télécharger · Scriptor" description="Installer Scriptor sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
+<Page title="Télécharger · Mnésie" description="Installer Mnésie sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
   <section class="get">
     <div class="offer">
       <h1>Installe‑le sur ton PC. Emporte‑le partout.</h1>
@@ -22,12 +22,12 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
         <small>{linux ? detail('AppImage', linux.weight, 'PC x86-64') : 'Le fichier à télécharger arrive bientôt.'}</small>
       </div>
       <div data-device="android" hidden>
-        <p>L’app se relie à Scriptor sur ton PC. Commence par lui : sans PC, elle reste vide.</p>
+        <p>L’app se relie à Mnésie sur ton PC. Commence par lui : sans PC, elle reste vide.</p>
         {android ? <a class="button main" href={android.url}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" /></svg>Télécharger pour Android</a> : <span class="soon">APK bientôt disponible</span>}
         <small>{detail('APK', android?.weight, 'Android 13 ou plus')}</small>
       </div>
       <div data-device="autre" hidden>
-        <p>Scriptor s’installe sur un PC sous Linux. Ici, tu pourras ouvrir l’app web une fois ce PC en place.</p>
+        <p>Mnésie s’installe sur un PC sous Linux. Ici, tu pourras ouvrir l’app web une fois ce PC en place.</p>
         <a class="button main" href={WEB_APP}>Ouvrir l’app web</a>
         <small>À relier à ton PC</small>
       </div>
@@ -44,24 +44,24 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
     <section class="part" id="pc">
       <div class="say">
         <h2>Sur ton PC</h2>
-        <p>Deux lignes, dans le dossier du téléchargement. Scriptor apparaît ensuite parmi tes applications.</p>
+        <p>Deux lignes, dans le dossier du téléchargement. Mnésie apparaît ensuite parmi tes applications.</p>
         <ul class="chips"><li>Ubuntu</li><li>Debian</li><li>Fedora</li><li>Arch</li></ul>
         <div class="acts">
           {linux && <a class="button" href={linux.url}>AppImage</a>}
           <a class="button" href={`${REPO}#nix`}>Avec Nix</a>
         </div>
       </div>
-      <Terminal lines={['chmod +x scriptor-x86_64.AppImage', './scriptor-x86_64.AppImage --install']} />
+      <Terminal lines={['chmod +x mnesie-x86_64.AppImage', './mnesie-x86_64.AppImage --install']} />
     </section>
 
     <section class="part" id="android">
       <div class="say">
         <h2>Sur ton téléphone</h2>
-        <p>Le PC affiche un QR code. Scanne‑le dans l’app, laisse tourner la dernière ligne : tes fiches arrivent, et Scriptor rejoint le menu Partager.</p>
+        <p>Le PC affiche un QR code. Scanne‑le dans l’app, laisse tourner la dernière ligne : tes fiches arrivent, et Mnésie rejoint le menu Partager.</p>
         {android ? <a class="button" href={android.url}>APK pour Android</a> : <span class="soon">APK bientôt disponible</span>}
       </div>
       <div class="pairing">
-        <Terminal lines={[...(RELAY.open ? ['scriptor relay join'] : []), 'scriptor device pair telephone', 'scriptor sync']} />
+        <Terminal lines={[...(RELAY.open ? ['mnesie relay join'] : []), 'mnesie device pair telephone', 'mnesie sync']} />
         <div class="scan" aria-hidden="true">
           <svg viewBox="-2 -2 25 25"><path d={QR} />{[[0, 0], [14, 0], [0, 14]].map(([x, y]) => <path fill-rule="evenodd" d={`M${x} ${y}h7v7h-7zm1 1v5h5v-5zm1 1h3v3h-3z`} />)}</svg>
           <div class="handset"><i></i></div>
@@ -85,17 +85,17 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
         <p>Un modèle de 669 Mo écrit ce qui se dit. Tout se passe sur ton PC, en 25 langues d’Europe.</p>
       </div>
       <div class="voice" aria-hidden="true">{Array.from({ length: 44 }, (_, at) => <i style={`--h:${(18 + 78 * Math.abs(Math.sin(at * 0.7) * Math.cos(at * 0.23))).toFixed(0)}%;--d:${(at % 9) * -0.17}s`} />)}</div>
-      <Terminal lines={['scriptor --download-model']} />
+      <Terminal lines={['mnesie --download-model']} />
     </section>
   </div>
 
   <section class="trouble">
     <h2>Si ça coince</h2>
     <div>
-      <details><summary>Scriptor ne se lance pas</summary><p>Il manque sans doute FUSE. Installe le paquet <code>fuse3</code> de ta distribution, ou ajoute <code>--appimage-extract-and-run</code> à la commande.</p></details>
-      <details><summary>Le téléphone ne reçoit rien</summary><p>Vérifie que <code>scriptor sync</code> tourne sur le PC : c’est lui qui envoie les fiches. Les partages faits pendant que le PC est éteint attendent son retour.</p></details>
+      <details><summary>Mnésie ne se lance pas</summary><p>Il manque sans doute FUSE. Installe le paquet <code>fuse3</code> de ta distribution, ou ajoute <code>--appimage-extract-and-run</code> à la commande.</p></details>
+      <details><summary>Le téléphone ne reçoit rien</summary><p>Vérifie que <code>mnesie sync</code> tourne sur le PC : c’est lui qui envoie les fiches. Les partages faits pendant que le PC est éteint attendent son retour.</p></details>
       <details><summary>Comment mettre à jour ?</summary><p>Télécharge le nouveau fichier et relance-le avec <code>--install</code>. Ta bibliothèque ne bouge pas.</p></details>
-      <details><summary>Et sous Windows, Mac ou iPhone ?</summary><p>Scriptor n’y existe pas. Avec un PC sous Linux déjà en place, l’app web s’ouvre dans leur navigateur.</p></details>
+      <details><summary>Et sous Windows, Mac ou iPhone ?</summary><p>Mnésie n’y existe pas. Avec un PC sous Linux déjà en place, l’app web s’ouvre dans leur navigateur.</p></details>
     </div>
   </section>
   <script>

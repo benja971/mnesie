@@ -355,7 +355,7 @@ struct Sync {
 /// Dates de modification de ce que les téléphones doivent recevoir.
 type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 
-/// `None` si `scriptor sync` tourne déjà.
+/// `None` si `mnesie sync` tourne déjà.
 pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
     let lock = File::create(directory.join("sync.lock")).context("opening the sync lock")?;
     Ok(lock.try_lock_exclusive().is_ok().then_some(lock))
@@ -363,7 +363,7 @@ pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
 
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
-    let _lock = lock(&directory)?.context("another scriptor sync is already running")?;
+    let _lock = lock(&directory)?.context("another mnesie sync is already running")?;
     let shares_path = directory.join("shares.json");
     let mut sync = Sync {
         client: Client::connect()?,

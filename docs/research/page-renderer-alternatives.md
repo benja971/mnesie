@@ -25,7 +25,7 @@ par besoin :
 
 La recommandation concrète est de faire du renderer Playwright un adapter qui
 peut lancer **Firefox** ou **WebKit**, et de n'introduire Lightpanda qu'après
-un benchmark et des fixtures Scriptor. Chromium reste le repli pragmatique
+un benchmark et des fixtures Mnésie. Chromium reste le repli pragmatique
 pour les pages que Lightpanda ou un autre moteur ne restitue pas correctement.
 Ce n'est pas une préférence de marque : Lightpanda ne produit délibérément pas
 de pixels réels, ce qui l'empêche de satisfaire seul le contrat actuel de
@@ -39,7 +39,7 @@ Capture.
 | WebKit + Playwright | oui, vrai moteur WebKit | API Playwright, pas CDP public équivalent | mêmes APIs Playwright : réseau observé et téléchargements | screenshots Playwright | paquet WebKit Playwright distinct et WebKitGTK dans nixpkgs ; support Linux existe mais les codecs varient selon OS | LGPL-2.1-or-later pour WebKit. Aucun chiffre comparable de RAM/CPU retenu ; le binaire Playwright est téléchargé par défaut depuis le CDN Microsoft, donc le verrouiller/packager avec Nix |
 | Lightpanda | oui, V8 + DOM/Web APIs natifs, mais couverture Web API partielle | CDP, WebDriver BiDi, `playwright.chromium.connectOverCDP` | couche réseau, cookies et sous-ressources ; vérifier les événements/téléchargements sur fixtures, pas de promesse générale trouvée | **non** : `Page.captureScreenshot` renvoie un placeholder | nightly Linux glibc, build Zig/Rust avec `flake.nix` officiel ; absent du nixpkgs évalué le 12/09/2026 | AGPL-3.0-only. Une télémétrie anonyme est activée par défaut et doit être désactivée. Les allégations mémoire/CPU du projet doivent être reproduites localement, pas prises comme SLO |
 | WebKitGTK direct | oui | API GObject/C, non CDP/Playwright | requêtes, réponse et ressources accessibles par API WebKit, mais orchestration à écrire | `get_snapshot` fournit un snapshot | `webkitgtk_4_1` et `webkitgtk_6_0` existent dans nixpkgs | LGPL-2.1-or-later. La surface GTK rend cet adapter plus coûteux et fragile en headless |
-| Servo | moteur, DOM et rendu en évolution | pas de contrat CDP/WebDriver stable documenté pour Scriptor | pas de client d'automatisation prêt à employer trouvé dans les sources officielles | son shell rend, mais pas de contrat de screenshot automatisé retenu | Linux 64-bit annoncé et paquet nixpkgs `servo` | MPL-2.0. Prototype selon son README, pas de mesures officielles comparables retenues |
+| Servo | moteur, DOM et rendu en évolution | pas de contrat CDP/WebDriver stable documenté pour Mnésie | pas de client d'automatisation prêt à employer trouvé dans les sources officielles | son shell rend, mais pas de contrat de screenshot automatisé retenu | Linux 64-bit annoncé et paquet nixpkgs `servo` | MPL-2.0. Prototype selon son README, pas de mesures officielles comparables retenues |
 | PhantomJS | ancien WebKit, DOM/JS et capture à l'époque | API PhantomJS seulement | HAR/network annoncés historiquement | oui historiquement | développement suspendu | BSD-3-Clause, à exclure pour dette de sécurité et compatibilité web moderne |
 
 ## Constats sourcés
@@ -111,7 +111,7 @@ déclare un réseau, V8, DOM et Web APIs, une exposition CDP/BiDi, et une
 connexion Playwright via CDP
 ([architecture](https://lightpanda.io/docs/core-concepts/architecture-overview),
 [usage Playwright](https://lightpanda.io/docs/open-source/getting-started/usage)).
-Il peut donc servir aux pages où Scriptor a besoin du DOM final, de scripts et
+Il peut donc servir aux pages où Mnésie a besoin du DOM final, de scripts et
 de l'inventaire des URL de ressources, sans lancer un moteur de rendu complet.
 
 Mais l'absence de renderer est une limite structurelle, non un bug temporaire :
@@ -127,7 +127,7 @@ de téléchargement équivalents à Playwright. Le test doit couvrir : modules J
 XHR/fetch, lazy-load, iframe, vidéo/image, réponse `Content-Disposition` et
 export du DOM stabilisé. Ses comparaisons vitesse/mémoire sont publiées par le
 projet lui-même : elles motivent le benchmark, elles ne démontrent pas un gain
-sur les Sources de Scriptor.
+sur les Sources de Mnésie.
 
 Lightpanda est AGPL-3.0-only
 ([licence source](https://github.com/lightpanda-io/browser/blob/main/LICENSE))
@@ -140,7 +140,7 @@ méthode publiée, 123 MB contre 2 GB et 4,81 s contre 46,70 s pour 25 tâches
 parallèles. Il compare des processus Lightpanda à des onglets Chrome car
 Lightpanda ne sait pas ouvrir plusieurs onglets dans un processus. C'est une
 raison crédible de mesurer ce fast-path, pas une mesure transférable à des
-Captures Scriptor ([benchmark officiel](https://lightpanda.io/docs/core-concepts/benchmarks)).
+Captures Mnésie ([benchmark officiel](https://lightpanda.io/docs/core-concepts/benchmarks)).
 Les binaires nightly officiels sont liés à glibc et la liste de systèmes
 supportés ne cite pas NixOS ; le projet fournit néanmoins un `flake.nix` et
 documente `nix develop` pour compiler ([nightly](https://lightpanda.io/docs/run-locally/installation/nightly-builds),
@@ -169,7 +169,7 @@ mêmes budgets : 1 page HTML statique, SPA avec `fetch`, lazy-load fini,
 iframe, image/audio/vidéo, document en téléchargement, CSS/canvas et un cas
 échec. Pour chaque run, mesurer wall time, pic RSS, CPU-seconds, nombre et
 octets de requêtes, DOM sérialisé, inventaire des ressources, fichier téléchargé
-et screenshot hashé. Les budgets Scriptor décideront alors quel adapter utiliser
+et screenshot hashé. Les budgets Mnésie décideront alors quel adapter utiliser
 et quand basculer, sans transformer une promesse de benchmark fournisseur en
 contrat produit.
 

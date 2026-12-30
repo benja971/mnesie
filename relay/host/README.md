@@ -7,8 +7,8 @@ mène, ports 80 et 443 ouverts. Un petit serveur suffit : le relais est limité 
 1. Récupère ce dossier et règle-le :
 
    ```bash
-   git clone --depth 1 https://github.com/benja971/scriptor.git
-   cd scriptor/relay/host
+   git clone --depth 1 https://github.com/benja971/mnesie.git
+   cd mnesie/relay/host
    cp .env.example .env
    ```
 
@@ -26,9 +26,9 @@ mène, ports 80 et 443 ouverts. Un petit serveur suffit : le relais est limité 
 3. Sur ton PC :
 
    ```bash
-   scriptor relay join <ton domaine> --code <code>
-   scriptor sync                      # à laisser tourner
-   scriptor device pair telephone     # affiche le QR code à scanner
+   mnesie relay join <ton domaine> --code <code>
+   mnesie sync                      # à laisser tourner
+   mnesie device pair telephone     # affiche le QR code à scanner
    ```
 
 L'APK et l'app web suivent l'adresse du QR code : ils n'ont rien d'autre à régler.
@@ -36,8 +36,8 @@ L'APK et l'app web suivent l'adresse du QR code : ils n'ont rien d'autre à rég
 ## Ensuite
 
 - Mettre à jour : `docker compose pull && docker compose up -d`.
-- Voir les Comptes : `docker compose exec relay scriptor-relay accounts`.
-- Fermer les inscriptions : `SCRIPTOR_RELAY_SIGNUP: closed` dans `compose.yaml`, puis
+- Voir les Comptes : `docker compose exec relay mnesie-relay accounts`.
+- Fermer les inscriptions : `MNESIE_RELAY_SIGNUP: closed` dans `compose.yaml`, puis
   `docker compose up -d`. Les PC déjà inscrits continuent.
 - Tout arrêter et tout effacer : `docker compose down -v`.
 
@@ -49,4 +49,4 @@ Changer d'adresse plus tard oblige à relier de nouveau chaque appareil. Les lim
 les durées et les autres réglages sont dans [le README du relais](../README.md). Si tu
 ouvres ton relais à d'autres que tes proches, tu héberges leurs données : publie une
 page qui dit qui tu es et ce que tu gardes, et donne-la à
-`SCRIPTOR_RELAY_INFORMATION_URL`.
+`MNESIE_RELAY_INFORMATION_URL`.

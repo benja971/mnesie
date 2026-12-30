@@ -29,7 +29,7 @@ const image = new URL('/partage.png', Astro.site);
   <body>
     <a class="skip" href="#contenu">Aller au contenu</a>
     <header>
-      <a class="brand" href="/"><img src="/icon.svg" alt="" width="24" height="24" /><span>Scriptor</span></a>
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="24" height="24" /><span>Mnésie</span></a>
       <nav aria-label="Pages">
         {PAGES.map(([name, path, label]) => <a class={name} href={path} aria-current={current === name ? 'page' : undefined}>{current === name && <i />}{label}</a>)}
         <a class="github" href={REPO}>GitHub</a>
@@ -38,7 +38,7 @@ const image = new URL('/partage.png', Astro.site);
     </header>
     <main id="contenu"><slot /></main>
     <footer>
-      <span>Scriptor, un projet personnel sous licence MIT.</span>
+      <span>Mnésie, un projet personnel sous licence MIT.</span>
       <span><a href="/le-projet.html">Le projet</a><a href={WEB_APP}>App web</a><a href={REPO}>GitHub</a><a href="/mentions.html">Mentions</a>{RELAY.open && <a href="/confidentialite.html">Confidentialité</a>}<a href="mailto:contact@benjamin-niddam.dev">contact@benjamin-niddam.dev</a></span>
     </footer>
   </body>

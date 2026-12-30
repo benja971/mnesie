@@ -733,7 +733,7 @@ fn video_duration(video: &Path, sha256: &str) -> Option<f64> {
 fn cache_dir(name: &str) -> Result<PathBuf> {
     let path = dirs::cache_dir()
         .context("resolving cache directory")?
-        .join("scriptor")
+        .join("mnesie")
         .join(name);
     fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
     Ok(path)
