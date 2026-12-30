@@ -1,6 +1,7 @@
 //! Provider intégré `mnesie-remote-derive` : décrit une Capture avec un modèle
 //! distant qui lit les images, par une API de chat compatible `OpenAI`.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -31,6 +32,9 @@ pub const MAX_TOKENS: u32 = 2_500;
 /// natures ont une partie détaillée.
 const NATURES: [&str; 5] = [KEEPSAKE, "conseils", "tutoriel", "catalogue", "explication"];
 pub const KEEPSAKE: &str = "souvenir";
+/// Nature d'une Source que le modèle prend pour un souvenir malgré ses valeurs à recopier.
+const VALUES_NATURE: &str = "catalogue";
+const MIN_COPIED_VALUES: usize = 3;
 /// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
 pub const THEMES: [&str; 8] = [
     "Dashboard",
@@ -120,7 +124,11 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
     fs::create_dir(&scratch).context("creating remote Derive scratch directory")?;
     let description = describe(&config, &prompt, &images, &scratch);
     fs::remove_dir_all(&scratch).context("removing remote Derive scratch directory")?;
-    let description = description?;
+    let mut description = description?;
+    let source = prompt.strip_prefix(INSTRUCTIONS).unwrap_or(&prompt);
+    if description.nature == KEEPSAKE && has_values_to_copy(source) {
+        description.nature = VALUES_NATURE.to_string();
+    }
 
     mark_visual_coverage(&mut card.coverage, &images);
     let search_terms = description
@@ -154,6 +162,36 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
             "temperature": 0,
         }),
     )
+}
+
+/// Des codes couleur ou des cotes : la Fiche courte les perd, quelle que soit la nature que
+/// le modèle a choisie.
+fn has_values_to_copy(source: &str) -> bool {
+    let source = source.to_lowercase();
+    let words = source
+        .split(|letter: char| !letter.is_alphanumeric() && letter != '#')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>();
+    let is_number = |word: &str| !word.is_empty() && word.chars().all(|one| one.is_ascii_digit());
+    let colors = words.iter().filter_map(|word| {
+        let code = word.strip_prefix('#')?;
+        (code.len() == 6 && code.chars().all(|one| one.is_ascii_hexdigit())).then_some(code)
+    });
+    let glued = words
+        .iter()
+        .filter_map(|word| word.strip_suffix("px"))
+        .filter(|number| is_number(number));
+    let spaced = words
+        .iter()
+        .zip(words.iter().skip(1))
+        .filter(|(number, unit)| **unit == "px" && is_number(number))
+        .map(|(number, _)| *number);
+    colors
+        .chain(glued)
+        .chain(spaced)
+        .collect::<HashSet<_>>()
+        .len()
+        >= MIN_COPIED_VALUES
 }
 
 fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
@@ -465,8 +503,20 @@ mod tests {
     use assert_fs::TempDir;
     use serde_json::json;
 
-    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, render_prompt};
+    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, has_values_to_copy, render_prompt};
     use crate::local_derive::Input;
+
+    #[test]
+    fn colors_and_measures_are_values_to_copy() {
+        assert!(has_values_to_copy(
+            "Fond #0F172A, texte #F8FAFC et bouton #3b82f6."
+        ));
+        assert!(has_values_to_copy("Marge 24px, écart 8 px, rayon : 12px"));
+        assert!(!has_values_to_copy("Marge 24px, encore 24 px puis 24px"));
+        assert!(!has_values_to_copy(
+            "#design #saas #uidesign, 3 idées en 2025"
+        ));
+    }
 
     #[test]
     fn long_texts_reach_the_model_whole() {
