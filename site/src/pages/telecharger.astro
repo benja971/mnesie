@@ -1,6 +1,5 @@
 ---
 import Page from '../layouts/Page.astro';
-import Terminal from '../components/Terminal.astro';
 import { RELAY, REPO, WEB_APP, findDownloads } from '../data/links.js';
 
 const [linux, android] = await findDownloads(['mnesie-x86_64.AppImage', 'mnesie.apk']);
@@ -15,7 +14,7 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
 <Page title="Télécharger · Mnésie" description="Installer Mnésie sur un PC sous Linux, puis y relier un téléphone Android ou l’app web." current="telecharger">
   <section class="get">
     <div class="offer">
-      <h1>Installe‑le sur ton PC. Emporte‑le partout.</h1>
+      <h1>Installe‑la sur ton PC. Emporte‑la partout.</h1>
       <div data-device="linux">
         <p>Le PC garde tout et fait le travail. Ton téléphone vient s’y relier ensuite.</p>
         {linux ? <a class="button main" href={linux.url}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" /></svg>Télécharger pour Linux</a> : <a class="button main" href={`${REPO}#nix`}>Installer avec Nix</a>}
@@ -44,24 +43,38 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
     <section class="part" id="pc">
       <div class="say">
         <h2>Sur ton PC</h2>
-        <p>Deux lignes, dans le dossier du téléchargement. Mnésie apparaît ensuite parmi tes applications.</p>
+        <ol class="steps">
+          <li>Télécharge le fichier.</li>
+          <li>Dans ses propriétés, autorise‑le à s’exécuter. Linux le demande pour tout programme téléchargé.</li>
+          <li>Ouvre‑le d’un double clic : Mnésie s’ajoute à tes applications.</li>
+        </ol>
         <ul class="chips"><li>Ubuntu</li><li>Debian</li><li>Fedora</li><li>Arch</li></ul>
         <div class="acts">
           {linux && <a class="button" href={linux.url}>AppImage</a>}
           <a class="button" href={`${REPO}#nix`}>Avec Nix</a>
         </div>
       </div>
-      <Terminal lines={['chmod +x mnesie-x86_64.AppImage', './mnesie-x86_64.AppImage --install']} />
+      <div class="allow" aria-hidden="true">
+        <div class="props">
+          <b>Propriétés</b>
+          <span class="file"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4" /></svg>mnesie-x86_64.AppImage</span>
+          <span class="right">Exécutable comme un programme<i class="switch"></i></span>
+        </div>
+        <div class="launcher"><img src="/icon.svg" alt="" width="64" height="64" />Mnésie</div>
+      </div>
     </section>
 
     <section class="part" id="android">
       <div class="say">
         <h2>Sur ton téléphone</h2>
-        <p>Le PC affiche un QR code. Scanne‑le dans l’app, laisse tourner la dernière ligne : tes fiches arrivent, et Mnésie rejoint le menu Partager.</p>
+        <ol class="steps">
+          <li>Installe l’app Android.</li>
+          <li>Sur le PC, clique sur « Relier un téléphone ».</li>
+          <li>Scanne le QR code : tes fiches arrivent, et Mnésie rejoint le menu Partager.</li>
+        </ol>
         {android ? <a class="button" href={android.url}>APK pour Android</a> : <span class="soon">APK bientôt disponible</span>}
       </div>
       <div class="pairing">
-        <Terminal lines={[...(RELAY.open ? ['mnesie relay join'] : []), 'mnesie device pair telephone', 'mnesie sync']} />
         <div class="scan" aria-hidden="true">
           <svg viewBox="-2 -2 25 25"><path d={QR} />{[[0, 0], [14, 0], [0, 14]].map(([x, y]) => <path fill-rule="evenodd" d={`M${x} ${y}h7v7h-7zm1 1v5h5v-5zm1 1h3v3h-3z`} />)}</svg>
           <div class="handset"><i></i></div>
@@ -73,7 +86,7 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
     <section class="part half" id="web">
       <div class="say">
         <h2>Dans un navigateur</h2>
-        <p>Les mêmes écrans, sans rien installer de plus. Colle le lien donné par ton PC à la première ouverture.</p>
+        <p>Les mêmes écrans, sans rien installer de plus. Clique sur « Relier un téléphone » sur ton PC, copie le lien, et colle‑le dans l’app web à la première ouverture.</p>
         <a class="button" href={WEB_APP}>Ouvrir l’app web</a>
       </div>
       <div class="peek" aria-hidden="true"><span>{WEB_APP.replace('https://', '')}</span><img src="/screens/pc.webp" alt="" width="1920" height="1200" loading="lazy" /></div>
@@ -82,24 +95,22 @@ const QR = Array.from({ length: 21 * 21 }, (_, at) => {
     <section class="part half" id="paroles">
       <div class="say">
         <h2>Pour entendre les vidéos</h2>
-        <p>Un modèle de 669 Mo écrit ce qui se dit. Tout se passe sur ton PC, en 25 langues d’Europe.</p>
+        <p>Rien à faire. Au premier lancement, Mnésie télécharge seule un modèle de 669 Mo, qui écrit ce qui se dit, en 25 langues d’Europe, sur ton PC. Tu peux déjà t’en servir : les paroles arrivent ensuite.</p>
       </div>
       <div class="voice" aria-hidden="true">{Array.from({ length: 44 }, (_, at) => <i style={`--h:${(18 + 78 * Math.abs(Math.sin(at * 0.7) * Math.cos(at * 0.23))).toFixed(0)}%;--d:${(at % 9) * -0.17}s`} />)}</div>
-      <Terminal lines={['mnesie --download-model']} />
     </section>
   </div>
 
   <section class="trouble">
     <h2>Si ça coince</h2>
     <div>
-      <details><summary>Mnésie ne se lance pas</summary><p>Il manque sans doute FUSE. Installe le paquet <code>fuse3</code> de ta distribution, ou ajoute <code>--appimage-extract-and-run</code> à la commande.</p></details>
-      <details><summary>Le téléphone ne reçoit rien</summary><p>Vérifie que <code>mnesie sync</code> tourne sur le PC : c’est lui qui envoie les fiches. Les partages faits pendant que le PC est éteint attendent son retour.</p></details>
-      <details><summary>Comment mettre à jour ?</summary><p>Télécharge le nouveau fichier et relance-le avec <code>--install</code>. Ta bibliothèque ne bouge pas.</p></details>
+      <details><summary>Mnésie ne se lance pas</summary><p>Vérifie d’abord que le fichier est autorisé à s’exécuter. Sinon, il manque sans doute FUSE : installe le paquet <code>fuse3</code> de ta distribution.</p></details>
+      <details><summary>Le téléphone ne reçoit rien</summary><p>Vérifie que le PC est allumé et connecté. Mnésie continue d’envoyer tes fiches fenêtre fermée. Les partages faits pendant que le PC est éteint attendent son retour.</p></details>
+      <details><summary>Comment mettre à jour ?</summary><p>Télécharge le nouveau fichier, autorise‑le, et ouvre‑le d’un double clic. Il remplace l’ancien, et ta bibliothèque ne bouge pas.</p></details>
       <details><summary>Et sous Windows, Mac ou iPhone ?</summary><p>Mnésie n’y existe pas. Avec un PC sous Linux déjà en place, l’app web s’ouvre dans leur navigateur.</p></details>
     </div>
   </section>
   <script>
     import '../scripts/device.js';
-    import '../scripts/copy.js';
   </script>
 </Page>

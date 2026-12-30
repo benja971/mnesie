@@ -151,10 +151,10 @@ const checks = {
       assert.equal(await page.locator('.button.main:visible').count(), 1);
     }
   },
-  'les commandes de Télécharger se copient': async () => {
-    const page = await open({ permissions: ['clipboard-read', 'clipboard-write'] }, '/telecharger.html');
-    await page.locator('#pc [data-copy]').click();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'chmod +x mnesie-x86_64.AppImage\n./mnesie-x86_64.AppImage --install');
+  'Télécharger ne demande aucune commande': async () => {
+    const page = await open({}, '/telecharger.html');
+    assert.equal(await page.locator('.steps li').count(), 6);
+    assert.doesNotMatch(await page.locator('main').textContent(), /chmod|--\w|mnesie [a-z]/);
   },
   'Le projet montre un temps de l’histoire à la fois, sans sortir de l’écran': async () => {
     for (const viewport of [{ width: 1440, height: 810 }, { width: 390, height: 844 }]) {
