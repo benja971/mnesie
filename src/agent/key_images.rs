@@ -1,11 +1,15 @@
 //! Images clés d'une Source : quelques images différentes, à joindre à sa Fiche.
 //!
 //! La vidéo est déjà découpée en Frames, dont beaucoup se ressemblent. Chaque image est
-//! réduite à une petite vignette grise, puis la plus éloignée de celles déjà prises est
-//! ajoutée, tant qu'elle montre autre chose.
+//! réduite à une petite vignette grise, puis celle qui apporte le plus à celles déjà prises
+//! est ajoutée, tant qu'elle montre autre chose. Les mots lus à l'écran comptent autant que
+//! l'aspect : une liste qui se remplit est prise une fois complète, et une personne qui parle
+//! passe après l'écran qu'elle montre.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -23,6 +27,12 @@ const TILE: usize = 10;
 /// Écart moyen de gris d'un carreau, sur 255, sous lequel deux images montrent la même chose.
 /// Au-dessus du bruit de la compression, en dessous d'un mot qui change.
 const SAME_TILE: u32 = 12;
+/// Ce que vaut l'aspect d'une image sans mot nouveau, en mots.
+const LOOK: usize = 2;
+/// Les lettres isolées et les paires sont surtout du bruit de lecture.
+const WORD: usize = 3;
+/// Change quand le choix change, pour ne pas garder les anciens.
+const VERSION: u32 = 2;
 /// Formats que Claude accepte.
 const READABLE: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
@@ -48,6 +58,8 @@ pub(super) struct KeyImage {
 struct Shot {
     size_bytes: u64,
     pixels: Vec<u8>,
+    /// Mots lus dedans, s'ils l'ont été.
+    words: HashSet<String>,
 }
 
 /// Les images de la Source qui montrent des choses différentes, dans son ordre.
@@ -58,7 +70,11 @@ pub(super) fn list(capture_id: &str) -> Result<Vec<KeyImage>> {
         .iter()
         .map(|image| derive::artifact_path(&directory, image))
         .collect::<Result<Vec<_>>>()?;
-    let picked = picked(&images, &paths)?;
+    let texts = images
+        .iter()
+        .map(|image| text_in(&directory, &manifest, image))
+        .collect::<Result<Vec<_>>>()?;
+    let picked = picked(&images, &paths, &texts)?;
     Ok(images
         .into_iter()
         .zip(paths)
@@ -93,25 +109,51 @@ fn images(manifest: &Manifest) -> Vec<ArtifactMetadata> {
         .collect()
 }
 
+/// Le texte lu dans une image. Toutes ne sont pas lues.
+fn text_in(directory: &Path, manifest: &Manifest, image: &ArtifactMetadata) -> Result<String> {
+    let name = format!("{}-ocr", image.artifact_id);
+    let Some(text) = manifest
+        .extractions
+        .iter()
+        .find(|extraction| extraction.artifact_id == name)
+    else {
+        return Ok(String::new());
+    };
+    let path = derive::artifact_path(directory, &artifact_from_extraction(text))?;
+    fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
+}
+
+fn words(text: &str) -> HashSet<String> {
+    text.split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| word.chars().count() >= WORD)
+        .map(str::to_lowercase)
+        .collect()
+}
+
 /// Positions des images à joindre. Le choix dure le temps de tout décoder : il est gardé
 /// tant que les images de la Capture ne changent pas.
-fn picked(images: &[ArtifactMetadata], paths: &[PathBuf]) -> Result<Vec<usize>> {
-    let contents = images
-        .iter()
-        .map(|image| image.sha256.as_str())
-        .collect::<String>();
-    let key = sha256_bytes(format!("{PICKED} {SAME_TILE} {contents}").as_bytes());
+fn picked(images: &[ArtifactMetadata], paths: &[PathBuf], texts: &[String]) -> Result<Vec<usize>> {
+    let mut contents = String::new();
+    for (image, text) in images.iter().zip(texts) {
+        writeln!(
+            contents,
+            "{} {}",
+            image.sha256,
+            sha256_bytes(text.as_bytes())
+        )?;
+    }
+    let key = sha256_bytes(format!("{VERSION}\n{contents}").as_bytes());
     let cache = entries::cache_dir("key-images")?.join(format!("{key}.json"));
     if let Ok(known) = read_json(&cache) {
         return Ok(known);
     }
-    let picked = distinct(&shots(images, paths)?, PICKED);
+    let picked = distinct(&shots(images, paths, texts)?, PICKED);
     write_json(&cache, &picked)?;
     Ok(picked)
 }
 
 /// Réduit toutes les images en un seul appel à `ffmpeg`.
-fn shots(images: &[ArtifactMetadata], paths: &[PathBuf]) -> Result<Vec<Shot>> {
+fn shots(images: &[ArtifactMetadata], paths: &[PathBuf], texts: &[String]) -> Result<Vec<Shot>> {
     if images.is_empty() {
         return Ok(Vec::new());
     }
@@ -146,9 +188,11 @@ fn shots(images: &[ArtifactMetadata], paths: &[PathBuf]) -> Result<Vec<Shot>> {
     Ok(images
         .iter()
         .zip(pixels)
-        .map(|(image, pixels)| Shot {
+        .zip(texts)
+        .map(|((image, pixels), text)| Shot {
             size_bytes: image.size_bytes,
             pixels: pixels.to_vec(),
+            words: words(text),
         })
         .collect())
 }
@@ -172,11 +216,26 @@ fn gap(left: &[u8], right: &[u8]) -> (u32, u32) {
     (most.checked_div(area).unwrap_or(0), total)
 }
 
-/// Positions des images à garder, de la plus utile à la moins utile. La plus détaillée ouvre
-/// le choix. Le poids du fichier compte ensuite avec l'écart : une image floue, prise dans une
-/// transition, est légère.
+/// Vrai si `shot` est une étape de `complete` : même écran, avec une partie de son texte.
+fn is_step_of(shot: &Shot, complete: &Shot, total: u32) -> bool {
+    let area = u32::try_from(shot.pixels.len()).unwrap_or(u32::MAX);
+    total < SAME_TILE.saturating_mul(area)
+        && !shot.words.is_empty()
+        && shot.words.len() < complete.words.len()
+        && shot.words.is_subset(&complete.words)
+}
+
+/// Positions des images à garder, de la plus utile à la moins utile : à chaque tour, celle qui
+/// montre le plus de mots nouveaux et diffère le plus de celles déjà prises. L'écart est
+/// adouci : sans cela, un visage clair passe avant tous les écrans sombres. Une image plus
+/// légère que la moyenne est floue ou presque vide, prise dans une transition : elle perd des
+/// points. Une image lourde n'en gagne pas, car une personne filmée pèse plus qu'un écran.
 fn distinct(shots: &[Shot], limit: usize) -> Vec<usize> {
+    let mut sizes = shots.iter().map(|shot| shot.size_bytes).collect::<Vec<_>>();
+    sizes.sort_unstable();
+    let usual = sizes.get(sizes.len() / 2).copied().unwrap_or(0);
     let mut kept = Vec::new();
+    let mut read = HashSet::new();
     let mut waiting = shots
         .iter()
         .enumerate()
@@ -188,8 +247,12 @@ fn distinct(shots: &[Shot], limit: usize) -> Vec<usize> {
             .iter()
             .enumerate()
             .max_by_key(|(_, (position, shot, (_, total)))| {
+                let fresh = shot.words.difference(&read).count();
+                let words = u64::try_from(LOOK.saturating_add(fresh)).unwrap_or(u64::MAX);
                 (
-                    u64::from(*total).saturating_mul(shot.size_bytes.isqrt()),
+                    u64::from(total.isqrt().isqrt())
+                        .saturating_mul(words)
+                        .saturating_mul(shot.size_bytes.min(usual).isqrt()),
                     std::cmp::Reverse(*position),
                 )
             })
@@ -197,10 +260,12 @@ fn distinct(shots: &[Shot], limit: usize) -> Vec<usize> {
         let Some(index) = next else { break };
         let (position, chosen, _) = waiting.swap_remove(index);
         kept.push(position);
-        for (_, shot, nearest) in &mut waiting {
+        read.extend(chosen.words.iter().cloned());
+        waiting.retain_mut(|(_, shot, nearest)| {
             let (tile, total) = gap(&chosen.pixels, &shot.pixels);
             *nearest = (nearest.0.min(tile), nearest.1.min(total));
-        }
+            !is_step_of(shot, chosen, total)
+        });
     }
     kept
 }
@@ -216,7 +281,50 @@ mod tests {
                 .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
                 .map(|(x, y)| paint(x, y))
                 .collect(),
+            words: HashSet::new(),
         }
+    }
+
+    fn reading(text: &str, shot: Shot) -> Shot {
+        Shot {
+            words: words(text),
+            ..shot
+        }
+    }
+
+    #[test]
+    fn a_list_that_fills_up_is_taken_once_complete() {
+        let lines = [
+            "design tokens",
+            "design tokens colors spacing",
+            "design tokens colors spacing motion icons",
+        ];
+        let shots = (1..)
+            .zip(lines)
+            .map(|(count, text)| {
+                reading(
+                    text,
+                    shot(900, move |_, y| if y < count * 20 { 30 } else { 0 }),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(distinct(&shots, 3), [2]);
+    }
+
+    #[test]
+    fn a_person_speaking_comes_after_the_screens_they_show() {
+        let shots = [
+            reading("three simple things", shot(90_000, |_, _| 200)),
+            reading(
+                "import express from server listen port handler request response router middleware",
+                shot(30_000, |_, _| 20),
+            ),
+            reading(
+                "pricing starter growth monthly yearly support billing teams invoices export seats",
+                shot(30_000, |_, _| 70),
+            ),
+        ];
+        assert_eq!(distinct(&shots, 3), [1, 2, 0]);
     }
 
     #[test]
