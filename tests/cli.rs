@@ -6436,6 +6436,91 @@ fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
     assert_eq!(record["account_handle"], "alice_handle");
 }
 
+/// Faux `ffmpeg` pour les images : des vignettes grises à comparer, ou une image réduite.
+const FAKE_IMAGE_FFMPEG: &str = r#"#!/bin/sh
+set -eu
+for last in "$@"; do :; done
+if [ "$last" = "-" ]; then
+  printf '%014400d' 0
+else
+  printf 'reduced' > "$last"
+fi
+"#;
+
+#[test]
+fn mcp_shows_the_images_of_a_post_without_changing_its_capture() {
+    let env = TestEnv::new("mcp-images");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
+    let capture_id = create_instagram_photo_capture(&env, "https://www.instagram.com/p/post-1/");
+    env.install_binary("ffmpeg", FAKE_IMAGE_FFMPEG);
+    let directory = env.xdg_data.join("mnesie/v2/captures").join(&capture_id);
+    let files = || fs::read_dir(&directory).expect("Capture").count();
+    let before = files();
+
+    let proposed = &call_mcp(
+        &env,
+        &[("view_images", serde_json::json!({"capture_id": capture_id}))],
+    )[1];
+    let content = proposed["content"].as_array().expect("contenu");
+    assert_eq!(content.len(), 3, "{proposed}");
+    let (artifact_id, path) = content[0]["text"]
+        .as_str()
+        .and_then(|text| text.split_once(", original file: "))
+        .expect("nom et fichier de l'image");
+    assert_eq!(fs::read(path).expect("image d'origine"), b"photo");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/jpeg");
+    assert_eq!(content[1]["data"], "cmVkdWNlZA==");
+    assert_eq!(content[2]["text"], "No more images to propose.");
+    assert_eq!(files(), before, "la Capture ne change pas");
+
+    let ask = |ids: Vec<&str>| {
+        (
+            "view_images",
+            serde_json::json!({"capture_id": capture_id, "artifact_ids": ids}),
+        )
+    };
+    let responses = call_mcp(
+        &env,
+        &[
+            ask(vec![artifact_id]),
+            ask(vec![artifact_id; 4]),
+            ask(vec![artifact_id; 5]),
+            ask(vec!["extraction-caption"]),
+            (
+                "view_images",
+                serde_json::json!({"capture_id": capture_id, "offset": 1}),
+            ),
+        ],
+    );
+    assert_eq!(responses[1]["content"][0], content[0]);
+    assert_eq!(responses[2]["content"].as_array().expect("quatre").len(), 9);
+    let error = |response: &Value| {
+        assert_eq!(response["isError"], true, "{response}");
+        response["content"][0]["text"]
+            .as_str()
+            .expect("erreur")
+            .to_string()
+    };
+    assert!(error(&responses[3]).starts_with("invalid_pagination"));
+    assert!(error(&responses[4]).starts_with("unknown_image"));
+    assert_eq!(responses[5]["content"].as_array().expect("fin").len(), 1);
+}
+
+#[test]
+fn mcp_says_when_a_post_has_no_image() {
+    let env = TestEnv::new("mcp-no-image");
+    let capture_id = create_text_capture(&env);
+    let response = &call_mcp(
+        &env,
+        &[("view_images", serde_json::json!({"capture_id": capture_id}))],
+    )[1];
+    assert_eq!(response["isError"], false, "{response}");
+    assert_eq!(response["content"][0]["text"], "This post has no image.");
+}
+
 #[test]
 fn mcp_reports_errors_to_the_model() {
     let env = TestEnv::new("mcp-errors");
