@@ -27,3 +27,13 @@ geste. Il garde les 3 dernières versions dans `files/`. Pour revenir à celle d
 
 Relance-le après une release de Mnésie : la page Télécharger découvre les fichiers à la
 construction.
+
+## Référencement
+
+Chaque page porte son titre, sa description et son adresse canonique. `/sitemap.xml` et
+`/robots.txt` sont faits à la construction : une nouvelle page s'ajoute dans
+`src/pages/sitemap.xml.js`. Le script de mise en ligne prévient Bing par IndexNow, dont la clé est
+le fichier `.txt` de `public/`. Le relais demande aux moteurs de ne pas indexer l'app web.
+
+Pour Google, une seule fois, dans la [Search Console](https://search.google.com/search-console) :
+ajouter le domaine, puis envoyer l'adresse du sitemap.

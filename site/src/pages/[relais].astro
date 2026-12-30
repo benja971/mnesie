@@ -5,7 +5,7 @@ import { RELAY } from '../data/links.js';
 // Une adresse qui n'existe que si le relais est ouvert à tous : il la donne à chaque inscription.
 export const getStaticPaths = () => (RELAY.open ? [{ params: { relais: 'confidentialite' } }] : []);
 ---
-<Page title="Confidentialité du relais · Mnésie" description="Ce que le relais ouvert à tous garde, combien de temps, et comment l’effacer." current="confidentialite">
+<Page title="Confidentialité du relais · Mnésie" description="Ce que le relais de Mnésie, ouvert à tous, garde, combien de temps, et comment l’effacer." current="confidentialite">
   <div class="text">
     <h1>Le relais transmet, il ne lit pas.</h1>
     <p class="lead">Cette page concerne le relais ouvert à tous. Si tu héberges le tien, rien ne passe par lui.</p>
