@@ -572,7 +572,8 @@ const showView = (view) => {
 };
 const viewSwitch = () => {
   const [other, label] = ui.view === 'grid' ? ['list', 'Afficher en liste'] : ['grid', 'Afficher en grille'];
-  return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: label, onclick: () => showView(other) }, icon(other));
+  // WebKitGTK garde l'infobulle d'avant le clic tant que la souris ne bouge pas : elle vaut pour les deux.
+  return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: 'Liste ou grille', onclick: () => showView(other) }, icon(other));
 };
 
 const library = (selected) => {
