@@ -403,7 +403,7 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
                 return Ok(());
             }
             let current = background::installed_file();
-            if current != installed {
+            if current != installed || background::is_uninstalled() {
                 drop(lock);
                 return background::follow_update(current.as_ref());
             }

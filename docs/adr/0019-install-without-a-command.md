@@ -12,9 +12,9 @@ Sur un PC, ouvrir l'AppImage suffit. Aucune des commandes d'avant (`--install`, 
 
 **Vidéos reçues avant le Modèle.** Leur Fiche sort tout de suite, sans les paroles, et leur Capability `transcription` porte le code `transcription_model_missing`. Quand le Modèle arrive, `capture reextract` en fait une nouvelle Capture depuis les médias conservés, puis les Fiches sont refaites par les mêmes Providers qu'au partage. Une vidéo à la fois, après les nouveaux Envois.
 
-**Téléphone.** « Relier un téléphone » inscrit le PC sur le relais du projet s'il n'en a pas, puis affiche le QR code. Rien n'est inscrit avant ce clic.
+**Appareils.** « Relier un appareil » inscrit le PC sur le relais du projet s'il n'en a pas, puis affiche le QR code. Rien n'est inscrit avant ce clic. L'appareil photo du téléphone suffit : le code est un lien vers l'app web, qu'Android confie à l'app installée. L'app demande toujours une confirmation avant de se relier, car n'importe quelle page peut contenir un tel lien. La clé est dans le fragment du lien, que le navigateur n'envoie pas au relais.
 
-**Synchronisation.** Relier un téléphone lance `mnesie sync --background`, détaché de la fenêtre. Avec l'AppImage, une entrée dans `~/.config/autostart` le relance à l'ouverture de session. Il s'arrête avec le dernier appareil retiré ou à la désinstallation, et passe à la nouvelle version après une mise à jour.
+**Synchronisation.** Relier un appareil lance `mnesie sync --background`, détaché de la fenêtre. Avec l'AppImage, une entrée dans `~/.config/autostart` le relance à l'ouverture de session. Il s'arrête avec le dernier appareil retiré ou à la désinstallation, et passe à la nouvelle version après une mise à jour.
 
 ## Considered Options
 

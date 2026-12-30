@@ -35,6 +35,23 @@
         <!-- Beaucoup de gestionnaires de fichiers ne connaissent pas le type d'un .md. -->
         <data android:mimeType="application/octet-stream" />
       </intent-filter>
+      <!-- Le QR code d'appairage du relais du projet, visé par l'appareil photo. Android vérifie
+           d'abord app/.well-known/assetlinks.json, servi par ce relais. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" />
+        <data android:host="app-mnesie.benjamin-niddam.dev" />
+        <data android:path="/" />
+      </intent-filter>
+      <!-- « Ouvrir dans l'app », sur la page d'un relais. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="mnesie" android:host="relier" />
+      </intent-filter>
     </activity>
     <service
         android:name=".OutboxJob"

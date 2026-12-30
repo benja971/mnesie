@@ -50,7 +50,7 @@ pub(super) fn run(command: &RelayCommand) -> Result<()> {
             };
             let url = Client::leave()?;
             println!(
-                "{url} a effacé ce PC et ses appareils. Ta bibliothèque reste sur ce PC.\nLes téléphones gardent leur copie, sans nouveauté : relie-les après `mnesie relay join`."
+                "{url} a effacé ce PC et ses appareils. Ta bibliothèque reste sur ce PC.\nLes appareils gardent leur copie, sans nouveauté : relie-les après `mnesie relay join`."
             );
             Ok(())
         }
@@ -64,7 +64,7 @@ fn join(url: &str, code: Option<&str>) -> Result<()> {
         println!("Qui le tient et ce qu'il garde : {information}");
     }
     println!(
-        "\nLaisse tourner `mnesie sync`, puis relie un téléphone avec `mnesie device pair telephone`."
+        "\nLaisse tourner `mnesie sync`, puis relie un appareil avec `mnesie device pair telephone`."
     );
     Ok(())
 }

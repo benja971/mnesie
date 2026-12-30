@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.niddam.mnesie",
+      "sha256_cert_fingerprints": [
+        "90:70:95:32:DE:48:49:B8:62:D5:E1:0B:A1:83:48:BB:15:2A:86:19:7E:16:83:B0:BD:60:B0:07:CC:4C:A1:44"
+      ]
+    }
+  }
+]

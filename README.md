@@ -81,7 +81,7 @@ pour Android 13 ou plus récent, puis [relier le téléphone au PC](#relier-un-t
 | Lire le texte à l'écran, chercher, annoter, interroger par le MCP | oui | |
 | Transcrire les vidéos en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | oui, une fois le Modèle téléchargé par l'app | Sans l'app : `mnesie --download-model` |
 | Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [Provider distant](docs/derive-provider.md#provider-distant) |
-| Retrouver les fiches sur le téléphone, partager depuis Android | non | [« Relier un téléphone »](#relier-un-téléphone) dans l'app |
+| Retrouver les fiches sur le téléphone, partager depuis Android | non | [« Relier un appareil »](#relier-un-appareil) dans l'app |
 
 Sans API, la fiche reprend la caption, la transcription et le texte des documents. Rien ne
 quitte alors le PC, à part les demandes aux sites capturés.
@@ -139,11 +139,12 @@ Un lien Instagram collé dans Envois est capturé puis décrit, par le Provider 
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 
-## Relier un téléphone
+## Relier un appareil
 
 L'[app Android](android/README.md) reçoit les partages et garde une copie des fiches, reçue par
 un relais chiffré : voir l'[ADR 0012](docs/adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC,
-clique sur « Relier un téléphone » : l'app affiche le QR code à scanner. Avec l'AppImage, la
+clique sur « Relier un appareil », puis vise le QR code avec l'appareil photo du téléphone ou de la
+tablette : Mnésie s'y ouvre et se relie. Sans l'app, la page ouverte propose de l'installer. Avec l'AppImage, la
 synchronisation continue ensuite fenêtre fermée, et reprend à chaque ouverture de session.
 
 Sans l'app, ou avec Nix, où un service utilisateur doit garder `mnesie sync` actif :

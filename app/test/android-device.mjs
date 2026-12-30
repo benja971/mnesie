@@ -135,7 +135,7 @@ try {
   shell(`pm grant ${APP} android.permission.CAMERA`);
   shell(`am start -W -n ${ACTIVITY}`);
   let page = await openPage();
-  await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+  await page.getByRole('heading', { name: 'Relie cet appareil à ton PC' }).waitFor();
   await screenshot('1-appairage');
   await page.getByRole('button', { name: 'Scanner le QR code' }).click();
   await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
@@ -143,12 +143,42 @@ try {
   await page.getByRole('button', { name: 'Relier' }).click();
   await page.getByText('En attente de ton PC').waitFor();
 
+  step('un lien scanné avec l’appareil photo demande un accord, puis relie');
+  const scan = async (command) => {
+    shell('input keyevent HOME');
+    await until("l'accueil est devant", () => !isInFront());
+    shell(`am start -W ${command}`);
+    await until('la demande est à l’écran', () => dialog().includes('Changer de PC'));
+  };
+  const dialog = () => {
+    shell('uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true');
+    return shell('cat /sdcard/window.xml 2>/dev/null || true');
+  };
+  const choose = async (label) => {
+    const [, left, top, right, bottom] = new RegExp(`text="${label}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'i').exec(dialog()).map(Number);
+    shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
+  };
+  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml`);
+  const before = paired();
+  const scanned = await relay.pair('tablette');
+  const byPage = `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d mnesie://relier/ --es link '${scanned}' -p ${APP}`;
+  await scan(byPage);
+  await screenshot('12-demande-de-liaison');
+  await choose('Annuler');
+  assert.equal(paired(), before, 'un refus ne change rien');
+  await scan(byPage);
+  await choose('Relier');
+  await until('la nouvelle clé est gardée', () => paired().includes(scanned.split('.')[2]));
+  await page.getByText('En attente de ton PC').waitFor();
+  // Le relais du projet : Android donne ce lien à l'app une fois le domaine vérifié.
+  assert.match(shell(`cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://app-mnesie.benjamin-niddam.dev/#pair=v1'`), /dev\.niddam\.mnesie/);
+
   step('les fiches arrivent, et un lien Instagram sort de l’app');
   const entries = REELS.map(entryOf);
   for (const [rank, entry] of entries.entries()) {
     const known = { record_id: entry.id, updated_at: new Date().toISOString() };
-    await relay.send('s22', { type: 'record', ...known, record: entry });
-    await relay.send('s22', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
+    await relay.send('tablette', { type: 'record', ...known, record: entry });
+    await relay.send('tablette', { type: 'thumbnail', ...known, mime: 'image/jpeg', data: images[REELS[rank].screen].toString('base64') });
   }
   await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
   await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 6).every((image) => image.naturalWidth > 0));

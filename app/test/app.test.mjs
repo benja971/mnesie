@@ -167,7 +167,7 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
   try {
     const page = await openPage(context, `http://localhost:${PORT + 8}`);
-    await page.getByRole('link', { name: 'Relier un téléphone' }).click();
+    await page.getByRole('link', { name: 'Relier un appareil' }).click();
     await page.getByText('Utiliser un autre relais').click();
     await page.getByLabel('Adresse du relais').fill('http://example.org');
     await page.getByRole('button', { name: 'Afficher le QR code' }).click();
@@ -181,14 +181,22 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
     const link = await page.evaluate(() => navigator.clipboard.readText());
     // La synchronisation est lancée : les fiches arrivent sans rien faire de plus.
     const mobile = await openPage(phone, link);
+    // L'appareil photo d'Android ouvre ce lien : l'app passe d'abord, sans rien relier ici.
+    const toApp = await mobile.getByRole('link', { name: "Ouvrir dans l'app" }).getAttribute('href');
+    assert.match(toApp, /^intent:\/\/relier\/#Intent;scheme=mnesie;package=dev\.niddam\.mnesie;/);
+    assert.equal(decodeURIComponent(/S\.link=([^;]+)/.exec(toApp)[1]), link);
+    await mobile.goto(decodeURIComponent(/S\.browser_fallback_url=([^;]+)/.exec(toApp)[1]));
+    await mobile.getByText("L'app n'est pas encore sur cet appareil.").waitFor();
+    assert.match(await mobile.getByRole('link', { name: "Installer l'app" }).getAttribute('href'), /mnesie\.apk$/);
+    await mobile.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
     await mobile.waitForFunction((count) => document.querySelectorAll('.row').length === count, REELS.length, { timeout: 30_000 });
 
     await page.getByRole('button', { name: 'Terminé' }).click();
-    await page.getByRole('heading', { name: 'Relier un autre téléphone' }).waitFor();
+    await page.getByRole('heading', { name: 'Relier un autre appareil' }).waitFor();
     await page.getByRole('button', { name: 'Retirer' }).click();
     assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
     await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
-    await page.getByRole('heading', { name: 'Retrouve tes fiches sur ton téléphone' }).waitFor();
+    await page.getByRole('heading', { name: 'Retrouve tes fiches sur tes autres appareils' }).waitFor();
     assert.deepEqual(mnesie(name, 'device', 'list').devices, []);
     assert.deepEqual(page.problems.filter((problem) => !problem.includes('400')), []);
   } finally {
@@ -643,6 +651,7 @@ test('le téléphone : un profil garde ses couvertures hors ligne', async (t) =>
   context.setDefaultTimeout(10_000);
   t.after(() => context.close());
   const page = await openPage(context, await relay.pair('phone-1'));
+  await page.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
   await page.getByText('En attente de ton PC').waitFor();
   const updated = () => new Date().toISOString();
   const read = async (path) => Buffer.from(await (await fetch(`${origin}${path}`)).arrayBuffer()).toString('base64');
@@ -672,6 +681,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
   context.setDefaultTimeout(10_000);
   try {
     const page = await openPage(context, await relay.pair('phone-1'));
+    await page.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
     await page.getByText('En attente de ton PC').waitFor();
     assert.equal(await page.evaluate(() => location.hash), '');
     const date = () => new Date().toISOString();
@@ -784,7 +794,7 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await relay.revoke('phone-1');
     await page.goto(`${relay.origin}/#/bibliotheque`);
     await page.reload();
-    await page.locator('.synced', { hasText: "Ce téléphone n'est plus appairé" }).waitFor();
+    await page.locator('.synced', { hasText: "Cet appareil n'est plus appairé" }).waitFor();
     assert.equal(await page.locator('.row').count(), entries.length - 1);
   } finally {
     await context.close();
@@ -805,7 +815,7 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
   try {
     await installAndroid(context);
     const page = await openPage(context, relay.origin);
-    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+    await page.getByRole('heading', { name: 'Relie cet appareil à ton PC' }).waitFor();
     await page.getByLabel('Ou colle le lien').fill('https://example.com/');
     await page.getByRole('button', { name: 'Relier' }).click();
     await page.getByText("Ce lien n'est pas un lien d'appairage de Mnésie.").waitFor();
@@ -870,8 +880,8 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await relay.revoke('s22');
     await page.goto(`${relay.origin}/#/bibliotheque`);
     await page.reload();
-    await page.getByRole('link', { name: 'Relier de nouveau ce téléphone' }).click();
-    await page.getByRole('heading', { name: 'Relie ce téléphone à ton PC' }).waitFor();
+    await page.getByRole('link', { name: 'Relier de nouveau cet appareil' }).click();
+    await page.getByRole('heading', { name: 'Relie cet appareil à ton PC' }).waitFor();
   } finally {
     await phone.close();
   }

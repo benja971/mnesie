@@ -7756,3 +7756,30 @@ fn a_private_profile_fails_with_its_reason() {
         .to_string();
     assert!(error.contains("privé"), "{error}");
 }
+
+#[test]
+fn a_background_sync_started_during_an_uninstall_stops() {
+    let env = instagram_env("sync-uninstalled");
+    env.write_config(&env.work_dir.join("unused"));
+    let _relay = start_relay(&env);
+    TestPhone::pair(&env);
+    let mut sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .args(["sync", "--background"])
+            .env("APPIMAGE", env.work_dir.join("disparue"))
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    let started = Instant::now();
+    while sync.0.try_wait().expect("état de sync").is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "la synchronisation tourne encore"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
