@@ -36,6 +36,8 @@ const address = current === '404' ? null : new URL(current === 'accueil' ? '/' :
     <link rel="icon" href="/favicon.png" type="image/png" sizes="192x192" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    {/* Prouve à la Search Console de Google que le site est à Benjamin : à garder, même après la validation. */}
+    {current === 'accueil' && <meta name="google-site-verification" content="cftMcjhyd_-CmDByh3Z2jLz58xGnvlgei0gDYHlZowU" />}
     {data && <script is:inline type="application/ld+json" set:html={JSON.stringify(data)} />}
     {/* Ici plutôt que dans la feuille de style : Chrome sautait parfois la transition quand elle arrivait après lui. */}
     <style is:inline>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
