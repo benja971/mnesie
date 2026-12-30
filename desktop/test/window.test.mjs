@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { drawScreens, ownModel, writeLibrary, writeSends } from '../../app/test/demo.mjs';
 
@@ -79,7 +80,17 @@ const words = async () => {
     y: Math.round((Number(cells[7]) + Number(cells[9]) / 2) / 2),
   }));
 };
-const see = (pattern) => until(`« ${pattern} » à l'écran`, async () => (await words()).find(({ text }) => pattern.test(text)));
+const see = async (pattern) => {
+  let read = [];
+  try {
+    return await until(`« ${pattern} » à l'écran`, async () => {
+      read = await words();
+      return read.find(({ text }) => pattern.test(text));
+    });
+  } catch (error) {
+    throw new Error(`${error.message}\nMots lus : ${read.map(({ text }) => text).join(' ')}`);
+  }
+};
 const clipboard = async (type) => (await run('xclip', ['-selection', 'clipboard', '-t', type, '-o'], { env, encoding: 'buffer', timeout: 5000 }).catch(() => ({ stdout: Buffer.alloc(0) }))).stdout;
 const xdotool = (...args) => run('xdotool', args.map(String), { env });
 const click = ({ x, y }) => xdotool('mousemove', x, y, 'click', 1);
@@ -155,6 +166,37 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await sleep(1000);
   await shot('2-bibliotheque');
 
+  // L'en-tête déplace la fenêtre, et un double clic lui donne tout l'écran.
+  const geometry = async () => {
+    const [id] = (await xdotool('search', '--onlyvisible', '--class', 'dev.niddam.mnesie')).stdout.trim().split('\n');
+    const [, x, y, width, height] = (await xdotool('getwindowgeometry', '--shell', id)).stdout.match(/X=(-?\d+)\nY=(-?\d+)\nWIDTH=(\d+)\nHEIGHT=(\d+)/).map(Number);
+    return { id, x, y, width, height };
+  };
+  const { id } = await geometry();
+  await xdotool('windowsize', '--sync', id, 1000, 640);
+  await xdotool('windowmove', '--sync', id, 100, 60);
+  await sleep(700);
+  const placed = await geometry();
+  const brand = await see(/^Mn.sie$/);
+  await xdotool('mousemove', brand.x + 60, brand.y, 'mousedown', 1);
+  await sleep(300);
+  for (let step = 1; step <= 5; step += 1) await xdotool('mousemove', brand.x + 60 + step * 20, brand.y + step * 10);
+  await xdotool('mouseup', 1);
+  await sleep(500);
+  const moved = await geometry();
+  assert.ok(Math.abs(moved.x - placed.x - 100) < 15 && Math.abs(moved.y - placed.y - 50) < 15, `déplacée de ${moved.x - placed.x}, ${moved.y - placed.y}`);
+  await shot('2-deplacee');
+  await xdotool('mousemove', brand.x + 160, brand.y + 50, 'click', '--repeat', 2, '--delay', 80, 1);
+  await until('la fenêtre agrandie', async () => (await geometry()).width > 1200);
+  await sleep(500);
+
+  // Ctrl N ouvre l'ajout d'un lien.
+  await xdotool('key', 'ctrl+n');
+  await see(/^Relancer$/);
+  await shot('2-ajout');
+  await xdotool('key', 'Escape');
+  await sleep(500);
+
   // Une seconde ouverture ramène la même fenêtre.
   const second = desktop();
   assert.equal(await second.ended, 0);
@@ -208,17 +250,72 @@ test('la fenêtre attend le service, montre la bibliothèque, lit une vidéo et 
   await shot('5-recherche-seule');
   await xdotool('key', 'ctrl+c');
   await until('la fin de la recherche', async () => !(await isSearching()));
-  assert.match((await clipboard('UTF8_STRING')).toString(), /^# .*Kanban/);
+  // Un terminal colle le texte, avec le chemin des images ; un navigateur prend les fichiers.
+  const text = (await clipboard('UTF8_STRING')).toString();
+  assert.match(text, /^# .*Kanban/);
+  const paths = [...text.matchAll(/^@(.+)$/gm)].map(([, path]) => path);
+  const files = (await clipboard('text/uri-list')).toString().trim().split(/\r?\n/).map(fileURLToPath);
+  assert.equal(paths.length, 3);
+  assert.deepEqual(files.slice(1), paths);
+  const joined = readFileSync(files[0], 'utf8');
+  assert.match(joined, /^# .*Kanban/);
+  assert.doesNotMatch(joined, /^@/m);
   await search();
   await until('le retour de la recherche', isSearching);
   await xdotool('key', 'Return');
   await until('la fiche dans la fenêtre principale', async () => !(await isSearching()));
   await see(/^Kanban/);
   await see(/Biblioth/);
+  // Ce mot n'est écrit que dans la fiche ouverte.
+  await see(/^comparer/);
+  await xdotool('key', 'j');
+  await see(/^verra$/);
+  await sleep(1000);
+  await shot('6-images');
+  await xdotool('key', 'Escape');
   await shot('6-fiche-ouverte');
 
+  // Des fichiers glissés depuis une autre application, posés n'importe où dans la fenêtre.
+  const [note, photo] = [join(home, 'Farandole d’été.md'), join(home, 'photo.heic')];
+  writeFileSync(note, '# Danse\n\nUne ronde.');
+  writeFileSync(photo, 'image');
+  const source = start('dragon-drop', ['--all', '--on-top', note, photo], { stdio: 'ignore' });
+  const sourceId = await until('la source du glissement', async () => (await xdotool('search', '--onlyvisible', '--class', 'dragon').catch(() => ({ stdout: '' }))).stdout.trim().split('\n').pop());
+  await xdotool('windowmove', '--sync', sourceId, 0, 0);
+  await sleep(500);
+  await xdotool('mousemove', 40, 40, 'mousedown', 1);
+  for (let step = 1; step <= 12; step += 1) {
+    await xdotool('mousemove', 40 + step * 50, 40 + step * 50);
+    await sleep(60);
+  }
+  await see(/^Markdown$/);
+  await shot('7-depot');
+  await xdotool('mouseup', 1);
+  // Le service a reçu le fichier : la source peut partir, et ne cache plus l'écran.
+  await until('le fichier déposé dans les Envois', async () => {
+    const { sends } = await (await fetch(`http://localhost:${PORT}/api/sends`)).json();
+    return sends.some(({ title }) => title?.startsWith('Farandole'));
+  });
+  source.kill();
+  await see(/^photo/);
+  await see(/^Farandole/);
+  await see(/^Ajout.s$/);
+  await shot('7-depose');
+  // La fiche ajoutée est dans la bibliothèque.
+  await xdotool('key', 'Escape');
+  await sleep(500);
+  await see(/^Farandole/);
+  await shot('7-bibliotheque');
+
+  // Une note encore en cours de frappe est gardée par la fermeture.
+  await xdotool('key', 'n');
+  await see(/^Ma$/);
+  await sleep(500);
+  await xdotool('type', '--delay', 20, 'note de derniere seconde');
   await xdotool('key', 'ctrl+q');
   assert.equal(await app.ended, 0);
+  const { entries } = await (await fetch(`http://localhost:${PORT}/api/library`)).json();
+  assert.ok(entries.some(({ note }) => note === 'note de derniere seconde'), 'la note est enregistrée');
   let rest;
   await until('la fin des processus de la fenêtre', async () => {
     rest = (await run('pgrep', ['-af', 'mnesie-desktop(-wrapped)? --port|WebKit(Web|Network|GPU)Process']).catch(() => ({ stdout: '' }))).stdout.trim();

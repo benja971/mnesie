@@ -218,44 +218,37 @@ try {
   await page.locator('.choices').waitFor({ state: 'detached' });
   await page.locator('.row').first().waitFor();
 
-  step('la recherche sort de la loupe, et le geste retour l’y ramène');
+  step('la recherche s’ouvre au-dessus du clavier, et le geste retour la referme');
   const full = await page.evaluate(() => innerHeight);
-  await tap(page.getByRole('link', { name: 'Rechercher' }));
+  await tap(page.locator('.dock .find'));
   await page.waitForFunction(() => document.activeElement.id === 'query');
   await until('le clavier de la recherche est ouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
   await screenshot('8-recherche');
   await page.getByRole('link', { name: 'Fermer' }).click();
-  await page.locator('.tabs').waitFor();
+  await page.locator('.dock').waitFor();
   await page.waitForFunction(() => document.body.children.length === 1);
   await until('le clavier est refermé', () => page.evaluate((before) => innerHeight === before, full));
-  await tap(page.getByRole('link', { name: 'Rechercher' }));
+  await tap(page.locator('.dock .find'));
   await until('le clavier de la recherche est rouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
   shell('input keyevent BACK');
   await until('le premier retour ferme le clavier', () => page.evaluate((before) => innerHeight === before, full));
   // Juste après l'ouverture du clavier, Android donne parfois ce premier retour à l'app.
   if (await page.evaluate(() => location.hash.startsWith('#/recherche'))) shell('input keyevent BACK');
-  await page.locator('.tabs').waitFor();
+  await page.locator('.dock').waitFor();
   await page.waitForFunction(() => document.body.children.length === 1);
   await screenshot('9-retour-de-recherche');
 
-  step('glisser de côté change de page, et le toucher suivant répond');
-  const swipe = async (from, to) => {
-    const [y, ...points] = await page.evaluate((shares) => [innerHeight / 2, ...shares.map((share) => innerWidth * share)].map((value) => Math.round(value * devicePixelRatio)), [from, to]);
-    shell(`input swipe ${points[0]} ${y} ${points[1]} ${y} 200`);
-  };
-  const arrived = async (title) => {
-    // Pendant le geste, les deux pages sont là : seule celle qui reste compte.
-    await page.waitForFunction((name) => document.body.children.length === 1 && document.querySelector('.head h1')?.innerText === name, title);
-  };
-  await swipe(0.8, 0.2);
-  await arrived('Inspirations');
-  await swipe(0.8, 0.2);
-  await arrived('Envois');
-  await swipe(0.2, 0.8);
-  await arrived('Inspirations');
-  await screenshot('10-glissement');
-  await tap(page.getByRole('link', { name: 'Bibliothèque' }).last());
-  await arrived('Bibliothèque');
+  step('le + ouvre la feuille d’ajout, et le geste retour la referme');
+  await tap(page.locator('.dock .plus'));
+  await page.waitForFunction(() => document.activeElement.id === 'link');
+  await until('le clavier de l’ajout est ouvert', () => page.evaluate((before) => innerHeight < before - 100, full));
+  await screenshot('10-ajout');
+  shell('input keyevent BACK');
+  // Le premier geste retour peut ne refermer que le clavier.
+  await pause(700);
+  if (await page.locator('.adding').count()) shell('input keyevent BACK');
+  await page.locator('.adding').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.body.children.length === 1);
 
   step('le geste retour quitte l’app sans rouvrir la page d’avant l’appairage');
   for (let attempt = 0; attempt < 20 && isInFront(); attempt += 1) {
@@ -266,7 +259,7 @@ try {
   assert.doesNotMatch(await page.evaluate(() => location.href), /mnesie\.invalid|chrome-error/);
   shell(`am start -W -n ${ACTIVITY}`);
   await until('Mnésie est revenue devant', isInFront);
-  await page.locator('.tabs').waitFor();
+  await page.locator('.dock').waitFor();
 
   step('sans relais, un partage est gardé et rend la main');
   await relay.down();
@@ -324,10 +317,11 @@ try {
   page = await openPage();
   await page.locator('.row').first().waitFor();
   await page.locator('.synced', { hasText: 'Hors ligne' }).waitFor();
-  await page.getByRole('link', { name: 'Envois' }).last().click();
+  await page.locator('.banner.only-phone').last().click();
   await page.getByText('En attente du PC').first().waitFor();
   await screenshot('6-envois-hors-ligne');
   await page.goBack();
+  await page.locator('.adding').waitFor({ state: 'detached' });
   await page.locator('.row').first().click();
   await screenshot('7-fiche-hors-ligne');
   await relay.up();

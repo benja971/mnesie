@@ -150,6 +150,7 @@
           pkgs.tesseract
           pkgs.imagemagick
           pkgs.xclip
+          pkgs.dragon-drop
           pkgs.xdotool
           pkgs.openbox
           pkgs.xorg-server

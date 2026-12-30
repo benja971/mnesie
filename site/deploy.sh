@@ -26,3 +26,11 @@ script='
 '
 tar -C dist -cz . | ssh "$host" "bash -c '$script' deploy '$folder' '$version'"
 echo "En ligne : $version"
+
+# Prévient Bing et ceux qui s'en servent, comme DuckDuckGo. Google, lui, relit le sitemap.
+key=a15281da2feb56577b0f69e7c613079d
+curl -fsS -o /dev/null --json "$(node -e '
+  const urls = [...fs.readFileSync("dist/sitemap.xml", "utf8").matchAll(/<loc>(.+?)<\/loc>/g)].map(([, url]) => url);
+  const site = new URL(urls[0]);
+  console.log(JSON.stringify({ host: site.host, key: process.argv[1], keyLocation: `${site.origin}/${process.argv[1]}.txt`, urlList: urls }));
+' "$key")" https://api.indexnow.org/indexnow && echo 'Bing prévenu' || echo 'Bing non prévenu : à refaire à la prochaine mise en ligne'

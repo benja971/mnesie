@@ -9,8 +9,8 @@ const request = async (path, options) => {
   throw new Error(body?.error?.message ?? `Mnésie a répondu ${response.status}`);
 };
 
-const write = (method, path, body) =>
-  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const write = (method, path, body, options) =>
+  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options });
 
 // Le relais, lui, répond 404. Une erreur du serveur local s'affiche dans l'app.
 export const isLaptop = async () => {
@@ -72,8 +72,22 @@ export const openLaptop = () => {
     timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() ? 2_000 : 10_000);
   };
 
+  // Seule la fenêtre du PC en reçoit : un navigateur n'a pas ce canal.
+  const files = globalThis.webkit?.messageHandlers?.files;
+
   return {
     state,
+    /** Ajoute les fichiers de ces rangs dans le dernier dépôt, et dit ce que chacun est devenu. */
+    sendFiles:
+      files &&
+      (async (ranks) => {
+        const id = await files.postMessage(ranks);
+        return (await (await write('POST', '/api/drops', { id })).json()).files;
+      }),
+    reload: () => {
+      readAt = 0;
+      return refresh();
+    },
     start: (listener) => {
       changed = listener;
       document.addEventListener('visibilitychange', () => document.hidden || refresh());
@@ -82,9 +96,14 @@ export const openLaptop = () => {
     thumbnail: async (entry) => (entry.has_thumbnail ? `/api/thumbnails/${entry.capture_id}` : null),
     media: (entry) =>
       entry.media.map(({ artifact_id: id, mime }) => ({ mime, url: `/api/media/${entry.capture_id}/${id}` })),
+    pictures: async (entry) => {
+      const { images } = await (await request(`/api/key-images/${entry.capture_id}`)).json();
+      return images.map((image) => ({ ...image, url: `/api/key-images/${entry.capture_id}/${image.artifact_id}` }));
+    },
     cover: async (entry, post) => (post.cover ? `/api/media/${entry.capture_id}/${post.cover}` : null),
     annotate: async (entry, change) => {
-      await write('PUT', `/api/entries/${entry.id}`, change);
+      // La demande va au bout même si la page se ferme.
+      await write('PUT', `/api/entries/${entry.id}`, change, { keepalive: true });
       readAt = 0;
       await refresh();
     },
@@ -99,6 +118,10 @@ export const openLaptop = () => {
     },
     revoke: async (name) => {
       await request(`/api/devices/${name}`, { method: 'DELETE' });
+      await refresh();
+    },
+    forget: async (send) => {
+      await request(`/api/sends/${send.job_id}/${send.position}`, { method: 'DELETE' });
       await refresh();
     },
     retry: async (send) => {

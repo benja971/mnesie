@@ -411,6 +411,7 @@ fn the_app_is_served_without_a_token_from_the_same_origin() {
     let mut response = ureq::get(format!("{}/", relay.url)).call().expect("page");
     let policy = response.headers()["content-security-policy"].clone();
     assert!(policy.to_str().expect("CSP").contains("default-src 'self'"));
+    assert_eq!(response.headers()["x-robots-tag"], "noindex");
     let page = response.body_mut().read_to_string().expect("corps");
     assert_eq!(page, "<title>Mnésie</title>");
     assert_eq!(relay.call("GET", "/../relay.db", PHONE, b"").0, 404);

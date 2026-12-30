@@ -1,14 +1,16 @@
 ---
 import '../styles/site.css';
 import { RELAY, REPO, WEB_APP } from '../data/links.js';
-const { title, description, current } = Astro.props;
+const { title, description, current, data } = Astro.props;
 const PAGES = [
   ['accueil', '/', 'Accueil'],
   ['fonctionnement', '/fonctionnement.html', 'Fonctionnement'],
   ['projet', '/le-projet.html', 'Le projet'],
   ['telecharger', '/telecharger.html', 'Télécharger'],
 ];
-const image = new URL('/partage.png', Astro.site);
+const image = new URL('/partage.jpg', Astro.site);
+// La même adresse que dans le sitemap : `/` et non `/index.html`. La page 404 n'en a pas.
+const address = current === '404' ? null : new URL(current === 'accueil' ? '/' : `${Astro.url.pathname.replace(/\.html$/, '')}.html`, Astro.site);
 ---
 <!doctype html>
 <html lang="fr">
@@ -17,12 +19,26 @@ const image = new URL('/partage.png', Astro.site);
     <meta name="viewport" content="width=device-width, interactive-widget=resizes-content" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    {address ? <link rel="canonical" href={address} /> : <meta name="robots" content="noindex" />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Mnésie" />
+    <meta property="og:locale" content="fr_FR" />
+    {address && <meta property="og:url" content={address} />}
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="« Celui avec la courbe jaune » : décris un souvenir, Mnésie le retrouve." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#060708" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {/* Google n'affiche pas les icônes SVG dans ses résultats. */}
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="192x192" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    {/* Prouve à la Search Console de Google que le site est à Benjamin : à garder, même après la validation. */}
+    {current === 'accueil' && <meta name="google-site-verification" content="cftMcjhyd_-CmDByh3Z2jLz58xGnvlgei0gDYHlZowU" />}
+    {data && <script is:inline type="application/ld+json" set:html={JSON.stringify(data)} />}
     {/* Ici plutôt que dans la feuille de style : Chrome sautait parfois la transition quand elle arrivait après lui. */}
     <style is:inline>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
   </head>

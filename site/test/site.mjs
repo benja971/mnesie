@@ -192,6 +192,29 @@ const checks = {
     const { status } = await fetch(`${url}/confidentialite.html`);
     assert.equal(status, links ? 200 : 404);
   },
+  'les moteurs de recherche trouvent chaque page, une seule fois': async () => {
+    const read = async (path) => (await fetch(url + path)).text();
+    const robots = await read('/robots.txt');
+    const [, sitemap] = robots.match(/^Sitemap: (.+)$/m);
+    const listed = [...(await read(new URL(sitemap).pathname)).matchAll(/<loc>(.+?)<\/loc>/g)].map(([, address]) => address);
+    assert.ok(listed.length >= 5);
+    const pages = await Promise.all(listed.map(async (address) => {
+      const html = await read(new URL(address).pathname);
+      const canonical = html.match(/<link rel="canonical" href="(.+?)"/)[1];
+      assert.equal(canonical, address);
+      assert.doesNotMatch(html, /name="robots"/);
+      const [title, description] = [html.match(/<title>(.+?)<\/title>/)[1], html.match(/<meta name="description" content="(.+?)"/)[1]];
+      assert.ok(title.length <= 60, `${title.length} : ${title}`);
+      assert.ok(description.length <= 170, `${description.length} : ${description}`);
+      return { title, description };
+    }));
+    assert.equal(new Set(pages.map(({ title }) => title)).size, listed.length);
+    assert.equal(new Set(pages.map(({ description }) => description)).size, listed.length);
+    const data = JSON.parse((await read('/')).match(/<script type="application\/ld\+json">(.+?)<\/script>/)[1]);
+    assert.deepEqual(data['@graph'].map((thing) => thing['@type']), ['WebSite', 'SoftwareApplication']);
+    assert.match(await read('/404.html'), /name="robots" content="noindex"/);
+    for (const file of ['/partage.jpg', '/favicon.png', '/favicon.ico', '/apple-touch-icon.png']) assert.equal((await fetch(url + file)).status, 200, file);
+  },
   'toutes les pages tiennent sur un téléphone': async () => {
     for (const path of ['/', '/fonctionnement.html', '/le-projet.html', '/telecharger.html', '/mentions.html', '/confidentialite.html', '/404.html']) {
       const page = await open({ viewport: { width: 360, height: 740 } }, path);

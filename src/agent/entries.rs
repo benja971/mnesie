@@ -435,11 +435,13 @@ pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     match shared_source(url).ok()? {
         SharedSource::Instagram { post, .. } => Some(post_entry_id(&post)),
         SharedSource::LinkedIn { .. } => None,
-        SharedSource::Page { url } => Some(entry_id(&format!(
-            "source:{}",
-            sha256_bytes(url.as_bytes())
-        ))),
+        SharedSource::Page { url } => Some(entry_id_for_content(&sha256_bytes(url.as_bytes()))),
     }
+}
+
+/// Identifiant de l'Entrée d'un fichier, d'après l'empreinte de son contenu.
+pub(super) fn entry_id_for_content(sha256: &str) -> String {
+    entry_id(&format!("source:{sha256}"))
 }
 
 /// Identifiant de l'Entrée d'un Envoi. Sa Capture fait foi dès qu'elle existe.
@@ -730,7 +732,7 @@ fn video_duration(video: &Path, sha256: &str) -> Option<f64> {
     measured.parse().ok().filter(|seconds| *seconds > 0.0)
 }
 
-fn cache_dir(name: &str) -> Result<PathBuf> {
+pub(super) fn cache_dir(name: &str) -> Result<PathBuf> {
     let path = dirs::cache_dir()
         .context("resolving cache directory")?
         .join("mnesie")
@@ -783,7 +785,7 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     resized(&directory, &source, THUMBNAIL_WIDTH).map(Some)
 }
 
-/// Couverture d'un post d'un profil, réduite pour le téléphone.
+/// Couverture d'un post d'un profil ou image d'une vidéo, réduite.
 pub(super) fn cover(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
     let (directory, manifest) = capture(capture_id)?;
     let source = super::artifact_for(&manifest, artifact_id).context("unknown cover")?;
@@ -863,7 +865,7 @@ pub(super) fn media_file(capture_id: &str, artifact_id: &str) -> Result<Option<(
         .transpose()
 }
 
-fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
+pub(super) fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
     super::validate_id(capture_id, "capture")?;
     let directory = captures_dir()?.join(capture_id);
     let manifest = read_json(&directory.join("manifest.json"))?;

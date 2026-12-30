@@ -3,7 +3,7 @@
 import { openMenu, leaveMenu, isMenuOpen, ticked } from './actions.js';
 import { h, icon, keys } from './dom.js';
 import { ORIGINS, author, joined, length, plural } from './entry.js';
-import { glide, wantsMotion } from './motion.js';
+import { glide, unroll, wantsMotion } from './motion.js';
 import { excerpt, marks } from './search.js';
 
 const MORE_ORIGINS = { ...ORIGINS, title: 'Titre', author: 'Auteur', terms: 'Mots associés' };
@@ -285,5 +285,6 @@ export const openSeek = (tools, query, closed) => {
   document.body.append(dialog);
   dialog.showModal();
   seek.begin();
+  unroll(dialog);
   return { refresh: seek.refresh, close };
 };

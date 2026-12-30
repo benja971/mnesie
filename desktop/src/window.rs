@@ -5,16 +5,18 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use webkit6::prelude::*;
-use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
+use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType, WebProcessTerminationReason};
 
 use crate::link::{self, Destination};
-use crate::{LOG_DOMAIN, open_in_browser, size, waiting};
+use crate::{LOG_DOMAIN, clipboard, files, frame, open_in_browser, size, waiting};
 
 const MAIN: &str = "main";
+const CLOSING: &str = "closing";
 const APP: &str = "app";
 const WAITING: &str = "waiting";
 const CRASHED: &str = "crashed";
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+const SAVE_DELAY: Duration = Duration::from_secs(2);
 const ZOOM_STEP: f64 = 1.1;
 const ZOOM_RANGE: (f64, f64) = (0.5, 3.0);
 
@@ -63,6 +65,8 @@ fn find(app: &gtk::Application) -> Option<gtk::Window> {
 fn view_of(window: &gtk::Window) -> Option<webkit6::WebView> {
     window
         .child()
+        .and_downcast::<gtk::Overlay>()?
+        .child()
         .and_downcast::<gtk::Stack>()?
         .child_by_name(APP)
         .and_downcast()
@@ -78,12 +82,19 @@ pub(crate) fn ensure_text_size() {
     }
 }
 
-/// Arrête Mnésie, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille.
+/// Arrête Mnésie, avec sa recherche cachée. La fenêtre fermée d'abord retient sa taille et la
+/// note en cours.
 pub(crate) fn quit(app: &gtk::Application) {
-    if let Some(window) = find(app) {
-        window.close();
-    }
-    app.quit();
+    let Some(window) = find(app) else {
+        app.quit();
+        return;
+    };
+    window.connect_destroy(glib::clone!(
+        #[weak]
+        app,
+        move |_| app.quit()
+    ));
+    window.close();
 }
 
 /// Ramène la fenêtre principale devant, ou l'ouvre.
@@ -102,6 +113,30 @@ pub(crate) fn present_screen(app: &gtk::Application, port: u16, address: &str) {
         view.load_uri(address);
     }
     window.present();
+}
+
+/// Détruit la fenêtre, déjà cachée, une fois la note en cours de frappe enregistrée par la page.
+/// Une page qui ne répond pas ne retient pas la fermeture.
+fn close_once_saved(window: gtk::ApplicationWindow, view: webkit6::WebView) {
+    glib::spawn_future_local(async move {
+        let saved = view.call_async_javascript_function_future(
+            "await globalThis.saveNotes?.()",
+            None,
+            None,
+            None,
+        );
+        if glib::future_with_timeout(SAVE_DELAY, saved).await.is_err() {
+            glib::g_warning!(LOG_DOMAIN, "la page n'a pas fini d'enregistrer à temps");
+        }
+        stop(&view);
+        window.destroy();
+    });
+}
+
+/// Arrête la page d'une vue qui va disparaître. Laissée à elle-même, elle finit d'abord ce
+/// qu'elle dessine, et son processus reste parfois plus de 30 s après la fenêtre.
+pub(crate) fn stop(view: &webkit6::WebView) {
+    view.terminate_web_process();
 }
 
 /// La vue de l'app et les écrans qui la remplacent quand elle ne peut pas s'afficher.
@@ -127,36 +162,51 @@ pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
 }
 
 fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
-    let view = web_view();
+    let view = web_view(&kept_session());
     let screens = screens(&view, port);
-    // L'app affiche déjà son nom : la barre ne garde que les boutons de la fenêtre.
-    let bar = gtk::HeaderBar::builder()
-        .title_widget(&gtk::Box::default())
-        .build();
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("Mnésie")
         .name(MAIN)
-        .titlebar(&bar)
         .width_request(360)
         .height_request(320)
-        .child(&screens)
         .build();
+    frame::wrap(&window, &view, &screens);
     size::restore(&window);
-    window.connect_close_request(|window| {
-        size::save(window);
-        glib::Propagation::Proceed
-    });
+    window.connect_close_request(glib::clone!(
+        #[weak]
+        view,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |window| {
+            size::save(window);
+            // Sans son nom, une nouvelle ouverture de Mnésie ne ramène pas cette fenêtre.
+            window.set_widget_name(CLOSING);
+            window.set_visible(false);
+            close_once_saved(window.clone(), view);
+            glib::Propagation::Stop
+        }
+    ));
     add_actions(&window, &view);
     follow_links(&window, &view, port);
+    files::receive(&window, &view);
     view.load_uri(address);
     view.grab_focus();
     window.upcast()
 }
 
-pub(crate) fn web_view() -> webkit6::WebView {
-    // Rien n'est gardé sur le disque : la bibliothèque est déjà sur ce PC.
-    let session = webkit6::NetworkSession::new_ephemeral();
+/// Garde sur le disque les réglages de la page, comme l'affichage en grille.
+fn kept_session() -> webkit6::NetworkSession {
+    let within = |directory: std::path::PathBuf| {
+        let path = directory.join("mnesie").join("fenetre");
+        path.to_str().map(str::to_owned)
+    };
+    let data = within(glib::user_state_dir());
+    let cache = within(glib::user_cache_dir());
+    webkit6::NetworkSession::new(data.as_deref(), cache.as_deref())
+}
+
+pub(crate) fn web_view(session: &webkit6::NetworkSession) -> webkit6::WebView {
     // L'app est locale : aucun proxy ne doit la voir passer.
     session.set_proxy_settings(webkit6::NetworkProxyMode::NoProxy, None);
     // Un clic sur une couverture lance la vidéo avec le son.
@@ -164,11 +214,12 @@ pub(crate) fn web_view() -> webkit6::WebView {
         .autoplay(webkit6::AutoplayPolicy::Allow)
         .build();
     let view = webkit6::WebView::builder()
-        .network_session(&session)
+        .network_session(session)
         .website_policies(&policies)
         .build();
     // Pas de page blanche avant le premier affichage.
     view.set_background_color(&gdk::RGBA::new(0.035, 0.039, 0.043, 1.0));
+    clipboard::listen(&view);
     view
 }
 
@@ -257,9 +308,11 @@ fn wait_for_service(view: &webkit6::WebView, screens: &gtk::Stack, port: u16) {
     view.connect_load_changed(glib::clone!(
         #[weak]
         screens,
-        move |_, event| {
+        move |view, event| {
             if event == webkit6::LoadEvent::Committed {
                 screens.set_visible_child_name(APP);
+                // L'écran d'attente avait pris le clavier.
+                view.grab_focus();
             }
         }
     ));
@@ -279,6 +332,9 @@ fn wait_for_service(view: &webkit6::WebView, screens: &gtk::Stack, port: u16) {
         }
     ));
     view.connect_web_process_terminated(move |view, reason| {
+        if reason == WebProcessTerminationReason::TerminatedByApi {
+            return;
+        }
         glib::g_warning!(LOG_DOMAIN, "la vue web s'est arrêtée : {reason:?}");
         let address = view
             .uri()

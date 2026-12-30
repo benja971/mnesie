@@ -25,7 +25,10 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
-use super::{background, entries, pairing, print_json, sends, sha256_bytes, transcriptions};
+use super::{
+    background, dropped_files, entries, key_images, pairing, print_json, sends, sha256_bytes,
+    transcriptions,
+};
 use crate::model::Download;
 use crate::relay;
 
@@ -67,6 +70,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/actions.js"),
     ),
     (
+        "/pictures.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/pictures.js"),
+    ),
+    (
         "/seek.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/seek.js"),
@@ -102,9 +110,14 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/scan.js"),
     ),
     (
-        "/swipe.js",
+        "/adder.js",
         "text/javascript; charset=utf-8",
-        include_bytes!("../../app/swipe.js"),
+        include_bytes!("../../app/adder.js"),
+    ),
+    (
+        "/drop.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/drop.js"),
     ),
     (
         "/sw.js",
@@ -242,6 +255,11 @@ async fn serve(port: u16) -> Result<()> {
     let watched = Arc::clone(&download);
     std::thread::spawn(move || transcriptions::keep_up(&watched));
     std::thread::spawn(background::keep_syncing);
+    std::thread::spawn(|| {
+        if let Err(error) = dropped_files::remove_finished() {
+            eprintln!("Anciens dépôts non effacés : {error:#}");
+        }
+    });
     axum::serve(listener, router(address, download))
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
@@ -263,12 +281,19 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .route("/api/entries/{entry_id}", put(annotate))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
+        .route("/api/drops", post(add_dropped_files))
+        .route("/api/sends/{job_id}/{position}", delete(forget_send))
         .route("/api/setup", get(read_setup))
         .route("/api/devices", post(invite))
         .route("/api/devices/{name}", delete(revoke))
         .with_state(download)
         .route("/api/thumbnails/{capture_id}", get(read_thumbnail))
         .route("/api/media/{capture_id}/{artifact_id}", get(read_media))
+        .route("/api/key-images/{capture_id}", get(read_key_images))
+        .route(
+            "/api/key-images/{capture_id}/{artifact_id}",
+            get(read_key_image),
+        )
         .layer(
             CompressionLayer::new().compress_when(
                 DefaultPredicate::new()
@@ -359,7 +384,7 @@ async fn annotate(Path(entry_id): Path<String>, Json(change): Json<AnnotationCha
 
 async fn read_sends(headers: HeaderMap) -> ApiResult {
     let content = blocking(|| {
-        serde_json::to_vec(&json!({"sends": sends::list()?})).context("serializing Sends")
+        serde_json::to_vec(&json!({"sends": sends::shown()?})).context("serializing Sends")
     })
     .await?;
     Ok(cached(&headers, "application/json", content))
@@ -377,6 +402,21 @@ async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
     })
     .await?;
     Ok(StatusCode::ACCEPTED.into_response())
+}
+
+#[derive(Deserialize)]
+struct Drop {
+    id: String,
+}
+
+async fn add_dropped_files(Json(drop): Json<Drop>) -> ApiResult {
+    let files = blocking(move || dropped_files::add(&drop.id)).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"files": files}))).into_response())
+}
+
+async fn forget_send(Path((job_id, position)): Path<(String, usize)>) -> ApiResult {
+    blocking(move || sends::forget(&job_id, position)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Ce que l'app prépare toute seule, et les appareils reliés.
@@ -425,6 +465,19 @@ async fn read_media(
         Some((path, mime)) => file(path, Some(mime), request).await,
         None => Ok(StatusCode::NOT_FOUND.into_response()),
     }
+}
+
+async fn read_key_images(Path(capture_id): Path<String>) -> ApiResult {
+    let images = blocking(move || key_images::list(&capture_id)).await?;
+    Ok(Json(json!({"images": images})).into_response())
+}
+
+async fn read_key_image(
+    Path((capture_id, artifact_id)): Path<(String, String)>,
+    request: Request,
+) -> ApiResult {
+    let path = blocking(move || entries::cover(&capture_id, &artifact_id)).await?;
+    file(path, None, request).await
 }
 
 /// Sert un fichier immuable, par plages d'octets pour avancer dans une vidéo.
