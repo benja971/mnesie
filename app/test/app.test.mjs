@@ -313,14 +313,16 @@ test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () =
   const wide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${PC}/#/bibliotheque`);
-  const chips = page.locator('[data-strip="themes"]');
-  await page.locator('.strip.after').waitFor();
+  // L'écran large, avec sa rangée de filtres, reste un instant pendant le passage à l'étroit.
+  const strip = (state) => page.locator(`.shell:not(.leaving) .strip${state}:has([data-strip="themes"])`);
+  const chips = strip('').locator('[data-strip]');
+  await strip('.after').waitFor();
   assert.equal(await chips.evaluate((row) => new Set([...row.children].map((chip) => chip.offsetTop)).size), 1);
   await chips.hover();
   await page.mouse.wheel(0, 900);
-  await page.locator('.strip.before:not(.after)').waitFor();
+  await strip('.before:not(.after)').waitFor();
   await chips.getByRole('button', { name: 'Tout', exact: true }).evaluate((chip) => chip.click());
-  await page.locator('.strip.after:not(.before)').waitFor();
+  await strip('.after:not(.before)').waitFor();
   await page.setViewportSize(wide);
 
   // La fenêtre d'ajout : ce qui avance, ce qui a échoué, et rien d'autre.

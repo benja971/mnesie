@@ -5,7 +5,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use webkit6::prelude::*;
-use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType};
+use webkit6::{ContextMenuAction, NetworkError, PolicyDecisionType, WebProcessTerminationReason};
 
 use crate::link::{self, Destination};
 use crate::{LOG_DOMAIN, clipboard, files, frame, open_in_browser, size, waiting};
@@ -106,6 +106,12 @@ pub(crate) fn present_screen(app: &gtk::Application, port: u16, address: &str) {
     window.present();
 }
 
+/// Arrête la page d'une vue qui va disparaître. Laissée à elle-même, elle finit d'abord ce
+/// qu'elle dessine, et son processus reste parfois plus de 30 s après la fenêtre.
+pub(crate) fn stop(view: &webkit6::WebView) {
+    view.terminate_web_process();
+}
+
 /// La vue de l'app et les écrans qui la remplacent quand elle ne peut pas s'afficher.
 pub(crate) fn screens(view: &webkit6::WebView, port: u16) -> gtk::Stack {
     let screens = gtk::Stack::new();
@@ -140,10 +146,17 @@ fn build(app: &gtk::Application, port: u16, address: &str) -> gtk::Window {
         .build();
     frame::wrap(&window, &view, &screens);
     size::restore(&window);
-    window.connect_close_request(|window| {
-        size::save(window);
-        glib::Propagation::Proceed
-    });
+    window.connect_close_request(glib::clone!(
+        #[weak]
+        view,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |window| {
+            size::save(window);
+            stop(&view);
+            glib::Propagation::Proceed
+        }
+    ));
     add_actions(&window, &view);
     follow_links(&window, &view, port);
     files::receive(&window, &view);
@@ -289,6 +302,9 @@ fn wait_for_service(view: &webkit6::WebView, screens: &gtk::Stack, port: u16) {
         }
     ));
     view.connect_web_process_terminated(move |view, reason| {
+        if reason == WebProcessTerminationReason::TerminatedByApi {
+            return;
+        }
         glib::g_warning!(LOG_DOMAIN, "la vue web s'est arrêtée : {reason:?}");
         let address = view
             .uri()
