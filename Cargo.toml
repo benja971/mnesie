@@ -1,6 +1,6 @@
 [package]
 name = "mnesie"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "MIT"
 description = "Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens"
