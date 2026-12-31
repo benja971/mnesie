@@ -4369,6 +4369,8 @@ while [ -e "$here/curl-gate" ]; do :; done
 answer=curl-response
 read -r body < "$here/curl-body" || true
 case "$body" in
+  *"un autre alphabet"*) answer=curl-repair ;;
+  *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
 esac
@@ -4408,6 +4410,7 @@ fn remote_response_of(finish_reason: &str, nature: &str) -> String {
         "termes_fr": ["librairie de graphiques"],
         "termes_en": ["react chart library"],
         "type": nature,
+        "son": "musique",
     });
     model_answer(finish_reason, &description)
 }
@@ -4448,6 +4451,49 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
             .as_str()
             .expect("identifiant de Job"),
     )
+}
+
+#[test]
+fn a_damaged_answer_is_repaired_or_asked_again() {
+    let env = TestEnv::new("remote-derive-retry");
+    let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
+    configure_remote_derive(&env, "0", &damaged);
+    let title = |env: &TestEnv| {
+        let capture_id = create_text_capture(env);
+        let finished = run_remote_derive(env, &capture_id);
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+        let derivative = env
+            .xdg_data
+            .join("mnesie/v2/captures")
+            .join(&capture_id)
+            .join("derivatives")
+            .join(
+                finished["derive_id"]
+                    .as_str()
+                    .expect("identifiant de Dérivé"),
+            );
+        let card: Value = serde_json::from_str(
+            &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+        )
+        .expect("Fiche JSON valide");
+        card["knowledge_core"]["title"].clone()
+    };
+    // Sans correction, les lettres étrangères partent seules.
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+
+    let env = TestEnv::new("remote-derive-repaired");
+    configure_remote_derive(&env, "0", &damaged);
+    let repaired = json!({"choices": [{
+        "finish_reason": "stop", "message": {"content": "Bibliothèque libre de graphiques Nivo"},
+    }]});
+    fs::write(env.bin_dir.join("curl-repair"), repaired.to_string()).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque libre de graphiques Nivo");
+
+    // Une réponse sans fin est redemandée aussi.
+    let env = TestEnv::new("remote-derive-endless");
+    configure_remote_derive(&env, "0", &remote_response("length"));
+    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
 }
 
 #[test]
@@ -4497,6 +4543,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    assert_eq!(card["knowledge_core"]["voice"], "song");
     let responses = call_mcp(
         &env,
         &[

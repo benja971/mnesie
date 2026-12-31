@@ -1005,6 +1005,7 @@ struct KnowledgeCore {
     title: Option<String>,
     theme: Option<String>,
     nature: Option<String>,
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1022,6 +1023,7 @@ struct KnowledgeCardRecord {
     search_terms: Vec<String>,
     title: Option<String>,
     theme: Option<String>,
+    voice: Option<String>,
     source_identity: String,
     supersession_key: String,
     source_locator: String,
@@ -5235,6 +5237,7 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 search_terms: card.knowledge_core.search_terms,
                 title: card.knowledge_core.title,
                 theme: card.knowledge_core.theme,
+                voice: card.knowledge_core.voice,
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),

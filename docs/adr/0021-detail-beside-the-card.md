@@ -10,6 +10,8 @@ tutoriel ou d'un guide de design. Allonger toutes les Fiches rendrait les souven
 Le Modèle distant écrit donc toujours la même Fiche courte et classe la Source. Si ce n'est pas un
 souvenir, un second Job écrit la Partie détaillée. Le bouton « Détailler » la demande pour le reste.
 
+- **Dans le doute, détailler** : un détail en trop gêne moins qu'une information perdue. Trois codes
+  couleur ou cotes en pixels suffisent, même si le Modèle a répondu « souvenir ».
 - **Un Dérivé séparé** : la Fiche s'affiche sans attendre, et un détail raté ne la fait pas perdre.
 - **Lire, puis écrire** : le serveur accepte quatre images par appel. Les images sont lues par
   groupes, puis le détail est écrit d'après les textes et ces lectures.

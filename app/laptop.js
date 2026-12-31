@@ -104,6 +104,10 @@ export const openLaptop = () => {
     shot: (captureId, id) => ({ small: `/api/key-images/${captureId}/${id}`, full: `/api/media/${captureId}/${id}` }),
     detail: async (entry) => {
       await write('POST', `/api/details/${entry.capture_id}`);
+      // La demande est acceptée : l'app le dit sans attendre la prochaine lecture.
+      state.details = [...state.details.filter(({ capture_id: id }) => id !== entry.capture_id), { capture_id: entry.capture_id }];
+      seen['/api/sends'] = null;
+      changed();
       await refresh();
     },
     cover: async (entry, post) => (post.cover ? `/api/media/${entry.capture_id}/${post.cover}` : null),

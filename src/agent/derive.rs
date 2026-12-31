@@ -175,6 +175,8 @@ struct KnowledgeCore {
     theme: Option<String>,
     #[serde(default)]
     nature: Option<String>,
+    #[serde(default)]
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -597,12 +599,15 @@ fn validate_knowledge_core(
         &knowledge_core.title,
         &knowledge_core.theme,
         &knowledge_core.nature,
+        &knowledge_core.voice,
     ]
     .into_iter()
     .flatten()
     .any(|label| label.trim().is_empty())
     {
-        return invalid_recipe_output("knowledge-card title, theme and nature must not be empty");
+        return invalid_recipe_output(
+            "knowledge-card title, theme, nature and voice must not be empty",
+        );
     }
     validate_coverage(
         knowledge_core.coverage,

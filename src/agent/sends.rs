@@ -181,9 +181,15 @@ pub(super) fn jobs() -> Result<Vec<Job>> {
         right
             .created_at
             .cmp(&left.created_at)
-            .then_with(|| right.id.cmp(&left.id))
+            .then_with(|| launched(right).cmp(launched(left)))
     });
     Ok(jobs)
+}
+
+/// Fin de l'identifiant d'un Job : son instant exact. Le PID qui la précède ne suit pas
+/// l'ordre des lancements.
+fn launched(job: &Job) -> &str {
+    job.id.rsplit('-').next().unwrap_or_default()
 }
 
 fn current_job(path: &Path) -> Result<Job> {

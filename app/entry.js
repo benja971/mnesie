@@ -116,6 +116,23 @@ const detailText = ({ detail }) => {
 /** Les images que le détail cite, à joindre d'office pour Claude. */
 export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }) => items.map((item) => item.artifact_id)).filter(Boolean));
 
+/** Moins de mots par seconde que dans une vraie parole ou une chanson bien lue. */
+const SLOWEST_SPEECH = 1.5;
+
+const isGarbled = (transcript) => {
+  const letters = transcript.match(/\p{L}/gu) ?? [];
+  return letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
+};
+
+/** Pourquoi la transcription n'est que du bruit : un titre et une explication, ou `null`. */
+export const noise = ({ transcript, transcript_uncertain: isUncertain, voice, duration_secs: duration }) => {
+  if (!transcript) return null;
+  if (isUncertain && isGarbled(transcript)) return ['Transcription illisible', "Le son a donné des mots sans rapport : c'est souvent de la musique."];
+  if (voice === 'song') return ['Musique de fond', "Ce sont les paroles de la musique, pas celles de la vidéo."];
+  if (isUncertain && duration && transcript.trim().split(/\s+/).length / duration < SLOWEST_SPEECH) return ['Transcription douteuse', "Peu de mots, et mal lus : c'est souvent de la musique."];
+  return null;
+};
+
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -126,7 +143,7 @@ const describe = (entry, withPaths) => {
     ['En détail', detailText(entry)],
     [names.visual, entry.visual],
     ['Outils cités', entry.tools],
-    [transcriptTitle(entry), entry.transcript],
+    [transcriptTitle(entry), noise(entry) ? null : entry.transcript],
     [names.caption, entry.caption],
     ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],
