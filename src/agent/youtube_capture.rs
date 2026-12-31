@@ -361,6 +361,8 @@ impl Download<'_> {
                     .arg(self.info_path())
                     // 720p suffit pour lire un écran. `lang` garde le son d'origine.
                     .args(["-S", "lang,res:720,vcodec:h264,acodec:aac"])
+                    // YouTube refuse parfois un format et en sert un autre, équivalent.
+                    .arg("--check-formats")
                     .args(["-f", "bv*+ba/b", "--merge-output-format", "mp4"])
                     .args(["--remux-video", "mp4"])
                     .args(["--max-filesize", &download_limit.to_string()])
