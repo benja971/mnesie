@@ -173,7 +173,7 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | Outil | Rôle |
 | --- | --- |
 | `search` | Recherche de connaissance, un Résultat par Source |
-| `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, liste des textes |
+| `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, partie détaillée, liste des textes |
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
 | `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
 

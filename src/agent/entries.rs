@@ -106,47 +106,67 @@ struct ProfilePost {
     cover: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct EntryDetail {
+/// Sert à l'app et au MCP : les descriptions en anglais s'adressent au modèle qui la lit.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct EntryDetail {
     /// Capture dont viennent ses images.
+    #[schemars(description = "The `capture_id` to give to `view_images` for the images below.")]
     capture_id: String,
+    #[schemars(description = "Rules or steps, written by a model from the texts and images.")]
     sections: Vec<EntryDetailSection>,
+    #[schemars(description = "What was read on each image. Exact values are most often here.")]
     screens: Vec<EntryScreen>,
+    #[schemars(description = "What the post does not say and one would need to apply it.")]
     unspecified: Vec<String>,
 }
 
 /// Le texte lu sur une image. La lecture est automatique : l'image reste à côté.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 struct EntryScreen {
     artifact_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     time_secs: Option<f64>,
+    #[schemars(
+        description = "Text copied from the image by a model. Small print can be misread: \
+                              the image is right."
+    )]
     text: String,
+    #[schemars(
+        description = "What a model believes the image shows. Sometimes wrong: check the \
+                              image before relying on it."
+    )]
     shows: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 struct EntryDetailSection {
     title: String,
     items: Vec<EntryDetailItem>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 struct EntryDetailItem {
     text: String,
+    #[schemars(description = "Numbers, colours, commands and names this item relies on.")]
     values: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Why, when the post gives a reason.")]
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "said: its values are in the speech or the caption. written: they \
+                              are in the text of the images. Absent: not established."
+    )]
     origin: Option<DetailOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "The image that shows it, for `view_images`.")]
     artifact_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     time_secs: Option<f64>,
 }
 
 /// Le dernier détail écrit pour cette Source, quelle que soit sa Capture.
-fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
+pub(super) fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
     let mut newest: Option<(u64, &str, Detail)> = None;
     for manifest in manifests {
         if let Some((written_at, detail)) = derive::detail(&manifest.capture_id)?

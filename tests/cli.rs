@@ -7706,6 +7706,14 @@ fn a_source_with_rules_gets_its_detail_after_its_card() {
     assert_eq!(detail["unspecified"], json!(["La largeur des cartes."]));
     assert_eq!(detail["capture_id"], capture_id);
 
+    let responses = call_mcp(&env, &[("get_record", json!({"capture_id": capture_id}))]);
+    let record = &responses[1]["structuredContent"];
+    assert_eq!(
+        &record["detail"], detail,
+        "l'app et le MCP disent la même chose"
+    );
+    assert_eq!(record["voice"], "song");
+
     let derivatives = env
         .xdg_data
         .join("mnesie/v2/captures")
@@ -7730,6 +7738,8 @@ fn a_keepsake_gets_its_detail_only_on_request() {
     let detail_of = || serve.request("/api/library", &[])["entries"][0]["detail"].clone();
     assert_eq!(settled_details(&serve), json!([]));
     assert_eq!(detail_of(), Value::Null);
+    let responses = call_mcp(&env, &[("get_record", json!({"capture_id": capture_id}))]);
+    assert!(responses[1]["structuredContent"].get("detail").is_none());
 
     let ask = || serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
     // Une panne se voit, et la demande suivante la remplace.
