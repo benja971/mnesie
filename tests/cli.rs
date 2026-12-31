@@ -8299,3 +8299,357 @@ fn a_background_sync_started_during_an_uninstall_stops() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// Une bibliothèque qu'un Agent remplit, et une page qui la lit comme l'app.
+struct AgentLibrary {
+    env: TestEnv,
+    serve: RunningServe,
+}
+
+impl AgentLibrary {
+    fn new(label: &str) -> Self {
+        let env = TestEnv::new(label);
+        let serve = RunningServe::start(&env);
+        Self { env, serve }
+    }
+
+    fn call(&self, tool: &str, arguments: Value) -> Value {
+        call_mcp(&self.env, &[(tool, arguments)]).remove(1)
+    }
+
+    fn note(&self, title: &str, text: &str) -> String {
+        let saved = self.call("save_note", json!({"title": title, "text": text}));
+        assert_eq!(saved["structuredContent"]["state"], "saved", "{saved}");
+        saved["structuredContent"]["capture_id"]
+            .as_str()
+            .expect("Capture de la note")
+            .to_string()
+    }
+
+    fn entries(&self) -> Vec<Value> {
+        self.serve.request("/api/library", &[])["entries"]
+            .as_array()
+            .expect("Entrées")
+            .clone()
+    }
+
+    fn found(&self, query: &str) -> Vec<Value> {
+        self.call("search", json!({"query": query}))["structuredContent"]["results"]
+            .as_array()
+            .expect("Résultats")
+            .clone()
+    }
+}
+
+fn error_text(response: &Value) -> &str {
+    assert_eq!(response["isError"], true, "{response}");
+    response["content"][0]["text"].as_str().expect("erreur")
+}
+
+#[test]
+fn a_note_saved_by_an_assistant_is_found_and_marked_as_its_own() {
+    let library = AgentLibrary::new("mcp-note");
+    let title = "Relais v1.2 / choix du chiffrement";
+    let text = "On garde AES-GCM, car le téléphone le calcule sans dépendance.";
+    let arguments = json!({"title": title, "text": text, "theme": "Outils et open source"});
+
+    let saved = library.call("save_note", arguments.clone());
+    assert_eq!(saved["structuredContent"]["state"], "saved", "{saved}");
+    let capture_id = &saved["structuredContent"]["capture_id"];
+    let again = library.call("save_note", arguments);
+    assert_eq!(again["structuredContent"]["state"], "already_saved");
+    assert_eq!(&again["structuredContent"]["capture_id"], capture_id);
+
+    let entries = library.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["title"], title);
+    assert_eq!(entries[0]["theme"], "Outils et open source");
+    assert_eq!(entries[0]["text"], text);
+    assert_eq!(entries[0]["added_by"], "test");
+    let found = library.found("chiffrement téléphone");
+    assert_eq!(found[0]["title"], title, "{found:?}");
+    assert_eq!(found[0]["added_by"], "test");
+    let record = library.call("get_record", json!({"capture_id": capture_id}));
+    assert_eq!(record["structuredContent"]["title"], title);
+    assert_eq!(record["structuredContent"]["added_by"], "test");
+}
+
+#[test]
+fn a_note_never_reaches_the_remote_model() {
+    let env = detailed_env("mcp-note-private", "conseils");
+    let saved = &call_mcp(
+        &env,
+        &[(
+            "save_note",
+            json!({"title": "Privé", "text": "Le mot du garage."}),
+        )],
+    )[1];
+    assert_eq!(saved["structuredContent"]["state"], "saved", "{saved}");
+    let capture_id = saved["structuredContent"]["capture_id"]
+        .as_str()
+        .expect("Capture");
+    let capture = inspect_agent_capture(&env, capture_id);
+    let derivatives = capture["derivatives"].as_array().expect("Dérivés");
+    assert_eq!(derivatives.len(), 1);
+    assert_eq!(derivatives[0]["provider"]["name"], "mnesie-local-derive");
+}
+
+#[test]
+fn an_invalid_note_or_link_is_refused_with_its_reason() {
+    let library = AgentLibrary::new("mcp-refused");
+    let note = |title: &str, text: &str| json!({"title": title, "text": text});
+    for (tool, arguments, reason) in [
+        ("save_note", note(" ", "texte"), "title must not be empty"),
+        ("save_note", note("Titre", " \n "), "text must not be empty"),
+        ("save_note", note(&"é".repeat(91), "texte"), "90 characters"),
+        (
+            "save_note",
+            note("Titre", &"é".repeat(50_001)),
+            "50000 characters",
+        ),
+        (
+            "save_note",
+            json!({"title": "Titre", "text": "texte", "theme": "Cuisine"}),
+            "theme must be one of",
+        ),
+        (
+            "save_link",
+            json!({"url": "http://192.168.1.1/"}),
+            "publique",
+        ),
+        (
+            "save_link",
+            json!({"url": "file:///etc/passwd"}),
+            "adresse web",
+        ),
+    ] {
+        let response = library.call(tool, arguments);
+        assert!(error_text(&response).contains(reason), "{response}");
+    }
+    assert!(library.entries().is_empty());
+    let longest = library.call("save_note", note(&"é".repeat(90), &"é".repeat(50_000)));
+    assert_eq!(longest["structuredContent"]["state"], "saved", "{longest}");
+}
+
+#[test]
+fn a_link_saved_by_an_assistant_becomes_the_users_when_they_share_it() {
+    let env = detailed_env("mcp-link", "souvenir");
+    let serve = RunningServe::start(&env);
+    let save = || call_mcp(&env, &[("save_link", json!({"url": REEL}))]).remove(1);
+    let saved = save();
+    assert_eq!(
+        saved["structuredContent"]["state"], "in_progress",
+        "{saved}"
+    );
+    let entry = || serve.request("/api/library", &[])["entries"][0].clone();
+    let sends = || serve.request("/api/sends", &[])["sends"].clone();
+    let wait = |count: usize| {
+        let started = Instant::now();
+        while !sends().as_array().is_some_and(|sends| {
+            sends.len() == count && sends.iter().all(|send| send["state"] == "done")
+        }) {
+            assert!(started.elapsed() < Duration::from_mins(1), "{}", sends());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    wait(1);
+    assert_eq!(entry()["added_by"], "test");
+    assert_eq!(save()["structuredContent"]["state"], "already_saved");
+
+    let shared = serve.request("/api/sends", &["-d", &json!({"url": REEL}).to_string()]);
+    assert_eq!(shared, Value::Null);
+    wait(1);
+    assert_eq!(entry().get("added_by"), None);
+}
+
+#[test]
+fn an_edit_keeps_the_version_before() {
+    let library = AgentLibrary::new("mcp-edit");
+    let first = library.note("Port du relais", "Le relais écoute sur 8420.");
+    let edit = |capture_id: &str, change: Value| {
+        let mut arguments = change;
+        arguments["capture_id"] = json!(capture_id);
+        library.call("edit_record", arguments)
+    };
+
+    let edited = edit(
+        &first,
+        json!({"title": "Port du relais en prod", "note": "À relire", "text": "Le relais écoute sur 9443."}),
+    );
+    let second = edited["structuredContent"]["capture_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{edited}"))
+        .to_string();
+    assert_ne!(first, second);
+    let entries = library.entries();
+    assert_eq!(entries.len(), 1, "l'ancienne version ne se montre plus");
+    assert_eq!(entries[0]["title"], "Port du relais en prod");
+    assert_eq!(entries[0]["note"], "À relire");
+    assert_eq!(entries[0]["text"], "Le relais écoute sur 9443.");
+    assert!(library.found("8420").is_empty());
+    assert_eq!(library.found("prod")[0]["title"], "Port du relais en prod");
+
+    let renamed = edit(&second, json!({"title": ""}));
+    assert_eq!(
+        renamed["structuredContent"]["previous"],
+        json!({"title": "Port du relais en prod", "note": "À relire"})
+    );
+    assert_eq!(library.entries()[0]["title"], "Port du relais");
+
+    let back = edit(&second, json!({"text": "Le relais écoute sur 8420."}));
+    assert_eq!(back["structuredContent"]["capture_id"], first, "{back}");
+    let entries = library.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["note"], "À relire");
+
+    // Un document de la personne garde son texte.
+    let document = create_text_capture_with_content(&library.env, "bail.txt", "Loyer : 700 €.");
+    let refused = edit(&document, json!({"title": "Bail", "text": "Loyer : 1 €."}));
+    assert!(error_text(&refused).contains("text_not_editable"));
+    assert!(edit(&document, json!({"title": "Bail"}))["isError"] != true);
+    assert!(
+        library
+            .entries()
+            .iter()
+            .any(|entry| entry["title"] == "Bail")
+    );
+}
+
+/// Un client MCP qui répond aux questions du serveur par `action`, ou n'en montre aucune.
+fn delete_with(env: &TestEnv, capture_id: &str, action: Option<&str>) -> Value {
+    use std::io::{BufRead, BufReader, Write};
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+        .arg("mcp")
+        .env("PATH", &env.bin_dir)
+        .env("XDG_CONFIG_HOME", &env.xdg_config)
+        .env("XDG_CACHE_HOME", &env.xdg_cache)
+        .env("XDG_DATA_HOME", &env.xdg_data)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("serveur MCP");
+    let mut input = server.stdin.take().expect("entrée");
+    let mut output = BufReader::new(server.stdout.take().expect("sortie")).lines();
+    let mut send = |message: Value| writeln!(input, "{message}").expect("message envoyé");
+    let mut read = || -> Value {
+        let line = output.next().expect("réponse").expect("ligne");
+        serde_json::from_str(&line).expect("message JSON")
+    };
+    let capabilities = action.map_or_else(|| json!({}), |_| json!({"elicitation": {}}));
+    send(
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": capabilities,
+            "clientInfo": {"name": "test", "version": "1"},
+        }}),
+    );
+    read();
+    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "delete_record", "arguments": {"capture_id": capture_id},
+        }}),
+    );
+    let mut answer = read();
+    if let Some(action) = action {
+        assert_eq!(answer["method"], "elicitation/create", "{answer}");
+        assert_eq!(
+            answer["params"]["message"],
+            "Supprimer « Brouillon » de Mnésie ?"
+        );
+        send(
+            json!({"jsonrpc": "2.0", "id": answer["id"], "result": {"action": action, "content": {}}}),
+        );
+        answer = read();
+    }
+    drop(input);
+    server.wait().expect("fin du serveur");
+    answer["result"].clone()
+}
+
+#[test]
+fn a_record_is_deleted_only_once_the_user_confirms() {
+    let library = AgentLibrary::new("mcp-delete");
+    let text = "Une piste sans suite.";
+    let capture_id = library.note("Brouillon", text);
+    for (action, reason) in [
+        (None, "confirmation_unavailable"),
+        (Some("decline"), "refused_by_user"),
+        (Some("cancel"), "refused_by_user"),
+    ] {
+        let refused = delete_with(&library.env, &capture_id, action);
+        assert!(error_text(&refused).contains(reason), "{refused}");
+        assert_eq!(library.entries().len(), 1);
+    }
+
+    let deleted = delete_with(&library.env, &capture_id, Some("accept"));
+    assert_eq!(
+        deleted["content"][0]["text"], "Deleted: Brouillon",
+        "{deleted}"
+    );
+    assert!(library.entries().is_empty());
+    assert!(library.found("piste").is_empty());
+    let id = json!({"capture_id": capture_id});
+    assert!(error_text(&library.call("get_record", id)).contains("removed_by_user"));
+    // Un Agent ne remet pas ce que la personne a retiré.
+    let again = library.call("save_note", json!({"title": "Brouillon", "text": text}));
+    assert!(error_text(&again).contains("removed_by_user"));
+}
+
+/// Claude Code parle cette révision : le serveur y pose sa question dans sa réponse, et le
+/// client rappelle l'outil avec celle de la personne.
+#[test]
+fn a_stateless_client_confirms_a_deletion_in_a_second_call() {
+    let library = AgentLibrary::new("mcp-delete-stateless");
+    let kept = library.note("À garder", "Une note utile.");
+    let capture_id = library.note("Brouillon", "Une piste sans suite.");
+    let call = |answers: Value| -> Value {
+        let mut params = json!({
+            "name": "delete_record", "arguments": {"capture_id": capture_id},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}},
+            },
+        });
+        if !answers.is_null() {
+            params["inputResponses"] = answers;
+        }
+        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+        let output = library
+            .env
+            .command()
+            .arg("mcp")
+            .write_stdin(format!("{message}\n"))
+            .timeout(Duration::from_secs(20))
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let response: Value = serde_json::from_slice(&output).expect("réponse JSON");
+        response["result"].clone()
+    };
+    let accepted = json!({"action": "accept", "content": {}});
+
+    let asked = call(Value::Null);
+    assert_eq!(asked["resultType"], "input_required", "{asked}");
+    let key = format!("delete-{capture_id}");
+    let question = &asked["inputRequests"][&key]["params"];
+    assert_eq!(
+        question["message"], "Supprimer « Brouillon » de Mnésie ?",
+        "{asked}"
+    );
+    // L'accord donné pour une autre fiche ne vaut pas ici.
+    let mistaken = call(json!({ format!("delete-{kept}"): accepted }));
+    assert_eq!(mistaken["resultType"], "input_required", "{mistaken}");
+    let declined = call(json!({ &key: {"action": "decline"} }));
+    assert!(error_text(&declined).contains("refused_by_user"));
+    assert_eq!(library.entries().len(), 2);
+
+    let deleted = call(json!({ &key: accepted }));
+    assert_eq!(
+        deleted["content"][0]["text"], "Deleted: Brouillon",
+        "{deleted}"
+    );
+    assert_eq!(library.entries().len(), 1);
+}

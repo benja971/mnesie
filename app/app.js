@@ -4,7 +4,7 @@ import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
+import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -29,7 +29,7 @@ const FILTERS = {
   Profils: (entry) => kindOf(entry) === 'profile',
   Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
   'Avec une note': (entry) => Boolean(entry.note),
-  'Sans description': (entry) => !entry.described,
+  'Sans description': (entry) => !entry.described && !isAgentNote(entry),
 };
 const LOADING = 'Lecture de la bibliothèque…';
 
@@ -158,6 +158,8 @@ const ACTIONS = [
   { id: 'open', key: 'O', icon: 'external', label: "Voir l'original", fits: linkOf },
   { id: 'note', key: 'N', icon: 'note', label: 'Noter', fits: ({ entry }) => entry },
   { id: 'pick', key: 'X', icon: 'pick', label: 'Choisir plusieurs', fits: ({ entry }) => entry },
+  // Le PC garde la bibliothèque : lui seul en retire une fiche. Sans touche, pour ne pas le faire par erreur.
+  { id: 'remove', icon: 'remove', label: 'Supprimer', fits: ({ entry }) => entry && !viewing && source.remove },
 ];
 const BY_TOUCH = ['claude', 'link', 'open'];
 const actionsFor = (subject) =>
@@ -285,6 +287,28 @@ const showCard = (entry) => {
   showRoute();
 };
 
+const putBack = async (entry) => {
+  try {
+    await source.restore(entry);
+    toast('Fiche remise');
+  } catch (error) {
+    toast(`Pas remise : ${error.message}`, { failed: true });
+  }
+};
+
+const removeEntry = async (entry) => {
+  try {
+    await source.remove(entry);
+  } catch (error) {
+    toast(`Pas supprimée : ${error.message}`, { failed: true });
+    return;
+  }
+  ui.picked.delete(entry.id);
+  showPicks();
+  if (compact.matches && route().name === 'reel') location.hash = '#/bibliotheque';
+  toast('Fiche supprimée', { undo: () => putBack(entry) });
+};
+
 /** Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait. */
 const act = async (id, subject, { button, from, all = false, byKey = false } = {}) => {
   const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
@@ -307,6 +331,7 @@ const act = async (id, subject, { button, from, all = false, byKey = false } = {
     else if (id === 'note') writeNote(entries[0]);
     else if (id === 'pictures') choosePictures(entries[0], byKey);
     else if (id === 'pick') togglePick(entries[0]);
+    else if (id === 'remove') await removeEntry(entries[0]);
     else if (id === 'clear') clearPicks();
     if (['claude', 'link', 'image'].includes(id)) tick(button);
     return true;
@@ -792,7 +817,7 @@ const profilePosts = (profile) => {
 // Sous un post, le nom du compte mène à son profil s'il est gardé.
 const byline = (entry) => {
   const profile = kindOf(entry) === 'reel' && entry.platform === 'instagram' && source.state.entries.find((other) => kindOf(other) === 'profile' && samePerson(entry, other));
-  return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`);
+  return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`, addedBy(entry) && ` · ${addedBy(entry)}`);
 };
 
 const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', onclick: (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('cross', 13));
@@ -827,7 +852,7 @@ const card = (entry, close = null) => {
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
-    !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
+    !entry.described && !isAgentNote(entry) && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
     transcript(entry),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
@@ -1045,8 +1070,8 @@ const seekTools = () => ({
   empty: () => "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici.",
   thumbnail,
   noteOf,
-  // Les images se choisissent dans la fiche.
-  actions: (entry) => actionsFor({ entry }).filter(({ id }) => id !== 'pictures'),
+  // Les images se choisissent dans la fiche. Une action sans touche se fait aussi là-bas.
+  actions: (entry) => actionsFor({ entry }).filter(({ id, key }) => key && id !== 'pictures'),
   picks: () => pickedEntries().length,
   isPicked: (entry) => ui.picked.has(entry.id),
 });
@@ -1699,7 +1724,7 @@ const listenToKeys = () => {
       return;
     }
     const isAll = ui.picked.size > 0 && !viewing && (key === 'c' || key === 'l');
-    const action = isAll ? ACTIONS.find((candidate) => candidate.key.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key.toLowerCase() === key);
+    const action = isAll ? ACTIONS.find((candidate) => candidate.key?.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key?.toLowerCase() === key);
     if (!action || event.repeat || (viewing && ['note', 'pick', 'pictures'].includes(action.id))) return;
     event.preventDefault();
     const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(subject.entry.id)}"]`) ?? activeElement?.closest('.item'));

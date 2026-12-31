@@ -194,11 +194,26 @@ vérifiable par sa Référence.
 
 **Entrée**:
 Une Source telle que l'app la montre : sa Fiche la plus récente, son auteur, sa
-miniature, ses textes et son Annotation. Elle se recalcule depuis les Captures.
+miniature, ses textes, son Annotation et, s'il y en a un, son Ajout. Elle se recalcule
+depuis les Captures.
 
 **Annotation**:
-La note et le thème que l'utilisateur donne à une Entrée. Elle appartient à
-l'utilisateur : elle vit hors des Captures et ne modifie ni Fiche ni Énoncé.
+Le titre, le thème et la note que l'utilisateur donne à une Entrée, lui-même ou en le
+demandant à un Agent. Elle vit hors des Captures, garde ses versions d'avant et ne modifie
+ni Fiche ni Énoncé.
+
+**Agent**:
+Le modèle qui utilise Mnésie pour l'utilisateur, par le serveur MCP ou le CLI, comme
+Claude Code.
+
+**Ajout**:
+La marque d'une Entrée qu'un Agent a enregistrée, avec son nom. Elle disparaît quand
+l'utilisateur enregistre lui-même cette Source. Une note d'Agent est un Ajout dont l'Agent a
+aussi écrit le texte ; ce n'est pas la note d'une Annotation.
+
+**Retrait**:
+La décision de l'utilisateur de ne plus voir une Entrée. Sa Capture reste dans le
+Référentiel. Seul l'utilisateur la remet.
 
 **Envoi**:
 Un lien confié à Mnésie depuis l'app, suivi jusqu'à sa Fiche ou son échec. Sur le

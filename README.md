@@ -13,7 +13,8 @@ et une fiche. Plus tard, un détail suffit.
   consultent et se cherchent même quand le PC est éteint.
 - **Dans un navigateur** : l'[app web](https://app-mnesie.benjamin-niddam.dev), à relier au PC comme
   un téléphone.
-- **Dans Claude Code** : un serveur MCP en lecture seule.
+- **Dans Claude Code** : un serveur MCP. Claude y cherche ce que tu as gardé, et y enregistre ce qui
+  te resservira.
 - **Dans un terminal** : la commande `mnesie`, pour capturer, chercher et relier les appareils.
 
 Le PC et le téléphone échangent par un relais, qui transmet des messages chiffrés sans pouvoir les
@@ -163,8 +164,8 @@ Le relais transmet des messages chiffrés qu'il ne peut pas lire. Tu peux
 
 ## Claude Code
 
-`mnesie mcp` est un serveur MCP local, en lecture seule. Il laisse Claude Code
-retrouver une Source et lire sa Fiche :
+`mnesie mcp` est un serveur MCP local. Claude Code y retrouve une Source, lit sa Fiche et
+enregistre ce qui te resservira :
 
 ```bash
 claude mcp add --scope user mnesie -- mnesie mcp
@@ -176,10 +177,23 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, partie détaillée, liste des textes |
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
 | `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
+| `save_note` | Enregistre une note que Claude a écrite. Elle reste sur tes appareils |
+| `save_link` | Enregistre un lien, comme si tu l'avais partagé |
+| `edit_record` | Change le titre, le thème, ta note, ou le texte d'une note de Claude. La version d'avant est gardée |
+| `delete_record` | Retire une fiche, après ta confirmation dans le terminal. L'original reste sur le PC |
 
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
 quels outils il cite », ou « code cet écran en t'appuyant sur les dashboards que j'ai
 enregistrés ». Les textes et les images lus sont transmis au modèle de Claude Code.
+
+Claude enregistre aussi de lui-même : une décision et sa raison, une méthode qui a marché, une page
+qui a réglé une question. Ces fiches sont signées « Note de Claude Code » ou « ajouté par Claude
+Code ». Sur le PC, le menu d'une fiche permet de la supprimer, puis d'annuler. Pour que Claude Code
+ne demande pas ton accord à chaque ajout, autorise ces deux outils dans `~/.claude/settings.json` :
+
+```json
+{ "permissions": { "allow": ["mcp__mnesie__save_note", "mcp__mnesie__save_link"] } }
+```
 
 ## Ligne de commande
 

@@ -1,5 +1,5 @@
 //! Lectures du Référentiel partagées par les interfaces de Mnésie. Chaque
-//! fonction retourne une valeur, n'imprime rien et ne crée aucune Capture.
+//! fonction retourne une valeur et n'imprime rien.
 //! Le schéma annonce les entiers en `i64` : Claude Code ignore le format `uint`.
 
 use std::cmp::Reverse;
@@ -11,13 +11,16 @@ use anyhow::{Context, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
-use super::entries::EntryDetail;
+use super::additions::{self, Additions};
+use super::entries::{Change, EntryDetail, Labels};
 use super::key_images::{self, KeyImage};
+use super::removals::{self, Removals};
 use super::{
     KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
     RemoteProvenance, Why, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
     entries, find_knowledge, is_described, is_text_mime, knowledge_card_records,
-    knowledge_source_identity, read_json, read_text_artifact, validate_id, validate_page_limit,
+    knowledge_source_identity, read_json, read_text_artifact, structured_error, validate_id,
+    validate_page_limit,
 };
 
 #[derive(Serialize, JsonSchema)]
@@ -45,6 +48,9 @@ pub(super) struct SearchResult {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<String>,
+    /// The AI assistant that saved this on its own account. Absent when the user saved it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
     /// Nature of the matching statement, as in `get_record`.
     pub kind: String,
     /// The statement of the record that contains the most searched words.
@@ -71,6 +77,10 @@ pub(super) struct Record {
     pub account_handle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<String>,
+    /// The AI assistant that saved this. Absent when the user saved it. Without a `platform` or
+    /// a web address, the assistant also wrote the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
     /// What the user wrote about the post.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -144,6 +154,7 @@ pub(super) struct Picture {
 pub(super) fn search(query: &str, offset: usize, limit: usize) -> Result<SearchResults> {
     validate_page_limit(limit)?;
     let matches = find_knowledge(query)?.matches;
+    let additions = Additions::load()?;
     let total = matches.len();
     let next_offset = Some(offset.saturating_add(limit)).filter(|next| *next < total);
     Ok(SearchResults {
@@ -155,10 +166,13 @@ pub(super) fn search(query: &str, offset: usize, limit: usize) -> Result<SearchR
             .map(|found| {
                 let RankedResult { result, why } = found.ranked;
                 let labels = card(&result.reference)?.knowledge_core;
+                let manifest = manifest(&result.reference.capture_id)?;
+                let labels = entries::labels(&manifest, &additions, labels.title, labels.theme)?;
                 Ok(SearchResult {
-                    capture_id: result.reference.capture_id,
                     title: labels.title,
                     theme: labels.theme,
+                    added_by: additions.of(&manifest).map(|one| one.agent.clone()),
+                    capture_id: result.reference.capture_id,
                     source: result.source.locator,
                     published_at: found.published_at,
                     kind: result.kind,
@@ -199,7 +213,9 @@ pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, Stri
 
 /// Lit la Fiche qui représente une Source, d'après [`card_priority`].
 pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
-    let requested = manifest(capture_id)?;
+    let requested = shown(capture_id)?;
+    let additions = Additions::load()?;
+    let added_by = additions.of(&requested).map(|one| one.agent.clone());
     let identity = knowledge_source_identity(&requested);
     let mut cards = knowledge_card_records()?
         .into_iter()
@@ -208,7 +224,14 @@ pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
     cards.sort_by_key(|card| Reverse(card_priority(card)));
     let mut cards = cards.into_iter();
     let Some(latest) = cards.next() else {
-        return Ok(describe(requested, Vec::new(), Vec::new()));
+        let Labels { title, theme, note } = entries::labels(&requested, &additions, None, None)?;
+        return Ok(Record {
+            title,
+            theme,
+            added_by,
+            note,
+            ..describe(requested, Vec::new(), Vec::new())
+        });
     };
     let latest_id = latest.derivative.reference.capture_id.clone();
     let mut seen = HashSet::from([latest_id.clone()]);
@@ -227,15 +250,74 @@ pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
         .filter(|_| !with_screens)
         .map(EntryDetail::leave_screens_out)
         .filter(|count| *count > 0);
+    let Labels { title, theme, note } = entries::labels(
+        &requested,
+        &additions,
+        latest.title.clone(),
+        latest.theme.clone(),
+    )?;
     Ok(Record {
         detail,
         unread_screens,
         voice: latest.voice.clone(),
-        note: entries::note(&identity)?,
-        title: latest.title.clone(),
-        theme: latest.theme.clone(),
+        note,
+        title,
+        theme,
+        added_by,
         ..describe(manifest(&latest_id)?, statements(latest), others)
     })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Edited {
+    /// Identifier of the record from now on. It changes with the text.
+    capture_id: String,
+    /// What the title, the theme and the note were, to go back if the user asks. The previous
+    /// text is kept too: saving it again brings that version back.
+    previous: Labels,
+}
+
+/// Change une Entrée à la demande de la personne, et garde la version d'avant.
+pub(super) fn edit(capture_id: &str, change: &Change<'_>, text: Option<&str>) -> Result<Edited> {
+    let manifest = shown(capture_id)?;
+    entries::validate_change(change)?;
+    let capture_id = match text {
+        Some(text) => additions::rewrite(&manifest, text)?,
+        None => manifest.capture_id,
+    };
+    Ok(Edited {
+        previous: entries::amend(&entry_id_of(&capture_id)?, change)?,
+        capture_id,
+    })
+}
+
+/// Le titre d'une Entrée, tel que la bibliothèque le montre.
+pub(super) fn title(capture_id: &str) -> Result<String> {
+    let record = record(capture_id, false)?;
+    Ok(record.title.unwrap_or(record.source))
+}
+
+/// Retire une Entrée. L'appelant a obtenu l'accord de la personne.
+pub(super) fn remove(capture_id: &str) -> Result<()> {
+    removals::remove(&entry_id_of(&shown(capture_id)?.capture_id)?)
+}
+
+fn entry_id_of(capture_id: &str) -> Result<String> {
+    Ok(entries::entry_id(&knowledge_source_identity(&manifest(
+        capture_id,
+    )?)))
+}
+
+/// La Capture d'une Entrée encore dans la bibliothèque.
+fn shown(capture_id: &str) -> Result<Manifest> {
+    let manifest = manifest(capture_id)?;
+    if Removals::load()?.has(&manifest) {
+        return Err(structured_error(
+            "removed_by_user",
+            "this record was removed from the library",
+        ));
+    }
+    Ok(manifest)
 }
 
 /// Le Provider local répète la même Incertitude pour chaque image sans texte.
@@ -280,6 +362,7 @@ fn describe(
         author: from_remote(|remote| &remote.author),
         account_handle: from_remote(|remote| &remote.account_handle),
         published_at: from_remote(|remote| &remote.published_at),
+        added_by: None,
         note: None,
         detail: None,
         unread_screens: None,

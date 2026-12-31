@@ -12,14 +12,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use super::additions::Additions;
 use super::derive::{Detail, DetailOrigin};
+use super::removals::Removals;
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
     derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
     knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
     list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
-    repository_dir, sha256_bytes, unique_id, write_json, youtube_capture,
+    repository_dir, sha256_bytes, structured_error, unique_id, write_json, youtube_capture,
 };
 use crate::remote_derive::THEMES;
 
@@ -58,6 +60,9 @@ pub(super) struct Entry {
     /// Première Capture de la Source, en secondes Unix.
     added_at: u64,
     pub(super) captured_at: u64,
+    /// L'Agent qui a fait cet Ajout. `None` si la personne l'a enregistré.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_by: Option<String>,
     pub(super) title: String,
     theme: String,
     /// `false` tant qu'aucun modèle n'a décrit la Source.
@@ -333,17 +338,49 @@ pub(super) enum Origin {
 
 /// Ce que la personne ajoute à une Source. Hors de la Capture, qui est immuable.
 #[derive(Debug, Default, Deserialize, Serialize)]
-pub(super) struct Annotation {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    theme: Option<String>,
+struct Annotation {
+    #[serde(flatten)]
+    labels: Labels,
     updated_at: u64,
+    /// États d'avant chaque changement fait par un Agent, du plus ancien au plus récent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Version>,
+}
+
+/// The title, theme and note that the user chose. An absent one was never chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub(super) struct Labels {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Version {
+    #[serde(flatten)]
+    labels: Labels,
+    replaced_at: u64,
+}
+
+/// Un champ absent garde sa valeur, un champ vide l'efface.
+#[derive(Clone, Copy)]
+pub(super) struct Change<'a> {
+    pub(super) title: Option<&'a str>,
+    pub(super) theme: Option<&'a str>,
+    pub(super) note: Option<&'a str>,
 }
 
 pub(super) fn entries() -> Result<Vec<Entry>> {
+    let additions = Additions::load()?;
+    let removals = Removals::load()?;
     let mut manifests: BTreeMap<String, Vec<Manifest>> = BTreeMap::new();
     for manifest in list_manifests()? {
+        if removals.has(&manifest) {
+            continue;
+        }
         manifests
             .entry(knowledge_source_identity(&manifest))
             .or_default()
@@ -363,6 +400,7 @@ pub(super) fn entries() -> Result<Vec<Entry>> {
                 &identity,
                 &manifests,
                 cards.remove(&identity).unwrap_or_default(),
+                &additions,
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -380,6 +418,7 @@ fn entry(
     identity: &str,
     manifests: &[Manifest],
     mut cards: Vec<KnowledgeCardRecord>,
+    additions: &Additions,
 ) -> Result<Entry> {
     cards.sort_by_key(|card| std::cmp::Reverse(card.derivative.created_at));
     let latest = manifests
@@ -396,7 +435,13 @@ fn entry(
         .unwrap_or(latest);
     let directory = captures_dir()?.join(&manifest.capture_id);
     let id = entry_id(identity);
-    let annotation = read_annotation(&id)?;
+    let labels = labels(
+        manifest,
+        additions,
+        newest.and_then(|card| card.title.clone()),
+        newest.and_then(|card| card.theme.clone()),
+    )?;
+    let addition = additions.of(manifest);
     let remote = manifest.remote_provenance.as_ref();
     let described = |id: &str| {
         newest?
@@ -444,9 +489,8 @@ fn entry(
         .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_string());
     let author = remote.and_then(|remote| remote.author.clone());
     let handle = remote.and_then(|remote| remote.account_handle.clone());
-    let title = newest
-        .and_then(|card| card.title.clone())
-        .filter(|title| !title.trim().is_empty())
+    let title = labels
+        .title
         .or_else(|| summary.as_deref().and_then(title_from))
         .or_else(|| caption.as_deref().and_then(title_from))
         .or_else(|| {
@@ -460,9 +504,8 @@ fn entry(
         .iter()
         .flat_map(|card| card.search_terms.iter().cloned())
         .collect::<Vec<_>>();
-    let theme = annotation
+    let theme = labels
         .theme
-        .or_else(|| newest.and_then(|card| card.theme.clone()))
         .filter(|theme| THEMES.contains(&theme.as_str()))
         .unwrap_or_else(|| {
             inferred_theme(&[
@@ -487,9 +530,11 @@ fn entry(
         added_at: manifests
             .iter()
             .map(|manifest| manifest.published_at)
+            .chain(addition.map(|addition| addition.added_at))
             .min()
             .unwrap_or(manifest.published_at),
         captured_at: manifest.published_at,
+        added_by: addition.map(|addition| addition.agent.clone()),
         title,
         theme,
         described: summary.is_some(),
@@ -509,7 +554,7 @@ fn entry(
         duration_secs: duration(&directory, manifest),
         media: media(manifest),
         has_thumbnail: thumbnail_source(manifest).is_some(),
-        note: annotation.note,
+        note: labels.note,
         statements: cards
             .iter()
             .flat_map(|card| &card.statements)
@@ -1044,44 +1089,126 @@ pub(super) fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
 /// Enregistre la note et le thème choisis. Un champ absent garde sa valeur, un
 /// champ vide l'efface.
 pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
-    if let Some(theme) = theme
-        && !theme.is_empty()
-        && !THEMES.contains(&theme)
-    {
-        bail!("unknown theme");
-    }
-    if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS) {
-        bail!("note must not exceed {MAX_NOTE_CHARS} characters");
-    }
+    let change = Change {
+        title: None,
+        theme,
+        note,
+    };
+    change_annotation(entry_id, &change, History::Skip).map(drop)
+}
+
+/// Fait un changement que la personne a dicté à un Agent. L'état d'avant est gardé et rendu.
+pub(super) fn amend(entry_id: &str, change: &Change<'_>) -> Result<Labels> {
+    change_annotation(entry_id, change, History::Keep)
+}
+
+#[derive(Clone, Copy)]
+enum History {
+    Keep,
+    Skip,
+}
+
+fn change_annotation(entry_id: &str, change: &Change<'_>, history: History) -> Result<Labels> {
+    let title = validate_change(change)?;
+    let Change { theme, note, .. } = *change;
     let path = annotation_path(entry_id)?;
     let mut annotation = read_annotation(entry_id)?;
     let value = |value: &str| {
         let value = value.trim();
         (!value.is_empty()).then(|| value.to_string())
     };
-    let previous_note = annotation.note.clone();
+    let previous = annotation.labels.clone();
+    if let Some(title) = title {
+        annotation.labels.title = value(&title);
+    }
     if let Some(note) = note {
-        annotation.note = value(note);
+        annotation.labels.note = value(note);
     }
     if let Some(theme) = theme {
-        annotation.theme = value(theme);
+        annotation.labels.theme = value(theme);
+    }
+    let labels = &annotation.labels;
+    // La note et le titre sont dans l'Index ; le thème n'y est pas.
+    let is_reindexed = labels.note != previous.note || labels.title != previous.title;
+    if matches!(history, History::Keep) && *labels != previous {
+        annotation.history.push(Version {
+            labels: previous.clone(),
+            replaced_at: now_secs(),
+        });
     }
     annotation.updated_at = now_secs();
+    write_annotation(&path, &annotation)?;
+    if is_reindexed && let Err(error) = rebuild_knowledge_index() {
+        record_knowledge_degradation(&error);
+    }
+    Ok(previous)
+}
+
+/// Une correction garde ce que la personne avait ajouté à la version d'avant.
+pub(super) fn copy_annotation(from: &str, to: &str) -> Result<()> {
+    match read_json::<Annotation>(&annotation_path(from)?) {
+        Ok(annotation) => write_annotation(&annotation_path(to)?, &annotation),
+        Err(error) if is_not_found(&error) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_annotation(path: &Path, annotation: &Annotation) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    write_json(&path, &annotation)?;
-    // La note est dans l'Index ; le thème n'y est pas.
-    if annotation.note != previous_note
-        && let Err(error) = rebuild_knowledge_index()
-    {
-        record_knowledge_degradation(&error);
-    }
-    Ok(())
+    write_json(path, annotation)
 }
 
-pub(super) fn note(identity: &str) -> Result<Option<String>> {
-    Ok(read_annotation(&entry_id(identity))?.note)
+/// Refuse un changement impossible avant de rien écrire. Rend son titre, sur une ligne.
+pub(super) fn validate_change(change: &Change<'_>) -> Result<Option<String>> {
+    if let Some(theme) = change.theme
+        && !theme.is_empty()
+        && !THEMES.contains(&theme)
+    {
+        bail!("unknown theme");
+    }
+    if change
+        .note
+        .is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS)
+    {
+        bail!("note must not exceed {MAX_NOTE_CHARS} characters");
+    }
+    change.title.map(valid_title).transpose()
+}
+
+/// Titre sur une ligne, vide ou non.
+pub(super) fn valid_title(title: &str) -> Result<String> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(structured_error(
+            "invalid_title",
+            format!("title must not exceed {MAX_TITLE_CHARS} characters"),
+        ));
+    }
+    Ok(title)
+}
+
+/// Titre et thème montrés partout : ceux de la personne, sinon de la Fiche, sinon de l'Ajout.
+pub(super) fn labels(
+    manifest: &Manifest,
+    additions: &Additions,
+    card_title: Option<String>,
+    card_theme: Option<String>,
+) -> Result<Labels> {
+    let chosen = read_annotation(&entry_id(&knowledge_source_identity(manifest)))?.labels;
+    let addition = additions.of(manifest);
+    Ok(Labels {
+        title: chosen
+            .title
+            .or_else(|| card_title.filter(|title| !title.trim().is_empty()))
+            .or_else(|| addition.and_then(|addition| addition.title.clone())),
+        theme: chosen
+            .theme
+            .or(card_theme)
+            .or_else(|| addition.and_then(|addition| addition.theme.clone())),
+        note: chosen.note,
+    })
 }
 
 fn read_annotation(entry_id: &str) -> Result<Annotation> {
@@ -1092,10 +1219,15 @@ fn read_annotation(entry_id: &str) -> Result<Annotation> {
     }
 }
 
-fn annotation_path(entry_id: &str) -> Result<PathBuf> {
+pub(super) fn validate_entry_id(entry_id: &str) -> Result<()> {
     if entry_id.len() != ENTRY_ID_CHARS || !entry_id.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("invalid Library Entry identifier");
     }
+    Ok(())
+}
+
+fn annotation_path(entry_id: &str) -> Result<PathBuf> {
+    validate_entry_id(entry_id)?;
     Ok(repository_dir()?
         .join("annotations")
         .join(format!("{entry_id}.json")))

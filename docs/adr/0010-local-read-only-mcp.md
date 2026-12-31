@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+superseded by [0023](0023-agents-write-to-the-library.md) pour la lecture seule ; le reste tient
 
 `mnesie mcp` sert quatre lectures à un client MCP, sur stdin et stdout : `search`, `get_record`, `read_text` et `view_images`. Le Référentiel reste sur la machine et aucun port n'est ouvert. Les lectures vivent dans `src/agent/library.rs`, sans rien connaître de MCP, pour servir aussi d'autres interfaces.
 

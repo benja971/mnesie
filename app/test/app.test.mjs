@@ -62,6 +62,9 @@ const openPage = async (context, url) => {
   return page;
 };
 
+/** Une image à relire, seulement si `SHOTS` nomme un dossier. */
+const shot = async (page, name) => process.env.SHOTS && page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
+
 test('une recapture sans média ni description garde la fiche décrite', async () => {
   const [reel] = REELS;
   const recaptured = { post: reel.post, capture: 'RECAPTURE', screen: reel.screen, handle: reel.handle, caption: reel.caption, ago: 0 };
@@ -500,7 +503,7 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
 
   // Le clic droit montre les mêmes actions, avec leurs touches.
   await page.locator('.row').nth(3).click({ button: 'right' });
-  assert.deepEqual(await page.locator('.actions button').evaluateAll((items) => items.map(({ dataset }) => dataset.key)), ['C', 'J', 'I', 'L', 'O', 'N', 'X']);
+  assert.deepEqual(await page.locator('.actions button').evaluateAll((items) => items.map(({ dataset }) => dataset.key)), ['C', 'J', 'I', 'L', 'O', 'N', 'X', undefined]);
   await press('l');
   await page.locator('.actions').waitFor({ state: 'detached' });
   await said('Lien copié');
@@ -844,6 +847,64 @@ test('le PC : un profil montre ses derniers posts, à garder un par un', async (
   await posts.first().getByRole('link', { name: 'Gardé' }).click();
   await page.locator('.card h2', { hasText: REELS.find(({ post }) => post === 'DEMO6').title }).waitFor();
   assert.equal(profile.kind, 'reel');
+});
+
+/** Un appel d'outil, comme le ferait Claude Code. */
+const callTool = (name, tool, args) =>
+  new Promise((done, failed) => {
+    const child = spawn(MNESIE, ['mcp'], { env: env(name), stdio: ['pipe', 'pipe', 'inherit'] });
+    let read = '';
+    child.once('exit', () => failed(new Error(`mnesie mcp s'est arrêté : ${read}`)));
+    child.stdout.on('data', (chunk) => {
+      read += chunk;
+      const answer = read.split('\n').slice(0, -1).map((line) => JSON.parse(line)).find(({ id }) => id === 2);
+      if (!answer) return;
+      child.stdin.end();
+      done(answer.result.structuredContent);
+    });
+    const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', title: 'Claude Code', version: '1' } } });
+    send({ method: 'notifications/initialized' });
+    send({ id: 2, method: 'tools/call', params: { name: tool, arguments: args } });
+  });
+
+test('le PC : la note d’un agent est signée, se supprime et se remet', async (t) => {
+  mkdirSync(join(home, 'agent'));
+  writeLibrary(join(home, 'agent'), images, REELS.slice(0, 3));
+  const child = await serve('agent', PORT + 20);
+  t.after(() => child.kill());
+  const title = 'Couleurs de Kodo : un seul accent';
+  const saved = await callTool('agent', 'save_note', { title, text: 'Un seul accent violet, réservé aux actions.\n\nLe reste est en gris.', theme: 'Interface' });
+  assert.equal(saved.state, 'saved');
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  t.after(() => context.close());
+  const page = await openPage(context, `http://localhost:${PORT + 20}`);
+  const row = page.locator('.row', { hasText: title });
+  await row.click();
+  await page.locator('.card h2', { hasText: title }).waitFor();
+  assert.match(await page.locator('.card').innerText(), /Note de Claude Code/);
+  assert.equal(await page.getByText('Pas encore décrit').count(), 0);
+  await shot(page, 'agent-note');
+
+  const remove = async () => {
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Supprimer' }).click();
+    await page.locator('.toast', { hasText: 'Fiche supprimée' }).waitFor();
+    await row.waitFor({ state: 'detached' });
+  };
+  await remove();
+  await shot(page, 'agent-undo');
+  await page.locator('.toast').getByRole('button', { name: 'Annuler' }).click();
+  await row.waitFor();
+  await page.locator('.toast', { hasText: 'Fiche remise' }).waitFor();
+
+  await remove();
+  await page.reload();
+  await page.locator('.row').first().waitFor();
+  assert.equal(await page.locator('.row').count(), 3);
+  assert.deepEqual(page.problems, []);
 });
 
 test('le téléphone : un profil garde ses couvertures hors ligne', async (t) => {
