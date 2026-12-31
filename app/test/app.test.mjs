@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
+import { isDoubtful } from '../entry.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
@@ -562,6 +563,12 @@ test('le PC : choisir les images que Claude reçoit avec la fiche', async () => 
   await page.getByText('Sans image').waitFor();
   assert.deepEqual(page.problems, []);
   await context.close();
+});
+
+test('seules des paroles mal lues et presque sans mots sont douteuses', () => {
+  const heard = (words, uncertain = true) => isDoubtful({ transcript: 'mot '.repeat(words), transcript_uncertain: uncertain, duration_secs: 20 });
+  assert.deepEqual([heard(12), heard(40), heard(12, false)], [true, false, false]);
+  assert.equal(isDoubtful({ transcript: null, transcript_uncertain: false, duration_secs: null }), false);
 });
 
 test('le PC : la partie détaillée se lit, se copie et se demande', async () => {

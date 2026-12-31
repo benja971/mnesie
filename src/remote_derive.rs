@@ -69,6 +69,7 @@ Le texte lu sur les images vient d'une lecture automatique qui se trompe de lett
 Ne dis d'où vient un chiffre que si sa source est visible à côté de lui.
 Dans une page web, ignore les menus, les bandeaux de cookies et les publicités.
 Ignore les paroles de chanson et les appels à commenter, à s'abonner ou à enregistrer.
+Pour citer un mot, utilise toujours « et ». N'écris jamais de guillemet droit ni de guillemet anglais dans un texte : il couperait ta réponse.
 N'invente rien. Ne complète jamais une liste numérotée dont tu ne vois pas tous les éléments. Ne nomme une technologie, un langage, une bibliothèque ou une marque que si la Source le dit, l'écrit ou en montre le nom : ne le déduis jamais du sujet ou du style. Écris « gratuit », « open source », un prix ou une licence seulement si la Source le dit en toutes lettres pour cet objet précis.
 Réponds en JSON :
 - titre : groupe nominal en français, 70 caractères au plus, qui nomme le sujet précis (exemple : « Bibliothèque Nivo pour les graphiques »). Ni accroche, ni emoji, ni nom du compte.
@@ -312,8 +313,21 @@ fn describe(
         }},
     });
     let answer = complete_text(config, &body, scratch)?;
-    let description: Description =
+    let mut description: Description =
         serde_json::from_str(&answer).context("parsing remote model description")?;
+    let mut summary = description.resume.clone();
+    drop_cut_sentence(&mut summary);
+    // Sans résumé, il n'y a pas de Fiche : une phrase coupée vaut mieux.
+    if !summary.trim().is_empty() {
+        description.resume = summary;
+    }
+    drop_cut_sentence(&mut description.visuel);
+    for point in &mut description.points_cles {
+        drop_cut_sentence(point);
+    }
+    description
+        .points_cles
+        .retain(|point| !point.trim().is_empty());
     if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
         bail!("remote model returned an empty description");
     }
@@ -360,6 +374,20 @@ fn is_damaged(answer: &str) -> bool {
             mixes_alphabets || text.matches('«').count() > text.matches('»').count()
         })
     })
+}
+
+/// Retire la phrase qui s'arrête dans un guillemet jamais fermé. Un texte d'une seule phrase
+/// coupée reste vide.
+fn drop_cut_sentence(text: &mut String) {
+    if text.matches('«').count() <= text.matches('»').count() {
+        return;
+    }
+    let open = text.rfind('«').unwrap_or_default();
+    let end = text
+        .get(..open)
+        .and_then(|before| before.rfind(['.', '!', '?']))
+        .map_or(0, |at| at.saturating_add(1));
+    text.truncate(end);
 }
 
 fn is_latin(letter: char) -> bool {
@@ -595,7 +623,10 @@ mod tests {
     use assert_fs::TempDir;
     use serde_json::json;
 
-    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, has_values_to_copy, is_damaged, render_prompt};
+    use super::{
+        INSTRUCTIONS, MAX_TEXT_CHARS, drop_cut_sentence, has_values_to_copy, is_damaged,
+        render_prompt,
+    };
     use crate::local_derive::Input;
 
     #[test]
@@ -607,6 +638,21 @@ mod tests {
             "Un bouton « OK » de 5 µs, Δt et l'œuvre."
         )));
         assert!(!is_damaged(&answer("Le mot 日本 est écrit sur l'affiche.")));
+    }
+
+    #[test]
+    fn a_sentence_cut_in_a_quote_is_dropped() {
+        let after = |text: &str| {
+            let mut text = text.to_string();
+            drop_cut_sentence(&mut text);
+            text
+        };
+        assert_eq!(
+            after("Une personne « parle ». Un mot jaune « COMMENT"),
+            "Une personne « parle »."
+        );
+        assert_eq!(after("Un mot « COMMENT"), "");
+        assert_eq!(after("Un mot « COMMENT »"), "Un mot « COMMENT »");
     }
 
     #[test]

@@ -121,6 +121,12 @@ export const isGarbled = ({ transcript, transcript_uncertain: isUncertain }) => 
   return Boolean(isUncertain) && letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
 };
 
+/** Moins de mots par seconde que dans une vraie parole ou une chanson bien lue. */
+const SLOWEST_SPEECH = 1.5;
+/** Une lecture dont Parakeet doute et qui a trop peu de mots : souvent de la musique mal lue. */
+export const isDoubtful = ({ transcript, transcript_uncertain: isUncertain, duration_secs: duration }) =>
+  Boolean(isUncertain && transcript && duration) && transcript.trim().split(/\s+/).length / duration < SLOWEST_SPEECH;
+
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
