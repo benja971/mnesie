@@ -24,3 +24,7 @@ Les essais ont porté sur trois vidéos, de 8 à 47 minutes.
 
 YouTube demande un moteur JavaScript à `yt-dlp`. Le paquet Nix utilise Deno. L'AppImage utilise Node,
 qu'elle embarque déjà.
+
+YouTube donne chaque format en deux séries, et refuse souvent en plein téléchargement ceux de la série
+`VISIONOS`. Mnésie prend l'autre d'abord, puis essaie celle-ci. `yt-dlp` avance sans attendre nixpkgs
+(`packaging/yt-dlp.nix`) : celui d'août ne lisait déjà plus la vidéo d'essai en décembre.

@@ -342,8 +342,7 @@ case "$mode" in
   speech) [ ! -e "${0%/*}/no-subtitles" ] || { echo 'ERROR: HTTP Error 429' >&2; exit 1; }
     printf '%s' '{"events":[{"tStartMs":65000,"segs":[{"utf8":"sous-titres de la chaine"}]}]}' > "$out.fr-orig.json3" ;;
   video) case " $* " in
-      *" --check-formats "*) ;;
-      *) echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1 ;;
+      *"url!*="*) echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1 ;;
     esac
     printf 'video' > "${out%.*}.mp4" ;;
 esac
