@@ -313,6 +313,14 @@ fn succeeded(output: &Output) -> Result<()> {
     Err(refusal(&String::from_utf8_lossy(&output.stderr)))
 }
 
+/// Formats à essayer, dans l'ordre. `YouTube` en donne deux séries, et refuse souvent en
+/// plein téléchargement (403) ceux de la série `VISIONOS`, que `--check-formats` croit
+/// bons. L'autre série passe donc d'abord, puis celle-ci si la première est refusée.
+const FORMATS: [&str; 2] = [
+    "bv*[url!*='c=VISIONOS']+ba[url!*='c=VISIONOS']/b[url!*='c=VISIONOS']",
+    "bv*[url*='c=VISIONOS']+ba[url*='c=VISIONOS']/bv*+ba/b",
+];
+
 /// Appels à `yt-dlp` pour une vidéo, dans un dossier retiré avant la publication.
 struct Download<'a> {
     work: PathBuf,
@@ -353,24 +361,30 @@ impl Download<'_> {
 
     fn video(&self, download_limit: u64) -> Result<PathBuf> {
         let path = self.work.join("video.mp4");
-        let output = self
-            .budget
-            .output(
-                yt_dlp()
-                    .arg("--load-info-json")
-                    .arg(self.info_path())
-                    // 720p suffit pour lire un écran. `lang` garde le son d'origine.
-                    .args(["-S", "lang,res:720,vcodec:h264,acodec:aac"])
-                    // YouTube refuse parfois un format et en sert un autre, équivalent.
-                    .arg("--check-formats")
-                    .args(["-f", "bv*+ba/b", "--merge-output-format", "mp4"])
-                    .args(["--remux-video", "mp4"])
-                    .args(["--max-filesize", &download_limit.to_string()])
-                    .arg("-o")
-                    .arg(self.work.join("video.%(ext)s")),
-            )
-            .context("launching yt-dlp YouTube download")?;
-        succeeded(&output)?;
+        let mut output = None;
+        for formats in FORMATS {
+            let attempt = self
+                .budget
+                .output(
+                    yt_dlp()
+                        .arg("--load-info-json")
+                        .arg(self.info_path())
+                        // 720p suffit pour lire un écran. `lang` garde le son d'origine.
+                        .args(["-S", "lang,res:720,vcodec:h264,acodec:aac"])
+                        .args(["-f", formats, "--merge-output-format", "mp4"])
+                        .args(["--remux-video", "mp4"])
+                        .args(["--max-filesize", &download_limit.to_string()])
+                        .arg("-o")
+                        .arg(self.work.join("video.%(ext)s")),
+                )
+                .context("launching yt-dlp YouTube download")?;
+            let is_done = attempt.status.success();
+            output = Some(attempt);
+            if is_done {
+                break;
+            }
+        }
+        succeeded(&output.context("no YouTube format to try")?)?;
         if !path.is_file() {
             return Err(coded_error(
                 AgentErrorCode::YoutubeVideoRefused,
