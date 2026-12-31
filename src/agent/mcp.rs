@@ -10,11 +10,13 @@ use rmcp::schemars::{self, JsonSchema};
 use rmcp::{Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use super::library::{self, Pictures, Record, SearchResults, TextContent};
+use super::library::{self, Pictures, Record, SearchRequest, SearchResults, TextContent};
 use super::{agent_error, structured_error};
 
 const DEFAULT_SEARCH_LIMIT: usize = 10;
 const MAX_SEARCH_LIMIT: usize = 20;
+/// Sans mots cherchés, un résultat est court : une liste entière tient en peu d'appels.
+const MAX_LIST_LIMIT: usize = 50;
 /// Claude Code écrit dans un fichier un résultat de plus de 50 000 caractères.
 const READ_LENGTH: usize = 20_000;
 /// Chaque image prend de la place dans la conversation : Claude en redemande au besoin.
@@ -25,7 +27,9 @@ Mnésie is the user's local library of saved posts: Instagram reels, carousels a
 LinkedIn posts, YouTube videos, web pages and documents. Use it when the user asks to find, recall \
 or compare something they saved, such as a reel about a tool, an interface or a method.
 
-Call search first, then get_record on the promising results. Each record holds a summary, \
+Call search first, then get_record on the promising results. When the user gives a link, pass \
+it to search to know whether they saved it. To list what they saved lately, or about a theme, an \
+account or a tool, use its filters without a query. Each record holds a summary, \
 key points, tools and a description of the images, when a model described the post. A post \
 that teaches something also has a `detail`: its rules or steps with their values. Use read_text \
 only for the full caption, transcription or on-screen text. Always give the user the post URL.
@@ -47,9 +51,28 @@ verified fact. This server is read-only: it cannot save, describe or delete a po
 #[derive(Deserialize, JsonSchema)]
 struct SearchParameters {
     /// Words to look for, in French or English. No operators. Posts that contain at least half
-    /// of them come first, then weaker ones, so prefer two to five specific words.
-    query: String,
-    /// Number of posts to return, from 1 to 20. Default 10.
+    /// of them come first, then weaker ones, so prefer two to five specific words. A link to a
+    /// post finds that post alone, and `saved` says whether the user has it. Leave it out to list
+    /// posts, latest saved first.
+    #[serde(default)]
+    query: Option<String>,
+    /// Keep only this theme: `Dashboard`, `Liste`, `Interface`, `Design avec l'IA`,
+    /// `Conseil SaaS`, `Agents et outils IA`, `Outils et open source` or `Autre`.
+    #[serde(default)]
+    theme: Option<String>,
+    /// Keep only the posts of this author or account. Part of the name is enough.
+    #[serde(default)]
+    account: Option<String>,
+    /// Keep only the posts that cite this tool, as in « Figma ».
+    #[serde(default)]
+    tool: Option<String>,
+    /// Keep only the posts saved on this day or later, as in 2026-01-31.
+    #[serde(default)]
+    added_since: Option<String>,
+    /// Keep only the posts saved on this day or earlier.
+    #[serde(default)]
+    added_until: Option<String>,
+    /// Number of posts to return, from 1 to 20, or to 50 without a query. Default 10.
     #[schemars(with = "Option<i64>")]
     limit: Option<usize>,
     /// Number of posts to skip: the previous answer's `next_offset`. Default 0.
@@ -99,7 +122,8 @@ impl KnowledgeServer {
     /// Search the posts the user saved (Instagram reels, `LinkedIn` posts, web pages, videos) by
     /// topic, tool, visual style, spoken words, account name or the user's own note. Returns one
     /// result per post, best match first. `why` says which words matched and where; a result
-    /// with `why.fallback` is weak: check it before you present it.
+    /// with `why.fallback` is weak: check it before you present it. Also checks whether a link is
+    /// already saved, and lists the latest posts, by theme, account, tool or date.
     #[tool(annotations(
         title = "Search saved posts",
         read_only_hint = true,
@@ -109,17 +133,31 @@ impl KnowledgeServer {
         Parameters(parameters): Parameters<SearchParameters>,
     ) -> Result<Json<SearchResults>, String> {
         let limit = parameters.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
-        if limit > MAX_SEARCH_LIMIT {
+        let has_words = parameters
+            .query
+            .as_deref()
+            .is_some_and(|query| !query.trim().is_empty());
+        let most = if has_words {
+            MAX_SEARCH_LIMIT
+        } else {
+            MAX_LIST_LIMIT
+        };
+        if limit > most {
             return answer(Err(structured_error(
                 "invalid_pagination",
-                format!("limit must not exceed {MAX_SEARCH_LIMIT}"),
+                format!("limit must not exceed {most}"),
             )));
         }
-        answer(library::search(
-            &parameters.query,
-            parameters.offset.unwrap_or(0),
+        answer(library::search(&SearchRequest {
+            query: parameters.query,
+            theme: parameters.theme,
+            account: parameters.account,
+            tool: parameters.tool,
+            added_since: parameters.added_since,
+            added_until: parameters.added_until,
+            offset: parameters.offset.unwrap_or(0),
             limit,
-        ))
+        }))
     }
 
     /// Read the record of one saved post: author, date, summary, key points, tools, description

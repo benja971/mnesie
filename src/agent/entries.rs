@@ -16,10 +16,11 @@ use super::derive::{Detail, DetailOrigin};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
-    derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
-    knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
-    list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
-    repository_dir, sha256_bytes, unique_id, write_json, youtube_capture,
+    derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_cards_of,
+    knowledge_facts, knowledge_source_identity, knowledge_statement_content, knowledge_tokens,
+    library, list_manifests, now_secs, read_json, rebuild_knowledge_index,
+    record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, unique_id,
+    write_json, youtube_capture,
 };
 use crate::remote_derive::THEMES;
 
@@ -31,6 +32,8 @@ const MAX_TEXT_CHARS: usize = 50_000;
 const MAX_STATEMENTS: usize = 400;
 const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
+/// Un numéro de post `LinkedIn` en a 19. Les autres nombres d'une adresse sont plus courts.
+const LINKEDIN_NUMBER_DIGITS: usize = 15;
 const PLAIN_FRAME_RATIO: u64 = 4;
 const THUMBNAIL_WIDTH: u32 = 480;
 /// Les douze couvertures d'un profil partent au téléphone dans un seul message.
@@ -91,6 +94,50 @@ pub(super) struct Entry {
     posts: Option<Vec<ProfilePost>>,
 }
 
+/// Ce qui présente et trie une Source sans lire sa Fiche. L'Index le garde.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(super) struct Facts {
+    pub(super) entry_id: String,
+    pub(super) capture_id: String,
+    /// Captures qui ont une Fiche active.
+    pub(super) captures: Vec<String>,
+    /// Adresse ou chemin donné à la Capture.
+    pub(super) locator: String,
+    pub(super) url: Option<String>,
+    pub(super) title: String,
+    pub(super) theme: String,
+    pub(super) author: Option<String>,
+    pub(super) handle: Option<String>,
+    pub(super) published_at: Option<String>,
+    pub(super) added_at: u64,
+    pub(super) tools: Option<String>,
+    pub(super) summary: Option<String>,
+}
+
+impl Facts {
+    /// Vrai si `url`, déjà mise en forme par [`SharedSource::into_url`], mène à cette Source.
+    fn is_at(&self, url: &str) -> bool {
+        let wanted = address(url);
+        std::iter::once(&self.locator)
+            .chain(&self.url)
+            .filter_map(|known| shared_source(known).ok())
+            .any(|known| address(&known.into_url()) == wanted)
+    }
+}
+
+/// Ce qui distingue une adresse. Un post `LinkedIn` en a plusieurs, qui citent son numéro.
+fn address(url: &str) -> &str {
+    let bare = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let bare = bare.strip_prefix("www.").unwrap_or(bare);
+    bare.starts_with("linkedin.com/")
+        .then(|| {
+            bare.split(|letter: char| !letter.is_ascii_digit())
+                .find(|number| number.len() >= LINKEDIN_NUMBER_DIGITS)
+        })
+        .flatten()
+        .unwrap_or_else(|| bare.trim_end_matches('/'))
+}
+
 /// Un post vu sur un profil. Il n'a sa propre Entrée que si la personne le garde.
 #[derive(Debug, Serialize)]
 struct ProfilePost {
@@ -121,6 +168,25 @@ pub(super) struct EntryDetail {
 }
 
 impl EntryDetail {
+    /// Une règle par ligne, avec les valeurs que sa phrase ne cite pas. `rules` de
+    /// `app/search.js` rend les mêmes lignes.
+    fn rules(&self) -> impl Iterator<Item = String> + '_ {
+        self.sections.iter().flat_map(|section| {
+            section.items.iter().map(|item| {
+                let parts = std::iter::once(item.text.as_str())
+                    .chain(
+                        item.values
+                            .iter()
+                            .map(String::as_str)
+                            .filter(|value| !item.text.contains(value)),
+                    )
+                    .chain(item.reason.as_deref())
+                    .collect::<Vec<_>>();
+                format!("{} : {}", section.title, parts.join(" · "))
+            })
+        })
+    }
+
     /// Retire le texte lu sur les images, long et répété d'une image à l'autre, et dit combien
     /// il y en avait. Sans règle écrite, il est tout ce que le détail contient : il reste.
     pub(super) fn leave_screens_out(&mut self) -> usize {
@@ -244,15 +310,43 @@ impl Entry {
         std::iter::once((Origin::Title, &self.title))
             .chain(self.statements.iter().map(|one| (one.origin, &one.text)))
             .chain(self.note.iter().map(|note| (Origin::Note, note)))
+            .map(|(origin, text)| (origin, text.clone()))
+            .chain(self.rules().map(|rule| (Origin::Detail, rule)))
             .chain(
                 [&self.author, &self.handle]
                     .into_iter()
                     .flatten()
-                    .map(|name| (Origin::Author, name)),
+                    .map(|name| (Origin::Author, name.clone())),
             )
-            .chain(self.search_terms.iter().map(|term| (Origin::Terms, term)))
-            .map(|(origin, text)| (origin, text.clone()))
+            .chain(
+                self.search_terms
+                    .iter()
+                    .map(|term| (Origin::Terms, term.clone())),
+            )
             .collect()
+    }
+
+    pub(super) fn rules(&self) -> impl Iterator<Item = String> + '_ {
+        self.detail.iter().flat_map(EntryDetail::rules)
+    }
+
+    /// `captures` et `locator` viennent des Fiches de la Source.
+    pub(super) fn facts(&self, captures: Vec<String>, locator: &str) -> Facts {
+        Facts {
+            entry_id: self.id.clone(),
+            capture_id: self.capture_id.clone(),
+            captures,
+            locator: locator.to_string(),
+            url: self.url.clone(),
+            title: self.title.clone(),
+            theme: self.theme.clone(),
+            author: self.author.clone(),
+            handle: self.handle.clone(),
+            published_at: self.published_at.clone(),
+            added_at: self.added_at,
+            tools: self.tools.clone(),
+            summary: self.summary.clone(),
+        }
     }
 }
 
@@ -317,6 +411,8 @@ pub(super) enum Origin {
     Point,
     Tools,
     Visual,
+    /// A rule or step of the `detail`.
+    Detail,
     Caption,
     Transcript,
     /// Speech in the video, partly misread.
@@ -343,14 +439,16 @@ pub(super) struct Annotation {
 
 pub(super) fn entries() -> Result<Vec<Entry>> {
     let mut manifests: BTreeMap<String, Vec<Manifest>> = BTreeMap::new();
-    for manifest in list_manifests()? {
+    let captures = list_manifests()?;
+    let active = knowledge_cards_of(&captures)?;
+    for manifest in captures {
         manifests
             .entry(knowledge_source_identity(&manifest))
             .or_default()
             .push(manifest);
     }
     let mut cards: HashMap<String, Vec<KnowledgeCardRecord>> = HashMap::new();
-    for card in knowledge_card_records()? {
+    for card in active {
         cards
             .entry(card.source_identity.clone())
             .or_default()
@@ -553,6 +651,73 @@ fn profile_posts(directory: &Path, manifest: &Manifest) -> Result<Vec<ProfilePos
         .collect())
 }
 
+/// La Source déjà gardée que désigne un lien, ou `None`. L'Index répond vite ; une Capture
+/// sans Fiche n'y est pas encore, alors les manifestes font foi.
+pub(super) fn saved_post(link: &str) -> Result<Option<Facts>> {
+    let url = shared_source(link)
+        .map_err(|reason| structured_error("invalid_request", reason))?
+        .into_url();
+    let id = entry_id_for_url(link);
+    let is_wanted = |facts: &Facts| id.as_ref() == Some(&facts.entry_id) || facts.is_at(&url);
+    if let Ok(indexed) = knowledge_facts()
+        && let Some(facts) = indexed.into_iter().find(is_wanted)
+    {
+        return Ok(Some(facts));
+    }
+    let captures = list_manifests()?;
+    let Some(identity) = captures.iter().find_map(|manifest| {
+        let identity = knowledge_source_identity(manifest);
+        let remote = manifest.remote_provenance.as_ref();
+        let is_here = id.as_ref() == Some(&entry_id(&identity))
+            || std::iter::once(&manifest.source.locator)
+                .chain(remote.and_then(|remote| remote.canonical_url.as_ref()))
+                .filter_map(|known| shared_source(known).ok())
+                .any(|known| address(&known.into_url()) == address(&url));
+        is_here.then_some(identity)
+    }) else {
+        return Ok(None);
+    };
+    let captures = captures
+        .into_iter()
+        .filter(|manifest| knowledge_source_identity(manifest) == identity)
+        .collect::<Vec<_>>();
+    let entry = entry(&identity, &captures, knowledge_cards_of(&captures)?)?;
+    let locator = captures
+        .first()
+        .map_or("", |manifest| manifest.source.locator.as_str());
+    Ok(Some(
+        entry.facts(
+            captures
+                .iter()
+                .map(|manifest| manifest.capture_id.clone())
+                .collect(),
+            locator,
+        ),
+    ))
+}
+
+/// La Source que désigne le code d'une adresse, comme `DGh3xYz` dans `/reel/DGh3xYz/`.
+pub(super) fn has_code(facts: &Facts, code: &str) -> bool {
+    ["instagram", youtube_capture::PLATFORM]
+        .iter()
+        .any(|platform| facts.entry_id == entry_id(&format!("social:{platform}:{code}")))
+}
+
+/// Vrai pour un Énoncé recopié d'un texte de la Source, que `texts` permet de relire.
+pub(super) fn is_copy(statement: &KnowledgeStatement, texts: &[super::library::TextEntry]) -> bool {
+    let is_copied = matches!(
+        origin(statement),
+        Origin::Caption
+            | Origin::Transcript
+            | Origin::UncertainTranscript
+            | Origin::Screen
+            | Origin::Text
+    );
+    is_copied
+        && anchored_artifact(statement)
+            .is_some_and(|id| texts.iter().any(|text| text.artifact_id == id))
+}
+
 /// Identifiant de l'Entrée d'une publication Instagram, ou d'un profil.
 fn post_entry_id(post: &str) -> String {
     entry_id(&format!("social:instagram:{post}"))
@@ -716,12 +881,7 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
         id if id.starts_with("description-point-") => return Origin::Point,
         _ => {}
     }
-    let artifact_id = statement
-        .anchors
-        .first()
-        .and_then(|anchor| anchor.pointer("/reference/artifact_id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let artifact_id = anchored_artifact(statement).unwrap_or_default();
     if matches!(
         artifact_id,
         "extraction-caption" | crate::profile_derive::POSTS
@@ -741,6 +901,14 @@ fn origin(statement: &KnowledgeStatement) -> Origin {
     } else {
         Origin::Other
     }
+}
+
+fn anchored_artifact(statement: &KnowledgeStatement) -> Option<&str> {
+    statement
+        .anchors
+        .first()?
+        .pointer("/reference/artifact_id")?
+        .as_str()
 }
 
 fn extraction_text(
@@ -1059,7 +1227,7 @@ pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) 
         let value = value.trim();
         (!value.is_empty()).then(|| value.to_string())
     };
-    let previous_note = annotation.note.clone();
+    let previous = (annotation.note.clone(), annotation.theme.clone());
     if let Some(note) = note {
         annotation.note = value(note);
     }
@@ -1071,8 +1239,7 @@ pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) 
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
     write_json(&path, &annotation)?;
-    // La note est dans l'Index ; le thème n'y est pas.
-    if annotation.note != previous_note
+    if (annotation.note, annotation.theme) != previous
         && let Err(error) = rebuild_knowledge_index()
     {
         record_knowledge_degradation(&error);
@@ -1080,8 +1247,10 @@ pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) 
     Ok(())
 }
 
-pub(super) fn note(identity: &str) -> Result<Option<String>> {
-    Ok(read_annotation(&entry_id(identity))?.note)
+/// La note et le thème que la personne a choisis.
+pub(super) fn annotation(identity: &str) -> Result<(Option<String>, Option<String>)> {
+    let annotation = read_annotation(&entry_id(identity))?;
+    Ok((annotation.note, annotation.theme))
 }
 
 fn read_annotation(entry_id: &str) -> Result<Annotation> {

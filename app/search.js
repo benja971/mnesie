@@ -8,6 +8,7 @@ const EXACT_BOOST = 2;
 const TERMS_BOOST = 0.5;
 const PEOPLE_BOOST = 0.5;
 const SCREEN_BOOST = 0.5;
+const DETAIL_BOOST = 0.5;
 const K1 = 1.2;
 const B = 0.75;
 const STOP_WORDS = new Set(
@@ -47,6 +48,8 @@ const FIELDS = {
   people: { form: 'exact', boost: PEOPLE_BOOST },
   screenFrench: { form: 'french', boost: SCREEN_BOOST },
   screenEnglish: { form: 'english', boost: SCREEN_BOOST },
+  detailFrench: { form: 'french', boost: DETAIL_BOOST },
+  detailEnglish: { form: 'english', boost: DETAIL_BOOST },
 };
 
 // Un mot du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
@@ -83,7 +86,7 @@ const field = (tokens) => {
 };
 
 // Du plus parlant au moins parlant, comme `Origin` dans `src/agent/entries.rs`.
-const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'caption', 'transcript', 'uncertain_transcript', 'screen', 'text', 'author', 'terms', 'other'];
+const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'detail', 'caption', 'transcript', 'uncertain_transcript', 'screen', 'text', 'author', 'terms', 'other'];
 
 // Tout ce qui est comparé, dans l'ordre de `Entry::texts`.
 const texts = (entry) => [
@@ -93,19 +96,28 @@ const texts = (entry) => [
   ...entry.search_terms.map((text) => ({ origin: 'terms', text })),
 ];
 
-const candidates = (entry) =>
+// Une ligne par règle, avec les valeurs que sa phrase ne cite pas, comme `EntryDetail::rules`.
+const rules = ({ detail }) =>
+  (detail?.sections ?? []).flatMap(({ title, items }) =>
+    items.map(({ text, values, reason }) => `${title} : ${[text, ...values.filter((value) => !text.includes(value)), ...(reason ? [reason] : [])].join(' · ')}`),
+  );
+
+const described = (entry) =>
   entry.note ? [...entry.statements, { id: 'note', text: entry.note, origin: 'note' }] : entry.statements;
+
+const candidates = (entry) => [...described(entry), ...rules(entry).map((text) => ({ id: 'detail', text, origin: 'detail' }))];
 
 export const buildIndex = (entries) => {
   const documents = entries
-    .filter((entry) => candidates(entry).length)
+    .filter((entry) => described(entry).length)
     .map((entry) => {
       const compared = texts(entry);
       const tokens = (selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
-      const content = tokens((origin) => !['screen', 'uncertain_transcript', 'author', 'terms'].includes(origin));
+      const content = tokens((origin) => !['screen', 'uncertain_transcript', 'detail', 'author', 'terms'].includes(origin));
       const terms = tokens((origin) => origin === 'terms');
       const title = tokens((origin) => origin === 'title');
       const screen = tokens((origin) => origin === 'screen' || origin === 'uncertain_transcript');
+      const detail = tokens((origin) => origin === 'detail');
       return {
         entry,
         fields: {
@@ -119,6 +131,8 @@ export const buildIndex = (entries) => {
           people: field(tokens((origin) => origin === 'author').map(fold)),
           screenFrench: field(screen.map(french)),
           screenEnglish: field(screen.map(english)),
+          detailFrench: field(detail.map(french)),
+          detailEnglish: field(detail.map(english)),
         },
       };
     });
