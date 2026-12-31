@@ -4309,7 +4309,7 @@ fn remote_response_of(finish_reason: &str, nature: &str) -> String {
         "termes_fr": ["librairie de graphiques"],
         "termes_en": ["react chart library"],
         "type": nature,
-        "voix": "musique",
+        "son": "musique",
     });
     model_answer(finish_reason, &description)
 }
@@ -4382,6 +4382,14 @@ fn a_damaged_answer_is_asked_again_once() {
 
     let env = TestEnv::new("remote-derive-retried");
     configure_remote_derive(&env, "0", &damaged);
+    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+    let body = fs::read_to_string(env.bin_dir.join("curl-body")).expect("trace de curl");
+    assert!(body.contains("abîmée ici : Bibliothèque试探 de graphiques Nivo"));
+
+    // Une réponse sans fin est redemandée aussi.
+    let env = TestEnv::new("remote-derive-endless");
+    configure_remote_derive(&env, "0", &remote_response("length"));
     fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
     assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
 }

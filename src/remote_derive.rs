@@ -86,7 +86,7 @@ Réponds en JSON :
 - visuel : 3 à 6 phrases en français, seulement ce que les images montrent, même si la légende ou la voix parle d'autre chose. Note ce qu'une personne garde en mémoire : personne et vêtement, décor, objets, couleurs, formes et animation, schéma, annotations et mesures écrites sur l'image. Décris l'apparence de chaque dessin, mascotte ou logo illustré, pas seulement le nom du projet : visage, coiffure, objet, animal, forme. Ne mentionne jamais la couleur de peau, l'origine ni l'âge d'une personne. Pour une interface : type d'écran, disposition, composants visibles (tableau, liste, cartes, graphiques avec leur type, filtres, barre latérale), style (clair ou sombre, couleurs dominantes, densité) et ce qui la distingue. Chaîne vide sans image.
 - termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, type d'écran, composants et style visibles, apparence des dessins, objets et couleurs marquants des images, synonymes, et les mots qu'une personne tape pour retrouver cette Source.
 - type : « souvenir » : une idée, un exemple visuel, une annonce, une démonstration de produit ou une astuce que le résumé et les points disent déjà en entier. L'annonce d'un ou deux outils est un « souvenir », même avec des chiffres. Une Source qui montre des codes couleur, des cotes, des réglages ou des commandes à recopier n'en est jamais un. « conseils » : plusieurs règles à appliquer, souvent chiffrées. « tutoriel » : des étapes à refaire. « catalogue » : au moins trois outils ou ressources, chacun avec son usage. « explication » : un raisonnement ou une architecture en plusieurs parties, trop riche pour 8 points. En cas de doute, ne choisis pas « souvenir » : un détail en trop gêne moins qu'une information perdue.
-- voix : « musique » : la transcription ne contient que les paroles d'une chanson ou des mots sans rapport avec la Source. « parole » : une personne parle, explique ou raconte, même avec de la musique derrière. « aucune » : pas de transcription. En cas de doute : « parole ».";
+- son : « musique » : la transcription ne contient que les paroles d'une chanson ou des mots sans rapport avec la Source. « parole » : une personne parle, explique ou raconte, même avec de la musique derrière. « aucune » : pas de transcription. En cas de doute : « parole ».";
 
 #[derive(Deserialize)]
 struct Description {
@@ -98,11 +98,12 @@ struct Description {
     visuel: String,
     termes_fr: Vec<String>,
     termes_en: Vec<String>,
-    /// Après les autres champs : le modèle les écrit dans l'ordre alphabétique.
+    /// Le modèle écrit les champs dans l'ordre alphabétique : un choix en dernier, après un
+    /// long texte, l'empêche parfois de finir.
     #[serde(rename = "type")]
     nature: String,
     #[serde(default)]
-    voix: String,
+    son: String,
 }
 
 #[derive(Deserialize)]
@@ -178,7 +179,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                 "title": description.titre.trim(),
                 "theme": description.theme,
                 "nature": description.nature,
-                "voice": VOICES.iter().find(|(name, _)| *name == description.voix).map(|(_, voice)| voice),
+                "voice": VOICES.iter().find(|(name, _)| *name == description.son).map(|(_, voice)| voice),
             },
         }),
         &json!({
@@ -312,13 +313,13 @@ fn describe(
             "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type", "voix"],
+                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type", "son"],
                 "properties": {
                     "titre": text, "theme": {"type": "string", "enum": THEMES},
                     "resume": text, "points_cles": list(12), "outils": list(MAX_TOOLS),
                     "visuel": text, "termes_fr": list(14), "termes_en": list(14),
                     "type": {"type": "string", "enum": NATURES},
-                    "voix": {"type": "string", "enum": VOICES.map(|(name, _)| name)},
+                    "son": {"type": "string", "enum": VOICES.map(|(name, _)| name)},
                 },
             },
         }},
@@ -348,43 +349,56 @@ fn describe(
 /// Température d'une seconde demande : à zéro, le modèle referait la même erreur.
 const RETRY_TEMPERATURE: f64 = 0.3;
 
-/// Rend une réponse écrite par le modèle. Une réponse abîmée est redemandée une fois, et
-/// gardée si la suivante ne vaut pas mieux.
+/// Rend une réponse écrite par le modèle. Une réponse abîmée ou sans fin est redemandée une
+/// fois. La première est gardée si la suivante ne vaut pas mieux.
 pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
-    let answer = complete(config, body, scratch)?;
-    if !is_damaged(&answer) {
-        return Ok(answer);
-    }
+    let first = answer(config, body, scratch)?;
+    let hint = match first.as_deref().map(damage) {
+        Some(None) => return first.context(TRUNCATED),
+        Some(Some(damaged)) => format!(
+            "Ta réponse précédente était abîmée ici : {damaged}\nRéécris-la en entier, en français, sans mot d'un autre alphabet et sans phrase coupée."
+        ),
+        None => "Ta réponse précédente ne finissait jamais. Réécris-la, plus courte, et ferme chaque texte.".to_string(),
+    };
     let mut retry = body.clone();
     if let Some(fields) = retry.as_object_mut() {
         fields.insert("temperature".to_string(), json!(RETRY_TEMPERATURE));
     }
-    Ok(complete(config, &retry, scratch)
-        .ok()
-        .filter(|second| !is_damaged(second))
-        .unwrap_or(answer))
+    match retry.pointer_mut("/messages/0/content") {
+        Some(Value::String(prompt)) => {
+            prompt.push_str("\n\n");
+            prompt.push_str(&hint);
+        }
+        Some(Value::Array(parts)) => parts.push(json!({"type": "text", "text": hint})),
+        _ => {}
+    }
+    let second = answer(config, &retry, scratch).ok().flatten();
+    second
+        .filter(|second| first.is_none() || damage(second).is_none())
+        .or(first)
+        .context(TRUNCATED)
 }
 
-/// Un mot qui change d'alphabet en route (« non试探és »), ou un guillemet jamais fermé : la
-/// phrase s'est arrêtée avant la fin.
-fn is_damaged(answer: &str) -> bool {
-    fn any_text(value: &Value, is_wrong: fn(&str) -> bool) -> bool {
+/// Le texte où la réponse est abîmée : un mot qui change d'alphabet en route
+/// (« non试探és »), ou un guillemet jamais fermé, donc une phrase arrêtée avant la fin.
+fn damage(answer: &str) -> Option<String> {
+    fn find(value: &Value) -> Option<String> {
         match value {
-            Value::String(text) => is_wrong(text),
-            Value::Array(values) => values.iter().any(|one| any_text(one, is_wrong)),
-            Value::Object(fields) => fields.values().any(|one| any_text(one, is_wrong)),
-            _ => false,
+            Value::String(text) => is_damaged(text).then(|| text.clone()),
+            Value::Array(values) => values.iter().find_map(find),
+            Value::Object(fields) => fields.values().find_map(find),
+            _ => None,
         }
     }
-    serde_json::from_str(answer).is_ok_and(|value| {
-        any_text(&value, |text| {
-            let mixes_alphabets = text.chars().zip(text.chars().skip(1)).any(|(left, right)| {
-                is_latin(left) && local_derive::is_foreign(right)
-                    || local_derive::is_foreign(left) && is_latin(right)
-            });
-            mixes_alphabets || text.matches('«').count() > text.matches('»').count()
-        })
-    })
+    find(&serde_json::from_str(answer).ok()?)
+}
+
+fn is_damaged(text: &str) -> bool {
+    let mixes_alphabets = text.chars().zip(text.chars().skip(1)).any(|(left, right)| {
+        is_latin(left) && local_derive::is_foreign(right)
+            || local_derive::is_foreign(left) && is_latin(right)
+    });
+    mixes_alphabets || text.matches('«').count() > text.matches('»').count()
 }
 
 /// Retire la phrase qui s'arrête dans un guillemet jamais fermé. Un texte d'une seule phrase
@@ -405,8 +419,15 @@ fn is_latin(letter: char) -> bool {
     letter.is_alphabetic() && letter < '\u{250}'
 }
 
+const TRUNCATED: &str = "remote model output was truncated at its token limit";
+
 /// Envoie une demande au modèle et rend sa réponse entière.
 pub fn complete(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
+    answer(config, body, scratch)?.context(TRUNCATED)
+}
+
+/// `None` si le modèle s'est arrêté à sa limite de jetons.
+fn answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Option<String>> {
     let response: ChatResponse = serde_json::from_slice(&post(config, body, scratch)?)
         .context("parsing remote model response")?;
     let choice = response
@@ -414,10 +435,8 @@ pub fn complete(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Re
         .into_iter()
         .next()
         .context("remote model returned no choice")?;
-    if choice.finish_reason.as_deref() == Some("length") {
-        bail!("remote model output was truncated at its token limit");
-    }
-    Ok(choice.message.content.unwrap_or_default())
+    let is_whole = choice.finish_reason.as_deref() != Some("length");
+    Ok(is_whole.then(|| choice.message.content.unwrap_or_default()))
 }
 
 /// Les images préparées, dans la forme attendue par l'API.
@@ -635,14 +654,14 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        INSTRUCTIONS, MAX_TEXT_CHARS, drop_cut_sentence, has_values_to_copy, is_damaged,
-        render_prompt,
+        INSTRUCTIONS, MAX_TEXT_CHARS, damage, drop_cut_sentence, has_values_to_copy, render_prompt,
     };
     use crate::local_derive::Input;
 
     #[test]
     fn a_broken_word_or_an_open_quote_is_a_damaged_answer() {
         let answer = |text: &str| json!({"points": ["Juste.", text]}).to_string();
+        let is_damaged = |answer: &str| damage(answer).is_some();
         assert!(is_damaged(&answer("Trois angles non试探és.")));
         assert!(is_damaged(&answer("En surimpression « COMMENT")));
         assert!(!is_damaged(&answer(
