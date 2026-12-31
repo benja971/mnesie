@@ -26,8 +26,8 @@ use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
 use super::{
-    background, dropped_files, entries, key_images, pairing, print_json, sends, sha256_bytes,
-    transcriptions,
+    background, dropped_files, entries, key_images, pairing, print_json, removals, sends,
+    sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 use crate::relay;
@@ -283,7 +283,11 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
     }
     router
         .route("/api/library", get(read_library))
-        .route("/api/entries/{entry_id}", put(annotate))
+        .route(
+            "/api/entries/{entry_id}",
+            put(annotate).delete(remove_entry),
+        )
+        .route("/api/entries/{entry_id}/restore", post(restore_entry))
         .route("/api/details/{capture_id}", post(write_detail))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
@@ -385,6 +389,16 @@ async fn read_library(headers: HeaderMap) -> ApiResult {
 async fn annotate(Path(entry_id): Path<String>, Json(change): Json<AnnotationChange>) -> ApiResult {
     blocking(move || entries::annotate(&entry_id, change.note.as_deref(), change.theme.as_deref()))
         .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn remove_entry(Path(entry_id): Path<String>) -> ApiResult {
+    blocking(move || removals::remove(&entry_id)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn restore_entry(Path(entry_id): Path<String>) -> ApiResult {
+    blocking(move || removals::restore(&entry_id)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

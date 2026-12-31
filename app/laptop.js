@@ -117,6 +117,16 @@ export const openLaptop = () => {
       readAt = 0;
       await refresh();
     },
+    remove: async (entry) => {
+      await request(`/api/entries/${entry.id}`, { method: 'DELETE' });
+      readAt = 0;
+      await refresh();
+    },
+    restore: async (entry) => {
+      await request(`/api/entries/${entry.id}/restore`, { method: 'POST' });
+      readAt = 0;
+      await refresh();
+    },
     send: async (text) => {
       await write('POST', '/api/sends', { url: text });
       await refresh();

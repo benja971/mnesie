@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::{
     DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
-    REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, entries,
-    is_terminal, jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
+    REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, additions,
+    entries, is_terminal, jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
 };
 use crate::config::Config;
 
@@ -33,7 +33,7 @@ pub(super) struct Send {
     title: Option<String>,
     pub(super) state: SendState,
     pub(super) entry_id: Option<String>,
-    capture_id: Option<String>,
+    pub(super) capture_id: Option<String>,
     pub(super) error: Option<StructuredError>,
     pub(super) sent_at: u64,
 }
@@ -200,22 +200,30 @@ fn current_job(path: &Path) -> Result<Job> {
     reconcile_interrupted(&job.id)
 }
 
-/// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré.
+/// Confie un lien que la personne enregistre.
 pub(super) fn start(url: &str) -> Result<()> {
     let source = entries::shared_source(url)
         .map_err(anyhow::Error::msg)?
         .into_url();
+    additions::claim_link(&source)?;
+    start_unclaimed(&source)
+}
+
+/// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré, sans dire
+/// que la personne l'a voulu.
+pub(super) fn start_unclaimed(source: &str) -> Result<()> {
     let (provider, policy) = if Config::load()?.remote_derive.is_some() {
         (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME)
     } else {
         (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
     };
-    launch(&[source], CAPTURE_POLICY, provider, policy)
+    launch(&[source.to_string()], CAPTURE_POLICY, provider, policy)
 }
 
 /// Confie un fichier partagé. Son texte reste sur ce PC : il n'est pas envoyé au
 /// modèle distant, car il peut être personnel.
 pub(super) fn start_file(path: &str) -> Result<()> {
+    additions::claim_file(path)?;
     start_files(&[path.to_string()])
 }
 

@@ -2,15 +2,17 @@
 //! privé et ne donne que l'identifiant du dépôt : une page web, ou un autre compte de ce PC,
 //! ne peut donc pas faire lire un fichier de son choix.
 
-use std::fs;
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
+use super::additions;
 use super::shared_file::{self, Format};
-use super::{JobOperation, entries, is_terminal, sends, sha256_bytes};
+use super::{JobOperation, entries, is_terminal, sends, sha256_bytes, unique_id};
 
 const UNREADABLE_TYPE: &str = "Mnésie lit les PDF, le Markdown et le texte, pas ce fichier.";
 /// Le temps qu'un dépôt copié soit confié à `knowledge batch`.
@@ -90,6 +92,9 @@ pub(super) fn add(drop_id: &str) -> Result<Vec<DroppedFile>> {
     if paths.is_empty() {
         shared_file::remove_directory(&directory)?;
     } else {
+        for path in &paths {
+            additions::claim_file(path)?;
+        }
         sends::start_files(&paths)?;
     }
     Ok(files)
@@ -139,6 +144,17 @@ fn accept(path: &Path, name: &str) -> Result<std::result::Result<Accepted, &'sta
         path: shared_file::publish(directory, &format.file_name(name), &content)?,
         entry_id: entries::entry_id_for_content(&sha256_bytes(&content)),
     }))
+}
+
+/// Pose un texte écrit ici comme un dépôt d'un seul fichier, et rend son chemin.
+pub(super) fn place(name: &str, content: &[u8]) -> Result<String> {
+    let directory = root()?.join(unique_id()).join("0");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&directory)
+        .with_context(|| format!("creating {}", directory.display()))?;
+    shared_file::publish(&directory, name, content)
 }
 
 /// Efface les dépôts dont les Captures sont finies : elles gardent leur propre copie.

@@ -4,24 +4,27 @@ import { fly, nudge, retreat, wantsMotion } from './motion.js';
 import { android } from './phone.js';
 
 const TOAST = 2200;
+const UNDO = 7000;
 const TICK = 1400;
 
 // Une boîte de dialogue ouverte passe devant toute la page, et rend le reste inerte.
 const front = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
 
 let hiding;
-/** Dit en bas de l'écran ce qui vient de se passer. `from` : l'image qui part s'y ranger. */
-export const toast = (text, { image, from, failed = false } = {}) => {
+/**
+ * Dit en bas de l'écran ce qui vient de se passer. `from` : l'image qui part s'y ranger.
+ * `undo` : ce que fait son bouton « Annuler ». */
+export const toast = (text, { image, from, failed = false, undo } = {}) => {
   document.querySelector('.toast')?.remove();
   clearTimeout(hiding);
   const picture = image && h('img', { src: image, alt: '' });
-  const node = h('div', { class: `toast ${failed ? 'failed' : ''}`, role: failed ? 'alert' : 'status' }, picture || icon(failed ? 'cross' : 'check', 16), h('span', {}, text));
+  const node = h('div', { class: `toast ${failed ? 'failed' : ''}`, role: failed ? 'alert' : 'status' }, picture || icon(failed ? 'cross' : 'check', 16), h('span', {}, text), undo && h('button', { class: 'undo', type: 'button', onclick: () => (node.remove(), undo()) }, 'Annuler'));
   front().append(node);
   if (picture && from) fly(from, picture, front());
   hiding = setTimeout(() => {
     node.classList.add('gone');
     setTimeout(() => node.remove(), 200);
-  }, TOAST);
+  }, undo ? UNDO : TOAST);
 };
 
 /** Copie un texte. Rend `true` si Android le montre déjà lui-même. */

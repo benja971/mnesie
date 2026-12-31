@@ -35,10 +35,15 @@ export const length = (seconds) => {
 export const kindOf = (entry) => (entry.posts ? 'profile' : KINDS[entry.kind] ? entry.kind : entry.platform || entry.kind ? 'reel' : 'page');
 export const isVideo = (entry) => entry.media.some(({ mime }) => mime.startsWith('video/'));
 const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
+// Un texte ajouté par un agent, il l'a aussi écrit.
+export const isAgentNote = (entry) => Boolean(entry.added_by) && kindOf(entry) === 'text';
+/** Qui a enregistré cette fiche, quand ce n'est pas la personne. */
+export const addedBy = (entry) => entry.added_by && !isAgentNote(entry) && `ajouté par ${entry.added_by}`;
 export const author = (entry) => {
   const kind = kindOf(entry);
   if (kind === 'profile') return `Profil @${entry.handle}`;
   if (kind === 'page') return entry.author ?? siteOf(entry) ?? 'Page web';
+  if (isAgentNote(entry)) return `Note de ${entry.added_by}`;
   if (kind !== 'reel') return joined(KINDS[kind].name, entry.page_count && plural(entry.page_count, 'page'), entry.file_name !== entry.title && entry.file_name);
   return entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu');
 };
@@ -151,7 +156,7 @@ const describe = (entry, withPaths) => {
     ['Images clés', pictured(entry.pictures, withPaths)],
   ];
   return [
-    [`# ${entry.title}`, joined(nature(entry), length(entry.duration_secs), `enregistré le ${day.format(entry.added_at * 1000)}`), link && `Original : ${link}`].filter(Boolean).join('\n'),
+    [`# ${entry.title}`, joined(nature(entry), length(entry.duration_secs), addedBy(entry), `enregistré le ${day.format(entry.added_at * 1000)}`), link && `Original : ${link}`].filter(Boolean).join('\n'),
     ...parts.filter(([, text]) => text?.trim()).map(([title, text]) => `## ${title}\n${text.trim()}`),
     `Fiche Mnésie : ${entry.capture_id} (outil get_record du MCP mnesie)`,
   ].join('\n\n');

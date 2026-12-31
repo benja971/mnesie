@@ -804,6 +804,8 @@ fn stamp(repository: &Path, relay: &Path) -> Result<Stamp> {
     let mut paths = vec![
         relay.join("phones.json"),
         repository.join("annotations"),
+        repository.join("additions"),
+        repository.join("removed"),
         captures.clone(),
     ];
     match fs::read_dir(&captures) {

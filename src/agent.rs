@@ -37,6 +37,7 @@ use crate::unique_id::unique_id;
 use crate::{audio, former_name, frames, transcribe};
 
 mod account;
+mod additions;
 mod admission;
 mod background;
 mod derive;
@@ -51,6 +52,7 @@ mod mcp;
 mod pairing;
 mod publication;
 mod reextract;
+mod removals;
 mod sends;
 mod serve;
 mod shared_file;
@@ -125,7 +127,7 @@ enum AgentCommand {
     Knowledge(KnowledgeCommand),
     Derive(DeriveCommand),
     Job(JobCommand),
-    /// Sert les Fiches en lecture seule à un client MCP, sur stdin et stdout.
+    /// Sert les Fiches à un client MCP, sur stdin et stdout, et enregistre ses Ajouts.
     Mcp,
     /// Sert l'app Mnésie sur ce PC seulement.
     Serve(serve::ServeCommand),
@@ -5251,7 +5253,10 @@ fn unlock_knowledge_index(file: &File) -> Result<()> {
 }
 
 fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
-    knowledge_cards_of(&list_manifests()?)
+    let removals = removals::Removals::load()?;
+    let mut manifests = list_manifests()?;
+    manifests.retain(|manifest| !removals.has(manifest));
+    knowledge_cards_of(&manifests)
 }
 
 /// Les Fiches actives de ces Captures. Donner toutes celles d'une Source : une Fiche peut
