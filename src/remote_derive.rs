@@ -311,13 +311,59 @@ fn describe(
             },
         }},
     });
-    let answer = complete(config, &body, scratch)?;
+    let answer = complete_text(config, &body, scratch)?;
     let description: Description =
         serde_json::from_str(&answer).context("parsing remote model description")?;
     if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
         bail!("remote model returned an empty description");
     }
     Ok(description)
+}
+
+/// Température d'une seconde demande : à zéro, le modèle referait la même erreur.
+const RETRY_TEMPERATURE: f64 = 0.3;
+
+/// Rend une réponse écrite par le modèle. Une réponse abîmée est redemandée une fois, et
+/// gardée si la suivante ne vaut pas mieux.
+pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
+    let answer = complete(config, body, scratch)?;
+    if !is_damaged(&answer) {
+        return Ok(answer);
+    }
+    let mut retry = body.clone();
+    if let Some(fields) = retry.as_object_mut() {
+        fields.insert("temperature".to_string(), json!(RETRY_TEMPERATURE));
+    }
+    Ok(complete(config, &retry, scratch)
+        .ok()
+        .filter(|second| !is_damaged(second))
+        .unwrap_or(answer))
+}
+
+/// Un mot qui change d'alphabet en route (« non试探és »), ou un guillemet jamais fermé : la
+/// phrase s'est arrêtée avant la fin.
+fn is_damaged(answer: &str) -> bool {
+    fn any_text(value: &Value, is_wrong: fn(&str) -> bool) -> bool {
+        match value {
+            Value::String(text) => is_wrong(text),
+            Value::Array(values) => values.iter().any(|one| any_text(one, is_wrong)),
+            Value::Object(fields) => fields.values().any(|one| any_text(one, is_wrong)),
+            _ => false,
+        }
+    }
+    serde_json::from_str(answer).is_ok_and(|value| {
+        any_text(&value, |text| {
+            let mixes_alphabets = text.chars().zip(text.chars().skip(1)).any(|(left, right)| {
+                is_latin(left) && local_derive::is_foreign(right)
+                    || local_derive::is_foreign(left) && is_latin(right)
+            });
+            mixes_alphabets || text.matches('«').count() > text.matches('»').count()
+        })
+    })
+}
+
+fn is_latin(letter: char) -> bool {
+    letter.is_alphabetic() && letter < '\u{250}'
 }
 
 /// Envoie une demande au modèle et rend sa réponse entière.
@@ -549,8 +595,19 @@ mod tests {
     use assert_fs::TempDir;
     use serde_json::json;
 
-    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, has_values_to_copy, render_prompt};
+    use super::{INSTRUCTIONS, MAX_TEXT_CHARS, has_values_to_copy, is_damaged, render_prompt};
     use crate::local_derive::Input;
+
+    #[test]
+    fn a_broken_word_or_an_open_quote_is_a_damaged_answer() {
+        let answer = |text: &str| json!({"points": ["Juste.", text]}).to_string();
+        assert!(is_damaged(&answer("Trois angles non试探és.")));
+        assert!(is_damaged(&answer("En surimpression « COMMENT")));
+        assert!(!is_damaged(&answer(
+            "Un bouton « OK » de 5 µs, Δt et l'œuvre."
+        )));
+        assert!(!is_damaged(&answer("Le mot 日本 est écrit sur l'affiche.")));
+    }
 
     #[test]
     fn colors_and_measures_are_values_to_copy() {

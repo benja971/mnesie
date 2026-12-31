@@ -4269,6 +4269,7 @@ while [ -e "$here/curl-gate" ]; do :; done
 answer=curl-response
 read -r body < "$here/curl-body" || true
 case "$body" in
+  *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
 esac
@@ -4348,6 +4349,40 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
             .as_str()
             .expect("identifiant de Job"),
     )
+}
+
+#[test]
+fn a_damaged_answer_is_asked_again_once() {
+    let env = TestEnv::new("remote-derive-retry");
+    let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
+    configure_remote_derive(&env, "0", &damaged);
+    let title = |env: &TestEnv| {
+        let capture_id = create_text_capture(env);
+        let finished = run_remote_derive(env, &capture_id);
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+        let derivative = env
+            .xdg_data
+            .join("mnesie/v2/captures")
+            .join(&capture_id)
+            .join("derivatives")
+            .join(
+                finished["derive_id"]
+                    .as_str()
+                    .expect("identifiant de Dérivé"),
+            );
+        let card: Value = serde_json::from_str(
+            &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+        )
+        .expect("Fiche JSON valide");
+        card["knowledge_core"]["title"].clone()
+    };
+    // Sans meilleure réponse, la première reste : une Fiche imparfaite vaut mieux qu'aucune.
+    assert_eq!(title(&env), "Bibliothèque试探 de graphiques Nivo");
+
+    let env = TestEnv::new("remote-derive-retried");
+    configure_remote_derive(&env, "0", &damaged);
+    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
 }
 
 #[test]

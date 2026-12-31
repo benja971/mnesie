@@ -580,6 +580,14 @@ test('le PC : la partie détaillée se lit, se copie et se demande', async () =>
   assert.match(copied, /^- Le même écart sépare toutes les tuiles\. \(valeurs : `gap: 12px` ; dit ou en légende\)$/m);
   assert.match(copied, /^> 312 \| 4,8 % \| 27 j$/m);
 
+  // Le texte lu à l'écran est replié, et dit qu'il peut être faux.
+  await page.locator('.row', { hasText: 'État vide' }).click();
+  const screen = page.locator('.card .read');
+  await screen.getByText('Rien ici encore').waitFor({ state: 'hidden' });
+  await screen.locator('summary', { hasText: "Texte à l'écran" }).click();
+  await screen.getByText('Rien ici encore').waitFor();
+  await screen.getByText('Lecture automatique, souvent fausse.').waitFor();
+
   // Le Modèle distant n'est pas configuré ici : le refus se lit, et le bouton reste.
   await page.locator('.row').first().click();
   await detail.getByRole('button', { name: 'Détailler' }).click();

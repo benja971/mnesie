@@ -636,6 +636,14 @@ const longText = (title, text) => {
   return block(title, body, more);
 };
 
+/** Le texte lu à l'écran, replié : la lecture automatique se trompe souvent. */
+const screenText = (entry) => {
+  const text = entry.statements.filter(({ origin }) => origin === 'screen').map((one) => one.text).join('\n\n');
+  // La partie détaillée a déjà une meilleure lecture des mêmes images.
+  if (!text || entry.detail?.screens.length) return null;
+  return h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), ORIGINS.screen), h('p', { class: 'from' }, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.'), h('p', { class: 'said' }, text)));
+};
+
 const saveNote = async (id) => {
   const note = drafts.get(id);
   await source.annotate({ id }, { note });
@@ -817,7 +825,7 @@ const card = (entry, close = null) => {
     longText(transcriptTitle(entry), entry.transcript),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
-    longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
+    screenText(entry),
     noteField(entry),
   );
 };

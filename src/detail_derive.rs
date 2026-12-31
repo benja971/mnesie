@@ -15,9 +15,12 @@ use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
 use crate::local_derive::{self, Input, Request};
-use crate::remote_derive::{MAX_REQUEST_IMAGES, complete, image_parts, render_texts};
+use crate::remote_derive::{
+    MAX_REQUEST_IMAGES, complete, complete_text, image_parts, render_texts,
+};
 
 pub const RECIPE: &str = "detail";
+const WRITING: &str = "detail";
 const MAX_TOKENS: u32 = 8_000;
 const MAX_SECTIONS: usize = 12;
 const MAX_ITEMS: usize = 40;
@@ -137,7 +140,7 @@ fn write(
     let answer = ask(
         config,
         &json!(prompt),
-        "detail",
+        WRITING,
         &object(&json!({
             "sections": {"type": "array", "maxItems": MAX_SECTIONS, "items": object(&json!({
                 "nom": text,
@@ -255,7 +258,12 @@ fn ask(
             "name": name, "strict": true, "schema": schema,
         }},
     });
-    complete(config, &body, scratch)
+    // Un texte recopié d'une image peut mêler les alphabets : seule la rédaction est vérifiée.
+    if name == WRITING {
+        complete_text(config, &body, scratch)
+    } else {
+        complete(config, &body, scratch)
+    }
 }
 
 /// Un objet dont tous les champs sont obligatoires. Le modèle les écrit dans l'ordre

@@ -243,7 +243,15 @@ fn screen_text(text: &str, seen: &mut HashSet<String>) -> Option<String> {
     (!is_repeated).then(|| words.join(" "))
 }
 
-/// Un nombre, ou un mot avec une voyelle : « oo » et « ss » sont des icônes mal lues.
+/// Une lettre d'un autre alphabet que le latin. Le grec sert aussi aux unités et aux maths.
+pub const fn is_foreign(letter: char) -> bool {
+    matches!(letter,
+        '\u{400}'..='\u{52f}' | '\u{590}'..='\u{11ff}' | '\u{3040}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
+}
+
+/// Un nombre, ou un mot avec une voyelle : « oo » et « ss » sont des icônes mal lues,
+/// « uuuuuu » un motif.
 fn is_readable(word: &str) -> bool {
     let core = word.trim_matches(|letter: char| !letter.is_alphanumeric());
     let letters = core.chars().filter(|letter| letter.is_alphabetic()).count();
@@ -259,7 +267,12 @@ fn is_readable(word: &str) -> bool {
     let vowels = [
         'a', 'e', 'i', 'o', 'u', 'y', 'é', 'è', 'ê', 'à', 'ô', 'û', 'î',
     ];
-    symbols == 0 && (is_number || is_word && lower.contains(vowels))
+    let letters_in_order = lower.chars().collect::<Vec<_>>();
+    let is_pattern = letters_in_order.windows(4).any(|run| {
+        run.iter()
+            .all(|one| one.is_alphabetic() && Some(one) == run.first())
+    });
+    symbols == 0 && !is_pattern && (is_number || is_word && lower.contains(vowels))
 }
 
 fn covered(reference: &Value, state: &str, reason: &str) -> Value {
@@ -529,6 +542,10 @@ mod tests {
         assert_eq!(read("Pricing\n$49\nper\nmonth\nTeam\nPro"), None);
         assert_eq!(read("Finance a A° =e ss oo/ @280 wm —_ \\i ‘ Lt"), None);
         assert_eq!(read(" "), None);
+        assert_eq!(
+            read("Choose your next tool tella uuuuuu eeeeeeeeee").as_deref(),
+            Some("Choose your next tool tella")
+        );
         assert_eq!(
             read("Cancel anytime without fees").as_deref(),
             Some("Cancel anytime without fees")
