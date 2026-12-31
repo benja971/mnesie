@@ -16,9 +16,9 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tantivy::collector::{Count, TopDocs};
+use tantivy::collector::{Count, DocSetCollector, TopDocs};
 use tantivy::query::{
-    BooleanQuery, BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery,
+    AllQuery, BooleanQuery, BoostQuery, DisjunctionMaxQuery, PhraseQuery, QueryParser, TermQuery,
 };
 use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Term, TextFieldIndexing, TextOptions,
@@ -76,7 +76,7 @@ const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
 const SEARCH_MAX_CANDIDATES: usize = 500;
 const SEARCH_INDEX_VERSION: u8 = 4;
-const KNOWLEDGE_INDEX_VERSION: u8 = 4;
+const KNOWLEDGE_INDEX_VERSION: u8 = 5;
 const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
 const KNOWLEDGE_EXACT_BOOST: f32 = 2.0;
@@ -85,6 +85,8 @@ const KNOWLEDGE_TERMS_BOOST: f32 = 0.5;
 const KNOWLEDGE_PEOPLE_BOOST: f32 = 0.5;
 /// Le texte lu par OCR est abondant et parfois faux.
 const KNOWLEDGE_SCREEN_BOOST: f32 = 0.5;
+/// Une règle cite des mots de passage : elle retrouve une Source sans passer devant son sujet.
+const KNOWLEDGE_DETAIL_BOOST: f32 = 0.5;
 /// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens.
 const KNOWLEDGE_STOP_WORDS: &[&str] = &[
     "a", "an", "and", "au", "aux", "avec", "ce", "ces", "cette", "d", "dans", "de", "des", "du",
@@ -96,6 +98,8 @@ const KNOWLEDGE_STOP_WORDS: &[&str] = &[
 /// presque toutes les Sources à « source » ou « outils ».
 /// Énoncé ajouté par la recherche pour la note de la personne, absente de la Fiche.
 const NOTE_ID: &str = "note";
+/// Énoncé ajouté de même pour une règle de la partie détaillée.
+const DETAIL_ID: &str = "detail";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
 /// Énoncé que seule une Fiche décrite par un modèle contient.
 const DESCRIPTION_ID: &str = "description-resume";
@@ -842,7 +846,10 @@ struct KnowledgeFields {
     people: Field,
     screen_french: Field,
     screen_english: Field,
+    detail_french: Field,
+    detail_english: Field,
     source: Field,
+    facts: Field,
 }
 
 /// Un mot de Requête : sa forme exacte et ses racines, comparées chacune au
@@ -923,7 +930,6 @@ struct PhraseMatch {
 /// Ce que l'Index garde d'une Source, pour montrer un Résultat et l'expliquer.
 #[derive(Deserialize, Serialize)]
 struct KnowledgeSource {
-    published_at: Option<String>,
     captured_at: u64,
     /// Énoncés qui peuvent représenter la Source.
     candidates: Vec<KnowledgeResult>,
@@ -931,10 +937,10 @@ struct KnowledgeSource {
     texts: Vec<(entries::Origin, String)>,
 }
 
-/// Une Source trouvée, avec sa date.
+/// Une Source trouvée, avec ce qui la présente.
 struct KnowledgeMatch {
     ranked: RankedResult,
-    published_at: Option<String>,
+    facts: entries::Facts,
 }
 
 /// Sources qui correspondent à une Requête, dans l'ordre de Pertinence lexicale.
@@ -4554,25 +4560,7 @@ fn normalized_knowledge_query(query: &str) -> Result<String> {
 
 fn find_knowledge(query: &str) -> Result<KnowledgeMatches> {
     let normalized_query = normalized_knowledge_query(query)?;
-    // Le verrou se libère aussi à la fermeture du fichier, donc sur chaque erreur.
-    let lock = lock_knowledge_index_shared()?;
-    if let Some(error) = read_knowledge_degradation()? {
-        return Err(error.into());
-    }
-    let metadata = read_knowledge_metadata().map_err(|error| {
-        structured_error(
-            "index_unavailable",
-            format!("knowledge Index is unavailable: {error:#}"),
-        )
-    })?;
-    if metadata.version != KNOWLEDGE_INDEX_VERSION
-        || metadata.analyzer != KNOWLEDGE_ANALYZER_VERSION
-    {
-        return Err(structured_error(
-            "index_degraded",
-            "knowledge Index has an unsupported format or analyzer",
-        ));
-    }
+    let (lock, metadata) = lock_readable_knowledge_index()?;
     let matches = ranked_knowledge(query)?;
     unlock_knowledge_index(&lock)?;
     Ok(KnowledgeMatches {
@@ -4582,13 +4570,83 @@ fn find_knowledge(query: &str) -> Result<KnowledgeMatches> {
     })
 }
 
-fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
-    let index = Index::open_in_dir(knowledge_index_path()?).map_err(|error| {
+/// L'Index verrouillé en lecture. Une mise à jour de Mnésie peut en changer le format :
+/// il se refait alors ici, car il ne contient rien que les Fiches n'aient déjà.
+fn lock_readable_knowledge_index() -> Result<(File, KnowledgeIndexMetadata)> {
+    let read = || -> Result<(File, KnowledgeIndexMetadata)> {
+        // Le verrou se libère aussi à la fermeture du fichier, donc sur chaque erreur.
+        let lock = lock_knowledge_index_shared()?;
+        if let Some(error) = read_knowledge_degradation()? {
+            return Err(error.into());
+        }
+        let metadata = read_knowledge_metadata().map_err(|error| {
+            structured_error(
+                "index_unavailable",
+                format!("knowledge Index is unavailable: {error:#}"),
+            )
+        })?;
+        Ok((lock, metadata))
+    };
+    let (mut lock, mut metadata) = read()?;
+    if metadata.version < KNOWLEDGE_INDEX_VERSION {
+        unlock_knowledge_index(&lock)?;
+        rebuild_knowledge_index()?;
+        (lock, metadata) = read()?;
+    }
+    if metadata.version != KNOWLEDGE_INDEX_VERSION
+        || metadata.analyzer != KNOWLEDGE_ANALYZER_VERSION
+    {
+        return Err(structured_error(
+            "index_degraded",
+            "knowledge Index has an unsupported format or analyzer",
+        ));
+    }
+    Ok((lock, metadata))
+}
+
+fn open_knowledge_index() -> Result<Index> {
+    Index::open_in_dir(knowledge_index_path()?).map_err(|error| {
         structured_error(
             "index_unavailable",
             format!("knowledge Index is unavailable: {error}"),
         )
-    })?;
+    })
+}
+
+/// Ce qui présente chaque Source de l'Index, sans ordre.
+fn knowledge_facts() -> Result<Vec<entries::Facts>> {
+    let (lock, _) = lock_readable_knowledge_index()?;
+    let index = open_knowledge_index()?;
+    let field = knowledge_fields(&index.schema())?.facts;
+    let searcher = index
+        .reader()
+        .map_err(|error| anyhow::anyhow!(error))
+        .context("opening knowledge Index reader")?
+        .searcher();
+    let facts = searcher
+        .search(&AllQuery, &DocSetCollector)
+        .map_err(|error| anyhow::anyhow!(error))
+        .context("listing knowledge Sources")?
+        .into_iter()
+        .map(|address| {
+            let document: TantivyDocument = searcher
+                .doc(address)
+                .map_err(|error| anyhow::anyhow!(error))
+                .context("reading knowledge Source")?;
+            stored_facts(&document, field)
+        })
+        .collect::<Result<_>>()?;
+    unlock_knowledge_index(&lock)?;
+    Ok(facts)
+}
+
+fn stored_facts(document: &TantivyDocument, field: Field) -> Result<entries::Facts> {
+    serde_json::from_str(&stored_search_string(document, field, "facts")?)
+        .context("parsing knowledge Source facts")
+}
+
+fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
+    let index = open_knowledge_index()?;
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
     let stemmer = KnowledgeStemmer::default();
@@ -4660,7 +4718,7 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
                 source.captured_at,
                 KnowledgeMatch {
                     ranked: RankedResult { result, why },
-                    published_at: source.published_at,
+                    facts: stored_facts(&document, fields.facts)?,
                 },
             ))
         })
@@ -4674,7 +4732,7 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
                 .fallback
                 .cmp(&right.ranked.why.fallback)
                 .then_with(|| right_score.total_cmp(left_score))
-                .then_with(|| right.published_at.cmp(&left.published_at))
+                .then_with(|| right.facts.published_at.cmp(&left.facts.published_at))
                 .then_with(|| right_date.cmp(left_date))
                 .then_with(|| {
                     left.ranked
@@ -4804,6 +4862,8 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Boole
         term(fields.people, &word.exact, KNOWLEDGE_PEOPLE_BOOST),
         term(fields.screen_french, &word.french, KNOWLEDGE_SCREEN_BOOST),
         term(fields.screen_english, &word.english, KNOWLEDGE_SCREEN_BOOST),
+        term(fields.detail_french, &word.french, KNOWLEDGE_DETAIL_BOOST),
+        term(fields.detail_english, &word.english, KNOWLEDGE_DETAIL_BOOST),
     ]);
     let title = DisjunctionMaxQuery::new(vec![
         term(fields.title_french, &word.french, 1.0),
@@ -5191,8 +5251,14 @@ fn unlock_knowledge_index(file: &File) -> Result<()> {
 }
 
 fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
+    knowledge_cards_of(&list_manifests()?)
+}
+
+/// Les Fiches actives de ces Captures. Donner toutes celles d'une Source : une Fiche peut
+/// en remplacer une autre d'une Capture à l'autre.
+fn knowledge_cards_of(manifests: &[Manifest]) -> Result<Vec<KnowledgeCardRecord>> {
     let mut records = Vec::new();
-    for manifest in list_manifests()? {
+    for manifest in manifests {
         let derivatives_dir = captures_dir()?
             .join(&manifest.capture_id)
             .join("derivatives");
@@ -5229,8 +5295,8 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
             if card.format_version != 1 || card.recipe != "knowledge-card" {
                 bail!("knowledge Index has an unsupported knowledge-card format");
             }
-            let source_identity = knowledge_source_identity(&manifest);
-            let supersession_key = knowledge_supersession_key(&manifest, &source_identity)?;
+            let source_identity = knowledge_source_identity(manifest);
+            let supersession_key = knowledge_supersession_key(manifest, &source_identity)?;
             records.push(KnowledgeCardRecord {
                 derivative,
                 statements: card.knowledge_core.statements,
@@ -5347,10 +5413,13 @@ fn write_knowledge_index(records: &[KnowledgeCardRecord]) -> Result<()> {
             "people",
             "screen_french",
             "screen_english",
+            "detail_french",
+            "detail_english",
         ] {
             schema_builder.add_text_field(name, text_options.clone());
         }
         schema_builder.add_text_field("source", STORED);
+        schema_builder.add_text_field("facts", STORED);
         let schema = schema_builder.build();
         let fields = knowledge_fields(&schema)?;
         let index = Index::create_in_dir(&temporary, schema)
@@ -5441,9 +5510,21 @@ fn knowledge_document(
             .zip(cards.first())
             .map(|(note, card)| knowledge_candidate(card, NOTE_ID, NOTE_ID, note)),
     );
-    if candidates.is_empty() {
+    let Some(card) = cards.first().filter(|_| !candidates.is_empty()) else {
         return Ok(None);
-    }
+    };
+    candidates.extend(
+        entry
+            .rules()
+            .map(|rule| knowledge_candidate(card, DETAIL_ID, DETAIL_ID, &rule)),
+    );
+    let mut captures = cards
+        .iter()
+        .map(|card| card.derivative.reference.capture_id.clone())
+        .collect::<Vec<_>>();
+    captures.sort_unstable();
+    captures.dedup();
+    let facts = entry.facts(captures, &card.source_locator);
     let mut texts = entry.texts();
     let joined = |selects: &dyn Fn(entries::Origin) -> bool| {
         texts
@@ -5458,6 +5539,7 @@ fn knowledge_document(
             origin,
             entries::Origin::Screen
                 | entries::Origin::UncertainTranscript
+                | entries::Origin::Detail
                 | entries::Origin::Author
                 | entries::Origin::Terms
         )
@@ -5469,6 +5551,7 @@ fn knowledge_document(
             entries::Origin::Screen | entries::Origin::UncertainTranscript
         )
     });
+    let detail = joined(&|origin| origin == entries::Origin::Detail);
     let title = joined(&|origin| origin == entries::Origin::Title);
     let people = joined(&|origin| origin == entries::Origin::Author);
     let search_terms = joined(&|origin| origin == entries::Origin::Terms);
@@ -5491,8 +5574,10 @@ fn knowledge_document(
         fields.people => knowledge_tokens(&people).join(" "),
         fields.screen_french => stems(&screen, Language::French),
         fields.screen_english => stems(&screen, Language::English),
+        fields.detail_french => stems(&detail, Language::French),
+        fields.detail_english => stems(&detail, Language::English),
+        fields.facts => serde_json::to_string(&facts).context("serializing knowledge facts")?,
         fields.source => serde_json::to_string(&KnowledgeSource {
-            published_at: entry.published_at.clone(),
             captured_at: entry.captured_at,
             candidates,
             texts,
@@ -5590,7 +5675,10 @@ fn knowledge_fields(schema: &Schema) -> Result<KnowledgeFields> {
         people: field("people")?,
         screen_french: field("screen_french")?,
         screen_english: field("screen_english")?,
+        detail_french: field("detail_french")?,
+        detail_english: field("detail_english")?,
         source: field("source")?,
+        facts: field("facts")?,
     })
 }
 
