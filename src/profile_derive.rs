@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
 use crate::local_derive::{self, Input, Request};
-use crate::remote_derive::{MAX_TOKENS, THEMES, complete, image_parts, mark_visual_coverage};
+use crate::remote_derive::{MAX_TOKENS, THEMES, complete_text, image_parts, mark_visual_coverage};
 
 /// Extraction des dernières légendes. Seul un profil en a une.
 pub const POSTS: &str = "extraction-posts";
@@ -154,7 +154,7 @@ fn describe(
             },
         }},
     });
-    let description: Description = serde_json::from_str(&complete(config, &body, scratch)?)
+    let description: Description = serde_json::from_str(&complete_text(config, &body, scratch)?)
         .context("parsing remote model profile")?;
     if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
         bail!("remote model returned an empty profile");

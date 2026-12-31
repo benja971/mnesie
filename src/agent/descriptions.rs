@@ -105,7 +105,7 @@ struct Attempt<'a> {
 }
 
 fn is_description(job: &Job) -> bool {
-    matches!(&job.operation, JobOperation::Derive { provider, .. } if provider == REMOTE_DERIVE_PROVIDER)
+    job.operation.describes_with(REMOTE_DERIVE_PROVIDER)
 }
 
 /// Les reprises, de la plus proche à la plus lointaine. `jobs` va du plus récent au plus ancien : le dernier

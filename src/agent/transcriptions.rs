@@ -200,10 +200,7 @@ fn plan(jobs: &[Job], silent: &Silent, has_remote: bool, now: u64) -> Step {
         }
         let runs = jobs
             .iter()
-            .filter(|job| {
-                job.source == capture_id
-                    && matches!(&job.operation, JobOperation::Derive { provider: used, .. } if used == provider)
-            })
+            .filter(|job| job.source == capture_id && job.operation.describes_with(provider))
             .collect::<Vec<_>>();
         if runs.iter().any(|job| job.state == "succeeded") {
             continue;

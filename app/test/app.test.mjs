@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
+import { noise } from '../entry.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
@@ -561,6 +562,58 @@ test('le PC : choisir les images que Claude reçoit avec la fiche', async () => 
   await page.keyboard.press('ArrowUp');
   await page.getByText('Sans image').waitFor();
   assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
+test('la musique de fond et les paroles mal lues ne passent pas pour la voix', () => {
+  const heard = (words, more) => noise({ transcript: 'mot '.repeat(words), transcript_uncertain: false, duration_secs: 20, ...more })?.[0];
+  assert.equal(heard(40, { voice: 'song' }), 'Musique de fond');
+  assert.equal(heard(40, { voice: 'speech' }), undefined);
+  assert.equal(heard(12, { transcript_uncertain: true }), 'Transcription douteuse');
+  assert.equal(heard(40, { transcript_uncertain: true }), undefined);
+  assert.equal(heard(12), undefined);
+  assert.equal(noise({ transcript: null, voice: 'song' }), null);
+});
+
+test('le PC : la partie détaillée se lit, se copie et se demande', async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const page = await openPage(context, `${PC}/#/reel/${entries.find((entry) => entry.detail).id}`);
+  const detail = page.locator('.card .detailed');
+  await detail.getByText('gap: 12px').waitFor();
+  await detail.locator('summary').click();
+  await detail.getByText('312 | 4,8 % | 27 j').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('.detailed .rules > li:first-child .shown img')].every((image) => image.naturalWidth > 0));
+
+  await page.keyboard.press('c');
+  await page.locator('.toast', { hasText: 'Fiche copiée' }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /^- Le même écart sépare toutes les tuiles\. \(valeurs : `gap: 12px` ; dit ou en légende\)$/m);
+  assert.match(copied, /^> 312 \| 4,8 % \| 27 j$/m);
+
+  // Le texte lu à l'écran est replié, et dit qu'il peut être faux.
+  await page.locator('.row', { hasText: 'État vide' }).click();
+  const screen = page.locator('.card .read');
+  await screen.getByText('Rien ici encore').waitFor({ state: 'hidden' });
+  await screen.locator('summary', { hasText: "Texte à l'écran" }).click();
+  await screen.getByText('Rien ici encore').waitFor();
+  await screen.getByText('Lecture automatique, souvent fausse.').waitFor();
+
+  // Des paroles sans rapport restent consultables, mais repliées et hors de la copie.
+  await page.locator('.row', { hasText: 'La pâte à crêpes' }).click();
+  await screen.getByText('Не матеріал').waitFor({ state: 'hidden' });
+  await screen.locator('summary', { hasText: 'Transcription illisible' }).click();
+  await screen.getByText('Не матеріал').waitFor();
+  await page.keyboard.press('c');
+  await page.waitForFunction(async () => /crêpes/.test(await navigator.clipboard.readText()));
+  assert.doesNotMatch(await page.evaluate(() => navigator.clipboard.readText()), /матеріал/);
+
+  // Le Modèle distant n'est pas configuré ici : le refus se lit, et le bouton reste.
+  await page.locator('.row').first().click();
+  await detail.getByRole('button', { name: 'Détailler' }).click();
+  await detail.getByText(/^Pas demandé/).waitFor();
+  assert.ok(await detail.getByRole('button', { name: 'Détailler' }).isEnabled());
+  assert.deepEqual(page.problems.filter((problem) => !problem.includes('/api/details/')), []);
   await context.close();
 });
 

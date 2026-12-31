@@ -25,7 +25,7 @@ pub struct Cli {
 #[derive(Deserialize)]
 pub struct Request {
     context: RequestContext,
-    recipe: Recipe,
+    pub recipe: Recipe,
     pub inputs: Vec<Input>,
 }
 
@@ -43,8 +43,8 @@ struct RequestContext {
 }
 
 #[derive(Deserialize)]
-struct Recipe {
-    kind: String,
+pub struct Recipe {
+    pub kind: String,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +96,7 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
     let mut coverage = Vec::new();
     let mut statements = Vec::new();
     let has_caption = request.inputs.iter().any(is_caption);
-    let chosen = chosen_images(&request.inputs)
+    let chosen = chosen_images(&request.inputs, frames::MAX_READ_IMAGES)
         .into_iter()
         .filter_map(artifact_id)
         .collect::<HashSet<_>>();
@@ -190,23 +190,33 @@ pub fn extractive_card(request: &Request) -> Result<ExtractiveCard> {
     })
 }
 
+/// Instant d'une image dans sa vidéo.
+pub fn time_secs(image: &Input) -> Option<f64> {
+    image
+        .reference
+        .pointer("/locator/timestamps_secs/0")
+        .and_then(Value::as_f64)
+}
+
+/// Textes qu'un modèle lit : ni les métadonnées, ni la lecture automatique des images.
+pub fn spoken_and_written(inputs: &[Input]) -> Vec<&Input> {
+    inputs
+        .iter()
+        .filter(|input| is_text_mime(&input.mime) && !is_capture_metadata(input) && !is_ocr(input))
+        .collect()
+}
+
 /// Images d'une Capture qui sont décrites et dont le texte est lu.
-pub fn chosen_images(inputs: &[Input]) -> Vec<&Input> {
+pub fn chosen_images(inputs: &[Input], limit: usize) -> Vec<&Input> {
     let images = inputs
         .iter()
         .filter(|input| input.mime.starts_with("image/"))
         .collect::<Vec<_>>();
     let shots = images
         .iter()
-        .map(|image| {
-            let time = image.reference.pointer("/locator/timestamps_secs/0");
-            (
-                artifact_id(image).unwrap_or_default(),
-                time.and_then(Value::as_f64),
-            )
-        })
+        .map(|image| (artifact_id(image).unwrap_or_default(), time_secs(image)))
         .collect::<Vec<_>>();
-    frames::sampled(&shots, frames::MAX_READ_IMAGES)
+    frames::sampled(&shots, limit)
         .into_iter()
         .filter_map(|position| images.get(position).copied())
         .collect()
@@ -233,7 +243,15 @@ fn screen_text(text: &str, seen: &mut HashSet<String>) -> Option<String> {
     (!is_repeated).then(|| words.join(" "))
 }
 
-/// Un nombre, ou un mot avec une voyelle : « oo » et « ss » sont des icônes mal lues.
+/// Une lettre d'un autre alphabet que le latin. Le grec sert aussi aux unités et aux maths.
+pub const fn is_foreign(letter: char) -> bool {
+    matches!(letter,
+        '\u{400}'..='\u{52f}' | '\u{590}'..='\u{11ff}' | '\u{3040}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
+}
+
+/// Un nombre, ou un mot avec une voyelle : « oo » et « ss » sont des icônes mal lues,
+/// « uuuuuu » un motif.
 fn is_readable(word: &str) -> bool {
     let core = word.trim_matches(|letter: char| !letter.is_alphanumeric());
     let letters = core.chars().filter(|letter| letter.is_alphabetic()).count();
@@ -249,7 +267,12 @@ fn is_readable(word: &str) -> bool {
     let vowels = [
         'a', 'e', 'i', 'o', 'u', 'y', 'é', 'è', 'ê', 'à', 'ô', 'û', 'î',
     ];
-    symbols == 0 && (is_number || is_word && lower.contains(vowels))
+    let letters_in_order = lower.chars().collect::<Vec<_>>();
+    let is_pattern = letters_in_order.windows(4).any(|run| {
+        run.iter()
+            .all(|one| one.is_alphabetic() && Some(one) == run.first())
+    });
+    symbols == 0 && !is_pattern && (is_number || is_word && lower.contains(vowels))
 }
 
 fn covered(reference: &Value, state: &str, reason: &str) -> Value {
@@ -519,6 +542,10 @@ mod tests {
         assert_eq!(read("Pricing\n$49\nper\nmonth\nTeam\nPro"), None);
         assert_eq!(read("Finance a A° =e ss oo/ @280 wm —_ \\i ‘ Lt"), None);
         assert_eq!(read(" "), None);
+        assert_eq!(
+            read("Choose your next tool tella uuuuuu eeeeeeeeee").as_deref(),
+            Some("Choose your next tool tella")
+        );
         assert_eq!(
             read("Cancel anytime without fees").as_deref(),
             Some("Cancel anytime without fees")

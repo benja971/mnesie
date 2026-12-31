@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use super::derive::{Detail, DetailOrigin};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
-    artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
-    instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
+    Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
+    derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
     knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
     list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
     repository_dir, sha256_bytes, unique_id, write_json,
@@ -64,11 +65,17 @@ pub(super) struct Entry {
     summary: Option<String>,
     points: Vec<String>,
     tools: Option<String>,
+    /// Partie détaillée. `None` si la Source n'en demande pas, ou pas encore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<EntryDetail>,
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
     /// Des passages de `transcript` sont mal lus.
     transcript_uncertain: bool,
+    /// Ce que le modèle a entendu dans `transcript` : `speech`, `song` ou `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
     /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
     text: Option<String>,
     duration_secs: Option<f64>,
@@ -97,6 +104,99 @@ struct ProfilePost {
     /// Artefact de sa couverture. `None` si elle n'a pas pu être lue.
     #[serde(skip_serializing_if = "Option::is_none")]
     cover: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetail {
+    /// Capture dont viennent ses images.
+    capture_id: String,
+    sections: Vec<EntryDetailSection>,
+    screens: Vec<EntryScreen>,
+    unspecified: Vec<String>,
+}
+
+/// Le texte lu sur une image. La lecture est automatique : l'image reste à côté.
+#[derive(Debug, Serialize)]
+struct EntryScreen {
+    artifact_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+    text: String,
+    shows: String,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetailSection {
+    title: String,
+    items: Vec<EntryDetailItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct EntryDetailItem {
+    text: String,
+    values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<DetailOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+}
+
+/// Le dernier détail écrit pour cette Source, quelle que soit sa Capture.
+fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
+    let mut newest: Option<(u64, &str, Detail)> = None;
+    for manifest in manifests {
+        if let Some((written_at, detail)) = derive::detail(&manifest.capture_id)?
+            && newest
+                .as_ref()
+                .is_none_or(|(known, ..)| written_at >= *known)
+        {
+            newest = Some((written_at, &manifest.capture_id, detail));
+        }
+    }
+    Ok(newest.map(|(_, capture_id, detail)| EntryDetail {
+        capture_id: capture_id.to_string(),
+        sections: detail
+            .sections
+            .into_iter()
+            .map(|section| EntryDetailSection {
+                title: section.title,
+                items: section
+                    .items
+                    .into_iter()
+                    .map(|item| EntryDetailItem {
+                        text: item.text,
+                        values: item.values,
+                        reason: item.reason,
+                        origin: item.origin,
+                        time_secs: item.image.as_ref().and_then(time_secs),
+                        artifact_id: item.image.map(|image| image.artifact_id),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        screens: detail
+            .screens
+            .into_iter()
+            .map(|screen| EntryScreen {
+                time_secs: time_secs(&screen.image),
+                artifact_id: screen.image.artifact_id,
+                text: screen.text,
+                shows: screen.shows,
+            })
+            .collect(),
+        unspecified: detail.unspecified,
+    }))
+}
+
+fn time_secs(image: &Reference) -> Option<f64> {
+    match &image.locator {
+        Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+        _ => None,
+    }
 }
 
 impl Entry {
@@ -365,9 +465,11 @@ fn entry(
         summary,
         points: newest.map_or_else(Vec::new, points),
         tools: described("description-outils"),
+        detail: detail(manifests)?,
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        voice: newest.and_then(|card| card.voice.clone()),
         transcript_uncertain: manifest
             .extractions
             .iter()
@@ -871,13 +973,12 @@ fn resized(
 /// Chemin et type d'une image ou d'une vidéo conservée comme preuve.
 pub(super) fn media_file(capture_id: &str, artifact_id: &str) -> Result<Option<(PathBuf, String)>> {
     let (directory, manifest) = capture(capture_id)?;
-    if !media(&manifest)
+    let is_media = media(&manifest)
         .iter()
-        .any(|media| media.artifact_id == artifact_id)
-    {
-        return Ok(None);
-    }
+        .any(|media| media.artifact_id == artifact_id);
     super::artifact_for(&manifest, artifact_id)
+        // Une image tirée d'une vidéo se regarde aussi en entier.
+        .filter(|artifact| is_media || artifact.mime.starts_with("image/"))
         .map(|artifact| {
             Ok((
                 derive::artifact_path(&directory, &artifact)?,

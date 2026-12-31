@@ -4266,7 +4266,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 while [ -e "$here/curl-gate" ]; do :; done
-copy "$here/curl-response" "$output"
+answer=curl-response
+read -r body < "$here/curl-body" || true
+case "$body" in
+  *"un autre alphabet"*) answer=curl-repair ;;
+  *'"temperature":0.3'*) answer=curl-retry ;;
+  *'"name":"readings"'*) answer=curl-readings ;;
+  *'"name":"detail"'*) answer=curl-detail ;;
+esac
+copy "$here/$answer" "$output"
 read -r status < "$here/curl-status" || true
 exit "$status"
 "#;
@@ -4288,6 +4296,10 @@ fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
 }
 
 fn remote_response(finish_reason: &str) -> String {
+    remote_response_of(finish_reason, "souvenir")
+}
+
+fn remote_response_of(finish_reason: &str, nature: &str) -> String {
     let description = serde_json::json!({
         "titre": "Bibliothèque de graphiques Nivo",
         "theme": "Dashboard",
@@ -4297,11 +4309,17 @@ fn remote_response(finish_reason: &str) -> String {
         "visuel": "",
         "termes_fr": ["librairie de graphiques"],
         "termes_en": ["react chart library"],
+        "type": nature,
+        "son": "musique",
     });
+    model_answer(finish_reason, &description)
+}
+
+fn model_answer(finish_reason: &str, content: &Value) -> String {
     serde_json::json!({
         "choices": [{
             "finish_reason": finish_reason,
-            "message": {"content": description.to_string()},
+            "message": {"content": content.to_string()},
         }],
     })
     .to_string()
@@ -4333,6 +4351,49 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
             .as_str()
             .expect("identifiant de Job"),
     )
+}
+
+#[test]
+fn a_damaged_answer_is_repaired_or_asked_again() {
+    let env = TestEnv::new("remote-derive-retry");
+    let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
+    configure_remote_derive(&env, "0", &damaged);
+    let title = |env: &TestEnv| {
+        let capture_id = create_text_capture(env);
+        let finished = run_remote_derive(env, &capture_id);
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+        let derivative = env
+            .xdg_data
+            .join("mnesie/v2/captures")
+            .join(&capture_id)
+            .join("derivatives")
+            .join(
+                finished["derive_id"]
+                    .as_str()
+                    .expect("identifiant de Dérivé"),
+            );
+        let card: Value = serde_json::from_str(
+            &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+        )
+        .expect("Fiche JSON valide");
+        card["knowledge_core"]["title"].clone()
+    };
+    // Sans correction, les lettres étrangères partent seules.
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+
+    let env = TestEnv::new("remote-derive-repaired");
+    configure_remote_derive(&env, "0", &damaged);
+    let repaired = json!({"choices": [{
+        "finish_reason": "stop", "message": {"content": "Bibliothèque libre de graphiques Nivo"},
+    }]});
+    fs::write(env.bin_dir.join("curl-repair"), repaired.to_string()).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque libre de graphiques Nivo");
+
+    // Une réponse sans fin est redemandée aussi.
+    let env = TestEnv::new("remote-derive-endless");
+    configure_remote_derive(&env, "0", &remote_response("length"));
+    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
 }
 
 #[test]
@@ -4382,6 +4443,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    assert_eq!(card["knowledge_core"]["voice"], "song");
     let responses = call_mcp(
         &env,
         &[
@@ -7040,38 +7102,59 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
     assert!(phone.receive().is_empty());
 }
 
-#[test]
-fn files_dropped_on_the_window_are_added_known_or_refused() {
-    use std::io::{BufRead, BufReader};
+/// `mnesie serve` de ce Référentiel, arrêté à la fin du test.
+struct RunningServe {
+    _service: RunningService,
+    url: String,
+}
 
-    let env = TestEnv::new("dropped-files");
-    let mut serve = RunningService(
-        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
-            .args(["serve", "--port", "0"])
-            .env("PATH", &env.bin_dir)
-            .env("XDG_CONFIG_HOME", &env.xdg_config)
-            .env("XDG_CACHE_HOME", &env.xdg_cache)
-            .env("XDG_DATA_HOME", &env.xdg_data)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("démarrage du service"),
-    );
-    let mut line = String::new();
-    BufReader::new(serve.0.stdout.take().expect("sortie du service"))
-        .read_line(&mut line)
-        .expect("adresse du service");
-    let listening: Value = serde_json::from_str(&line).expect("adresse JSON");
-    let url = listening["url"].as_str().expect("adresse").to_string();
-    let request = |path: &str, arguments: &[&str]| -> Value {
+impl RunningServe {
+    fn start(env: &TestEnv) -> Self {
+        use std::io::{BufRead, BufReader};
+
+        let mut service = RunningService(
+            std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+                .args(["serve", "--port", "0"])
+                .env("PATH", &env.bin_dir)
+                .env("XDG_CONFIG_HOME", &env.xdg_config)
+                .env("XDG_CACHE_HOME", &env.xdg_cache)
+                .env("XDG_DATA_HOME", &env.xdg_data)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("démarrage du service"),
+        );
+        let mut line = String::new();
+        BufReader::new(service.0.stdout.take().expect("sortie du service"))
+            .read_line(&mut line)
+            .expect("adresse du service");
+        let listening: Value = serde_json::from_str(&line).expect("adresse JSON");
+        Self {
+            _service: service,
+            url: listening["url"].as_str().expect("adresse").to_string(),
+        }
+    }
+
+    /// `null` pour une réponse vide.
+    fn request(&self, path: &str, arguments: &[&str]) -> Value {
         let output = std::process::Command::new("curl")
-            .args(["-sS", "-H", &format!("Origin: {url}")])
+            .args(["-sS", "-H", &format!("Origin: {}", self.url)])
             .args(["-H", "Content-Type: application/json"])
             .args(arguments)
-            .arg(format!("{url}{path}"))
+            .arg(format!("{}{path}", self.url))
             .output()
             .expect("curl");
+        if output.stdout.is_empty() {
+            return Value::Null;
+        }
         serde_json::from_slice(&output.stdout).expect("réponse JSON")
-    };
+    }
+}
+
+#[test]
+fn files_dropped_on_the_window_are_added_known_or_refused() {
+    let env = TestEnv::new("dropped-files");
+    let serve = RunningServe::start(&env);
+    let request = |path: &str, arguments: &[&str]| serve.request(path, arguments);
     let drops = env.xdg_data.join("mnesie/drops");
     let drop_files = |id: &str, files: &[(&str, &[u8])]| -> Value {
         for (rank, (name, content)) in files.iter().enumerate() {
@@ -7558,6 +7641,118 @@ fn knowledge_batch_replaces_the_local_card_with_the_description() {
     let found = search_knowledge(&env, "caption instagram");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["reference"], items[0]["reference"]);
+}
+
+/// Un post dont le modèle lit l'image, puis écrit une règle.
+fn detailed_env(label: &str, nature: &str) -> TestEnv {
+    let env = instagram_env(label);
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    configure_remote_derive(&env, "0", &remote_response_of("stop", nature));
+    let answer = |name: &str, content: &Value| {
+        fs::write(env.bin_dir.join(name), model_answer("stop", content)).expect("réponse");
+    };
+    answer(
+        "curl-readings",
+        &json!({"vues": [{"montre": "Des cartes.", "texte": "gap 24px"}]}),
+    );
+    answer(
+        "curl-detail",
+        &json!({
+            "sections": [{"nom": "Espacer", "points": [{
+                "element": "Laisser 24 px entre les cartes.",
+                "raison": "", "valeurs": ["24px"], "vue": 1,
+            }]}],
+            "silences": ["La largeur des cartes."],
+        }),
+    );
+    env
+}
+
+/// Attend que plus aucun détail ne s'écrive, et rend ce qui reste à montrer.
+fn settled_details(serve: &RunningServe) -> Value {
+    let started = Instant::now();
+    loop {
+        let details = serve.request("/api/sends", &[])["details"].clone();
+        let list = details.as_array().expect("détails");
+        if list.iter().all(|detail| detail["error"].is_object()) {
+            return details;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{details}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_source_with_rules_gets_its_detail_after_its_card() {
+    let env = detailed_env("detail-rules", "conseils");
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let capture_id = finished["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("Capture");
+    let serve = RunningServe::start(&env);
+    assert_eq!(settled_details(&serve), json!([]));
+
+    let library = serve.request("/api/library", &[]);
+    let detail = &library["entries"][0]["detail"];
+    let item = &detail["sections"][0]["items"][0];
+    assert_eq!(detail["sections"][0]["title"], "Espacer", "{library}");
+    assert_eq!(item["text"], "Laisser 24 px entre les cartes.");
+    assert_eq!(item["values"], json!(["24px"]));
+    assert_eq!(item["origin"], "written");
+    assert_eq!(item["artifact_id"], "media-0");
+    assert_eq!(detail["screens"][0]["text"], "gap 24px");
+    assert_eq!(detail["screens"][0]["artifact_id"], "media-0");
+    assert_eq!(detail["unspecified"], json!(["La largeur des cartes."]));
+    assert_eq!(detail["capture_id"], capture_id);
+
+    let derivatives = env
+        .xdg_data
+        .join("mnesie/v2/captures")
+        .join(capture_id)
+        .join("derivatives");
+    let prompts = fs::read_dir(derivatives)
+        .expect("Dérivés")
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path().join("prompt.txt")).ok())
+        .collect::<Vec<_>>();
+    // Ce que le modèle a lu sur l'image sert à écrire le détail.
+    assert!(prompts.iter().any(|prompt| prompt.contains("gap 24px")));
+}
+
+#[test]
+fn a_keepsake_gets_its_detail_only_on_request() {
+    let env = detailed_env("detail-keepsake", "souvenir");
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+    let capture_id = finished["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("Capture");
+    let serve = RunningServe::start(&env);
+    let detail_of = || serve.request("/api/library", &[])["entries"][0]["detail"].clone();
+    assert_eq!(settled_details(&serve), json!([]));
+    assert_eq!(detail_of(), Value::Null);
+
+    let ask = || serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
+    // Une panne se voit, et la demande suivante la remplace.
+    set_remote_status(&env, "7");
+    assert_eq!(ask(), Value::Null);
+    let failed = settled_details(&serve);
+    assert_eq!(failed[0]["capture_id"], capture_id, "{failed}");
+    assert_eq!(detail_of(), Value::Null);
+
+    set_remote_status(&env, "0");
+    assert_eq!(ask(), Value::Null);
+    assert_eq!(settled_details(&serve), json!([]));
+    assert_eq!(detail_of()["sections"][0]["title"], "Espacer");
+}
+
+#[test]
+fn the_detail_of_a_shared_file_is_never_asked_to_the_model() {
+    let env = detailed_env("detail-file", "conseils");
+    let capture_id = create_text_capture(&env);
+    let serve = RunningServe::start(&env);
+    let answer = serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+    assert!(!model_was_called(&env));
 }
 
 #[test]

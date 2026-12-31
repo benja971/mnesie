@@ -70,6 +70,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/actions.js"),
     ),
     (
+        "/detail.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/detail.js"),
+    ),
+    (
         "/pictures.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/pictures.js"),
@@ -279,6 +284,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
     router
         .route("/api/library", get(read_library))
         .route("/api/entries/{entry_id}", put(annotate))
+        .route("/api/details/{capture_id}", post(write_detail))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
         .route("/api/drops", post(add_dropped_files))
@@ -384,10 +390,19 @@ async fn annotate(Path(entry_id): Path<String>, Json(change): Json<AnnotationCha
 
 async fn read_sends(headers: HeaderMap) -> ApiResult {
     let content = blocking(|| {
-        serde_json::to_vec(&json!({"sends": sends::shown()?})).context("serializing Sends")
+        serde_json::to_vec(&json!({
+            "sends": sends::shown()?,
+            "details": sends::pending_details()?,
+        }))
+        .context("serializing Sends")
     })
     .await?;
     Ok(cached(&headers, "application/json", content))
+}
+
+async fn write_detail(Path(capture_id): Path<String>) -> ApiResult {
+    blocking(move || sends::detail(&capture_id)).await?;
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 async fn create_send(Json(send): Json<NewSend>) -> ApiResult {

@@ -2,6 +2,7 @@ mod agent;
 mod audio;
 mod binary;
 mod config;
+mod detail_derive;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod fake_binary;
