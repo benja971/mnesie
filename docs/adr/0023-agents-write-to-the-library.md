@@ -9,8 +9,8 @@ qui resservira. Le serveur MCP n'est donc plus en lecture seule. Il gagne quatre
 `save_link`, `edit_record` et `delete_record`.
 
 - **Ajouter, sans demander** : les instructions du serveur disent à l'Agent d'enregistrer de lui-même
-  une décision, une méthode ou une page qui a réglé une question, puis de le dire en une ligne. S'il
-  doute, il propose.
+  une méthode, un piège ou une page qui a réglé une question, puis de le dire en une ligne. S'il
+  doute, il propose. Mnésie garde des informations : ni décisions, ni choses à faire.
 - **Un Ajout est signé** : `added_by` porte le nom que le client MCP donne de lui-même. L'app l'affiche,
   et un autre Agent sait que ce texte vient d'un modèle. Quand l'utilisateur enregistre lui-même la
   même Source, la signature disparaît.
