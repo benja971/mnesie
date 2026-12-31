@@ -6624,6 +6624,9 @@ fn mcp_says_whether_a_link_is_already_saved() {
             ask("https://example.org/article"),
             ask("https://www.instagram.com/explore/tags/design/"),
             ask("règle"),
+            ask("m.instagram.com/p/post-1/"),
+            ask("Instagram.com/p/post-1/"),
+            ask("DGh3xYzAb-9"),
         ],
     );
     let found = |position: usize| &responses[position]["structuredContent"];
@@ -6638,6 +6641,9 @@ fn mcp_says_whether_a_link_is_already_saved() {
     }
     assert_eq!(responses[6]["isError"], true, "{}", responses[6]);
     assert!(found(7).get("saved").is_none());
+    assert_eq!(found(8)["saved"], true, "{}", found(8));
+    assert_eq!(found(9)["saved"], true, "{}", found(9));
+    assert_eq!(found(10)["saved"], false, "{}", found(10));
 }
 
 #[test]

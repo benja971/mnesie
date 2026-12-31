@@ -25,6 +25,10 @@ use super::{
 };
 use crate::remote_derive::THEMES;
 
+/// Domaines dont un lien se colle souvent sans `https://`.
+const LINK_DOMAINS: [&str; 4] = ["instagram.com", "linkedin.com", "youtube.com", "youtu.be"];
+const CODE_CHARS: usize = 11;
+
 #[derive(Serialize, JsonSchema)]
 pub(super) struct SearchResults {
     /// Set only when the query is a link or the code of a post: whether the user saved that post.
@@ -207,6 +211,9 @@ pub(super) fn search(request: &SearchRequest) -> Result<SearchResults> {
         return one_post(Some(found));
     }
     let mut matches = find_knowledge(query)?.matches;
+    if matches.is_empty() && is_code && looks_like_a_code(query) {
+        return one_post(None);
+    }
     matches.retain(|found| filter.keeps(&found.facts));
     page(matches, request, |found| {
         let RankedResult { result, why } = found.ranked;
@@ -221,24 +228,29 @@ pub(super) fn search(request: &SearchRequest) -> Result<SearchResults> {
     })
 }
 
-/// Le lien que contient une Requête, même collé au milieu d'une phrase.
+/// Le lien que contient une Requête, même collé au milieu d'une phrase ou sans `https://`.
 fn linked(query: &str) -> Option<String> {
     query.split_whitespace().find_map(|word| {
         let word = word.trim_matches(['<', '>', '(', ')', '"', ',']);
-        let has_host = |hosts: &[&str]| hosts.iter().any(|host| word.starts_with(host));
-        if has_host(&["https://", "http://"]) {
-            Some(word.to_string())
-        } else {
-            has_host(&[
-                "www.",
-                "instagram.com/",
-                "linkedin.com/",
-                "youtube.com/",
-                "youtu.be/",
-            ])
-            .then(|| format!("https://{word}"))
+        let lower = word.to_ascii_lowercase();
+        if lower.starts_with("https://") || lower.starts_with("http://") {
+            return Some(word.to_string());
         }
+        let host = lower.split_once('/').map_or("", |(host, _)| host);
+        let is_link = lower.starts_with("www.")
+            || LINK_DOMAINS.iter().any(|domain| {
+                host.strip_suffix(domain)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+            });
+        is_link.then(|| format!("https://{word}"))
     })
+}
+
+/// Un code de post Instagram ou `YouTube` a onze caractères, où la casse compte.
+fn looks_like_a_code(query: &str) -> bool {
+    query.len() == CODE_CHARS
+        && query.bytes().any(|letter| letter.is_ascii_uppercase())
+        && query.bytes().any(|letter| letter.is_ascii_lowercase())
 }
 
 fn one_post(found: Option<Facts>) -> Result<SearchResults> {
