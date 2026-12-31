@@ -195,6 +195,12 @@ ne demande pas ton accord à chaque ajout, autorise ces deux outils dans `~/.cla
 { "permissions": { "allow": ["mcp__mnesie__save_note", "mcp__mnesie__save_link"] } }
 ```
 
+S'il n'enregistre rien, tes propres consignes prennent sans doute le dessus. Ajoute cette ligne à ton
+`~/.claude/CLAUDE.md` :
+
+> Mnésie (MCP `mnesie`) est notre second brain : quand une décision, une méthode ou un piège est
+> réglé, enregistre-le de toi-même avec save_note, puis dis-le en une ligne.
+
 ## Ligne de commande
 
 La commande `mnesie` capture et cherche sans passer par l'app, pour les scripts et les agents.
