@@ -46,7 +46,7 @@ export const REELS = [
       unspecified: ['La taille des titres sur mobile.'],
     }, title: 'Trois graphiques à éviter dans un dashboard', summary: 'Le camembert et les jauges cachent les écarts. Des barres triées répondent plus vite à la question.', points: ['Barres triées plutôt que camembert.', 'Pas de jauge pour un simple nombre.'], visual: 'Camembert et jauge barrés, histogramme avec une barre en couleur.', tools: ['Nivo'], terms: ['tableau de bord', 'bar chart', 'data visualization'], caption: 'Arrête les camemberts.', transcript: 'Un graphique doit répondre à une question.' },
   // Sans description du modèle : seule la légende est connue.
-  { post: 'DEMO8', screen: 'crepes', ago: 41, handle: 'cuisine.rapide', images: 1, caption: 'La pâte à crêpes de ma grand-mère, sans grumeaux ! Laisse reposer une heure au frais avant de lancer la première.\n\n• 250 g de farine\n• 4 œufs' },
+  { post: 'DEMO8', screen: 'crepes', garbled: 'Не матеріал малий алиатума тумака', ago: 41, handle: 'cuisine.rapide', images: 1, caption: 'La pâte à crêpes de ma grand-mère, sans grumeaux ! Laisse reposer une heure au frais avant de lancer la première.\n\n• 250 g de farine\n• 4 œufs' },
 ];
 
 // Un profil : ses trois derniers posts, dont un déjà gardé (DEMO6).
@@ -127,6 +127,7 @@ export const writeLibrary = (dataHome, images, reels = REELS) => {
       const frame = extraction(`extraction-media-0-frame-${name}`, images[screen], 'image/jpeg', file(`extractions/media-0/frames/${name}.jpg`, images[screen]));
       extractions.push({ ...frame, proof_artifact_id: 'media-0', locator: { kind: 'media-timestamp', timestamps_secs: [(order + 1) * 6] } });
     });
+    if (reel.garbled) extractions.push(extraction('extraction-media-0-uncertain-transcription', reel.garbled, 'text/plain', file('extractions/media-0/uncertain-transcription.txt', reel.garbled)));
     if (reel.ocr) extractions.push(extraction('extraction-media-0-frame-0001-ocr', reel.ocr, 'text/plain', file('extractions/ocr/0001.txt', reel.ocr)));
     for (let order = 0; order < (reel.images ?? 0); order += 1) {
       const data = order ? images[order === 1 ? 'liste' : 'graph'] : image;

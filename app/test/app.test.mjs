@@ -588,6 +588,15 @@ test('le PC : la partie détaillée se lit, se copie et se demande', async () =>
   await screen.getByText('Rien ici encore').waitFor();
   await screen.getByText('Lecture automatique, souvent fausse.').waitFor();
 
+  // Des paroles sans rapport restent consultables, mais repliées et hors de la copie.
+  await page.locator('.row', { hasText: 'La pâte à crêpes' }).click();
+  await screen.getByText('Не матеріал').waitFor({ state: 'hidden' });
+  await screen.locator('summary', { hasText: 'Transcription illisible' }).click();
+  await screen.getByText('Не матеріал').waitFor();
+  await page.keyboard.press('c');
+  await page.waitForFunction(async () => /crêpes/.test(await navigator.clipboard.readText()));
+  assert.doesNotMatch(await page.evaluate(() => navigator.clipboard.readText()), /матеріал/);
+
   // Le Modèle distant n'est pas configuré ici : le refus se lit, et le bouton reste.
   await page.locator('.row').first().click();
   await detail.getByRole('button', { name: 'Détailler' }).click();

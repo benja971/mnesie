@@ -189,16 +189,6 @@ fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
     }))
 }
 
-/// De la musique devient parfois des mots dans un autre alphabet.
-fn is_mostly_foreign(text: &str) -> bool {
-    let letters = text.chars().filter(|one| one.is_alphabetic()).count();
-    let foreign = text
-        .chars()
-        .filter(|one| crate::local_derive::is_foreign(*one))
-        .count();
-    foreign.saturating_mul(2) > letters
-}
-
 fn time_secs(image: &Reference) -> Option<f64> {
     match &image.locator {
         Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
@@ -448,10 +438,6 @@ fn entry(
             ])
             .to_string()
         });
-    let transcript_uncertain = manifest
-        .extractions
-        .iter()
-        .any(|extraction| extraction.artifact_id.ends_with("-uncertain-transcription"));
     Ok(Entry {
         id,
         capture_id: manifest.capture_id.clone(),
@@ -479,9 +465,11 @@ fn entry(
         detail: detail(manifests)?,
         visual,
         caption,
-        transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?
-            .filter(|text| !(transcript_uncertain && is_mostly_foreign(text))),
-        transcript_uncertain,
+        transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        transcript_uncertain: manifest
+            .extractions
+            .iter()
+            .any(|extraction| extraction.artifact_id.ends_with("-uncertain-transcription")),
         text,
         duration_secs: duration(&directory, manifest),
         media: media(manifest),

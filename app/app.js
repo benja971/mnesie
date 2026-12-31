@@ -4,7 +4,7 @@ import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, headings, isGarbled, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -636,13 +636,14 @@ const longText = (title, text) => {
   return block(title, body, more);
 };
 
-/** Le texte lu à l'écran, replié : la lecture automatique se trompe souvent. */
-const screenText = (entry) => {
-  const text = entry.statements.filter(({ origin }) => origin === 'screen').map((one) => one.text).join('\n\n');
+/** Un texte souvent faux, replié avec un avertissement. */
+const folded = (title, warning, text) =>
+  text && h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), title), h('p', { class: 'from' }, warning), h('p', { class: 'said' }, text)));
+
+const screenText = (entry) =>
   // La partie détaillée a déjà une meilleure lecture des mêmes images.
-  if (!text || entry.detail?.screens.length) return null;
-  return h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), ORIGINS.screen), h('p', { class: 'from' }, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.'), h('p', { class: 'said' }, text)));
-};
+  !entry.detail?.screens.length &&
+  folded(ORIGINS.screen, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.', entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n'));
 
 const saveNote = async (id) => {
   const note = drafts.get(id);
@@ -822,7 +823,7 @@ const card = (entry, close = null) => {
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
-    longText(transcriptTitle(entry), entry.transcript),
+    isGarbled(entry) ? folded('Transcription illisible', "Le son a donné des mots sans rapport : c'est souvent de la musique.", entry.transcript) : longText(transcriptTitle(entry), entry.transcript),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
     screenText(entry),

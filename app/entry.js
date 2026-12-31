@@ -115,6 +115,12 @@ const detailText = ({ detail }) => {
 /** Les images que le détail cite, à joindre d'office pour Claude. */
 export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }) => items.map((item) => item.artifact_id)).filter(Boolean));
 
+/** De la musique devient parfois des mots dans un autre alphabet. */
+export const isGarbled = ({ transcript, transcript_uncertain: isUncertain }) => {
+  const letters = transcript?.match(/\p{L}/gu) ?? [];
+  return Boolean(isUncertain) && letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
+};
+
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -125,7 +131,7 @@ const describe = (entry, withPaths) => {
     ['En détail', detailText(entry)],
     [names.visual, entry.visual],
     ['Outils cités', entry.tools],
-    [transcriptTitle(entry), entry.transcript],
+    [transcriptTitle(entry), isGarbled(entry) ? null : entry.transcript],
     [names.caption, entry.caption],
     ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],
