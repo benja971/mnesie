@@ -27,9 +27,8 @@ or compare something they saved, such as a reel about a tool, an interface or a 
 
 Call search first, then get_record on the promising results. Each record holds a summary, \
 key points, tools and a description of the images, when a model described the post. A post \
-that teaches something also has a `detail`: its rules or steps with their values, and on \
-request the text read on each image. Use read_text only for the full caption, transcription or \
-on-screen text. Always give the user the post URL.
+that teaches something also has a `detail`: its rules or steps with their values. Use read_text \
+only for the full caption, transcription or on-screen text. Always give the user the post URL.
 
 When the user asks you to work from what they saved, such as coding a screen or setting up a \
 tool the way a post explains, search each aspect of the task, not only its title: to find \
@@ -62,7 +61,9 @@ struct SearchParameters {
 struct RecordParameters {
     /// The `capture_id` of a search result.
     capture_id: String,
-    /// Also return the text read on each image, which can be long. Default false.
+    /// Also return the text read on each image, which is long and repeats itself. Leave it out of
+    /// a first call: set it only when `unread_screens` came back and the rules lack a value you
+    /// need. Default false.
     #[serde(default)]
     with_screens: bool,
 }
