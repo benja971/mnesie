@@ -186,10 +186,11 @@ Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
 quels outils il cite », « qu'est-ce que j'ai enregistré cette semaine ? », ou « code cet écran en t'appuyant sur les dashboards que j'ai
 enregistrés ». Les textes et les images lus sont transmis au modèle de Claude Code.
 
-Claude enregistre aussi de lui-même : une décision et sa raison, une méthode qui a marché, une page
-qui a réglé une question. Ces fiches sont signées « Note de Claude Code » ou « ajouté par Claude
-Code ». Sur le PC, le menu d'une fiche permet de la supprimer, puis d'annuler. Pour que Claude Code
-ne demande pas ton accord à chaque ajout, autorise ces deux outils dans `~/.claude/settings.json` :
+Claude enregistre aussi de lui-même : une méthode qui a marché, un piège et sa cause, une page qui a
+réglé une question. Pas les décisions ni les choses à faire : c'est une mémoire, pas un suivi. Ces
+fiches sont signées « Note de Claude Code » ou « ajouté par Claude Code ». Sur le PC, le menu d'une
+fiche permet de la supprimer, puis d'annuler. Pour que Claude Code ne demande pas ton accord à chaque
+ajout, autorise ces deux outils dans `~/.claude/settings.json` :
 
 ```json
 { "permissions": { "allow": ["mcp__mnesie__save_note", "mcp__mnesie__save_link"] } }
@@ -198,8 +199,10 @@ ne demande pas ton accord à chaque ajout, autorise ces deux outils dans `~/.cla
 S'il n'enregistre rien, tes propres consignes prennent sans doute le dessus. Ajoute cette ligne à ton
 `~/.claude/CLAUDE.md` :
 
-> Mnésie (MCP `mnesie`) est notre second brain : quand une décision, une méthode ou un piège est
-> réglé, enregistre-le de toi-même avec save_note, puis dis-le en une ligne.
+> Mnésie (MCP `mnesie`) est notre second brain, pour se souvenir d'informations. Quand tu apprends
+> quelque chose qui me resservira (une méthode qui marche, un piège et sa cause, une explication, une
+> bonne page), enregistre-le de toi-même avec save_note ou save_link, puis dis-le en une ligne. Pas
+> les décisions ni les choses à faire.
 
 ## Ligne de commande
 
