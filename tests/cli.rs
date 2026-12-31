@@ -4269,6 +4269,7 @@ while [ -e "$here/curl-gate" ]; do :; done
 answer=curl-response
 read -r body < "$here/curl-body" || true
 case "$body" in
+  *"un autre alphabet"*) answer=curl-repair ;;
   *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
@@ -4353,7 +4354,7 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
 }
 
 #[test]
-fn a_damaged_answer_is_asked_again_once() {
+fn a_damaged_answer_is_repaired_or_asked_again() {
     let env = TestEnv::new("remote-derive-retry");
     let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
     configure_remote_derive(&env, "0", &damaged);
@@ -4377,15 +4378,16 @@ fn a_damaged_answer_is_asked_again_once() {
         .expect("Fiche JSON valide");
         card["knowledge_core"]["title"].clone()
     };
-    // Sans meilleure réponse, la première reste : une Fiche imparfaite vaut mieux qu'aucune.
-    assert_eq!(title(&env), "Bibliothèque试探 de graphiques Nivo");
-
-    let env = TestEnv::new("remote-derive-retried");
-    configure_remote_derive(&env, "0", &damaged);
-    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    // Sans correction, les lettres étrangères partent seules.
     assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
-    let body = fs::read_to_string(env.bin_dir.join("curl-body")).expect("trace de curl");
-    assert!(body.contains("abîmée ici : Bibliothèque试探 de graphiques Nivo"));
+
+    let env = TestEnv::new("remote-derive-repaired");
+    configure_remote_derive(&env, "0", &damaged);
+    let repaired = json!({"choices": [{
+        "finish_reason": "stop", "message": {"content": "Bibliothèque libre de graphiques Nivo"},
+    }]});
+    fs::write(env.bin_dir.join("curl-repair"), repaired.to_string()).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque libre de graphiques Nivo");
 
     // Une réponse sans fin est redemandée aussi.
     let env = TestEnv::new("remote-derive-endless");

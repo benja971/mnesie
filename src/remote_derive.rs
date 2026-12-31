@@ -349,14 +349,39 @@ fn describe(
 /// Température d'une seconde demande : à zéro, le modèle referait la même erreur.
 const RETRY_TEMPERATURE: f64 = 0.3;
 
-/// Rend une réponse écrite par le modèle. Une réponse abîmée ou sans fin est redemandée une
-/// fois. La première est gardée si la suivante ne vaut pas mieux.
+/// Une phrase refaite est courte. Au-delà de quelques-unes, les lettres étrangères sont
+/// seulement retirées.
+const MAX_REPAIRED_TEXT: u32 = 1_000;
+const MAX_REPAIRS: usize = 5;
+
+/// Rend une réponse écrite par le modèle. Une réponse coupée ou sans fin est redemandée une
+/// fois, et la première est gardée si la suivante ne vaut pas mieux. Un mot qui change
+/// d'alphabet est corrigé dans sa seule phrase : dans une réponse entière, le modèle le refait.
 pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
+    let whole = whole_answer(config, body, scratch)?;
+    let Ok(mut value) = serde_json::from_str::<Value>(&whole) else {
+        return Ok(whole);
+    };
+    let mut damaged = Vec::new();
+    collect_mixed(&mut value, &mut damaged);
+    if damaged.is_empty() {
+        return Ok(whole);
+    }
+    for (rank, text) in damaged.into_iter().enumerate() {
+        let repaired = (rank < MAX_REPAIRS)
+            .then(|| repair(config, text, scratch))
+            .flatten();
+        *text = repaired.unwrap_or_else(|| without_foreign(text));
+    }
+    Ok(value.to_string())
+}
+
+fn whole_answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
     let first = answer(config, body, scratch)?;
-    let hint = match first.as_deref().map(damage) {
+    let hint = match first.as_deref().map(cut_text) {
         Some(None) => return first.context(TRUNCATED),
-        Some(Some(damaged)) => format!(
-            "Ta réponse précédente était abîmée ici : {damaged}\nRéécris-la en entier, en français, sans mot d'un autre alphabet et sans phrase coupée."
+        Some(Some(cut)) => format!(
+            "Ta réponse précédente était coupée ici : {cut}\nRéécris-la en entier, sans phrase coupée."
         ),
         None => "Ta réponse précédente ne finissait jamais. Réécris-la, plus courte, et ferme chaque texte.".to_string(),
     };
@@ -374,17 +399,79 @@ pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) 
     }
     let second = answer(config, &retry, scratch).ok().flatten();
     second
-        .filter(|second| first.is_none() || damage(second).is_none())
+        .filter(|second| first.is_none() || cut_text(second).is_none())
         .or(first)
         .context(TRUNCATED)
 }
 
-/// Le texte où la réponse est abîmée : un mot qui change d'alphabet en route
-/// (« non试探és »), ou un guillemet jamais fermé, donc une phrase arrêtée avant la fin.
-fn damage(answer: &str) -> Option<String> {
+/// La phrase corrigée par le modèle, sauf s'il échoue ou répond autre chose qu'elle.
+fn repair(config: &RemoteDeriveConfig, text: &str, scratch: &Path) -> Option<String> {
+    let body = json!({
+        "model": config.model,
+        "temperature": 0,
+        "max_tokens": MAX_REPAIRED_TEXT,
+        "messages": [{"role": "user", "content": format!(
+            "Dans ce texte français, un mot contient par erreur des lettres d'un autre alphabet. Remplace ce mot par le mot français qui convient et ne change rien d'autre. Réponds seulement avec le texte corrigé.\n\n{text}"
+        )}],
+        "chat_template_kwargs": {"enable_thinking": false},
+    });
+    let repaired = complete(config, &body, scratch).ok()?.trim().to_string();
+    let (before, after) = (text.chars().count(), repaired.chars().count());
+    let is_same_text = after.saturating_mul(4) >= before.saturating_mul(3)
+        && after
+            <= before
+                .saturating_mul(5)
+                .saturating_div(4)
+                .saturating_add(20);
+    let is_french = !repaired.chars().any(local_derive::is_foreign);
+    (is_same_text && is_french).then_some(repaired)
+}
+
+/// Retire les lettres étrangères collées à un mot latin, et le mot entier si elles le coupent.
+fn without_foreign(text: &str) -> String {
+    text.split(' ')
+        .filter_map(|word| {
+            if !mixes_alphabets(word) {
+                return Some(word.to_string());
+            }
+            let parts = word
+                .split(local_derive::is_foreign)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>();
+            let latin = parts
+                .iter()
+                .filter(|part| part.chars().any(is_latin))
+                .count();
+            (latin == 1).then(|| parts.concat())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn collect_mixed<'a>(value: &'a mut Value, found: &mut Vec<&'a mut String>) {
+    match value {
+        Value::String(text) if mixes_alphabets(text) => found.push(text),
+        Value::Array(values) => values.iter_mut().for_each(|one| collect_mixed(one, found)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|one| collect_mixed(one, found)),
+        _ => {}
+    }
+}
+
+/// Un mot qui change d'alphabet en route : « non试探és ».
+fn mixes_alphabets(text: &str) -> bool {
+    text.chars().zip(text.chars().skip(1)).any(|(left, right)| {
+        is_latin(left) && local_derive::is_foreign(right)
+            || local_derive::is_foreign(left) && is_latin(right)
+    })
+}
+
+/// Le premier texte dont un guillemet n'est jamais fermé : sa phrase s'est arrêtée en route.
+fn cut_text(answer: &str) -> Option<String> {
     fn find(value: &Value) -> Option<String> {
         match value {
-            Value::String(text) => is_damaged(text).then(|| text.clone()),
+            Value::String(text) => is_cut(text).then(|| text.clone()),
             Value::Array(values) => values.iter().find_map(find),
             Value::Object(fields) => fields.values().find_map(find),
             _ => None,
@@ -393,18 +480,14 @@ fn damage(answer: &str) -> Option<String> {
     find(&serde_json::from_str(answer).ok()?)
 }
 
-fn is_damaged(text: &str) -> bool {
-    let mixes_alphabets = text.chars().zip(text.chars().skip(1)).any(|(left, right)| {
-        is_latin(left) && local_derive::is_foreign(right)
-            || local_derive::is_foreign(left) && is_latin(right)
-    });
-    mixes_alphabets || text.matches('«').count() > text.matches('»').count()
+fn is_cut(text: &str) -> bool {
+    text.matches('«').count() > text.matches('»').count()
 }
 
 /// Retire la phrase qui s'arrête dans un guillemet jamais fermé. Un texte d'une seule phrase
 /// coupée reste vide.
 fn drop_cut_sentence(text: &mut String) {
-    if text.matches('«').count() <= text.matches('»').count() {
+    if !is_cut(text) {
         return;
     }
     let open = text.rfind('«').unwrap_or_default();
@@ -654,20 +737,24 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        INSTRUCTIONS, MAX_TEXT_CHARS, damage, drop_cut_sentence, has_values_to_copy, render_prompt,
+        INSTRUCTIONS, MAX_TEXT_CHARS, cut_text, drop_cut_sentence, has_values_to_copy,
+        mixes_alphabets, render_prompt, without_foreign,
     };
     use crate::local_derive::Input;
 
     #[test]
-    fn a_broken_word_or_an_open_quote_is_a_damaged_answer() {
+    fn a_word_that_changes_alphabet_is_found_and_removed() {
+        assert!(!mixes_alphabets("Un bouton « OK » de 5 µs, Δt et l'œuvre."));
+        assert!(!mixes_alphabets("Le mot 日本 est écrit sur l'affiche."));
+        assert!(mixes_alphabets("Trois angles non试探és."));
+        assert_eq!(without_foreign("Demander le什么 quoi"), "Demander le quoi");
+        assert_eq!(
+            without_foreign("Trois angles non试探és pour vendre 日本"),
+            "Trois angles pour vendre 日本"
+        );
         let answer = |text: &str| json!({"points": ["Juste.", text]}).to_string();
-        let is_damaged = |answer: &str| damage(answer).is_some();
-        assert!(is_damaged(&answer("Trois angles non试探és.")));
-        assert!(is_damaged(&answer("En surimpression « COMMENT")));
-        assert!(!is_damaged(&answer(
-            "Un bouton « OK » de 5 µs, Δt et l'œuvre."
-        )));
-        assert!(!is_damaged(&answer("Le mot 日本 est écrit sur l'affiche.")));
+        assert!(cut_text(&answer("En surimpression « COMMENT")).is_some());
+        assert!(cut_text(&answer("En surimpression « COMMENT »")).is_none());
     }
 
     #[test]
