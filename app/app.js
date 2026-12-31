@@ -418,6 +418,7 @@ const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, 
 const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
+  if (!source.state.loaded) return empty(LOADING);
   if (kind === 'laptop') {
     return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('button', { class: 'pill primary', type: 'button', onclick: () => showAdder({ typing: true }) }, 'Ajouter un lien'));
   }

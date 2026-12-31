@@ -35,6 +35,21 @@ pub const KEEPSAKE: &str = "souvenir";
 /// Nature d'une Source que le modèle prend pour un souvenir malgré ses valeurs à recopier.
 const VALUES_NATURE: &str = "catalogue";
 const MIN_COPIED_VALUES: usize = 3;
+/// Une maquette cotée écrit souvent « Radius 8 », sans unité.
+const MEASURES: [&str; 12] = [
+    "radius",
+    "padding",
+    "margin",
+    "spacing",
+    "gap",
+    "width",
+    "height",
+    "rayon",
+    "marge",
+    "espacement",
+    "largeur",
+    "hauteur",
+];
 /// Thèmes d'une Entrée, dans l'ordre d'affichage. L'app les nomme aussi.
 pub const THEMES: [&str; 8] = [
     "Dashboard",
@@ -167,31 +182,54 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
 /// Des codes couleur ou des cotes : la Fiche courte les perd, quelle que soit la nature que
 /// le modèle a choisie.
 fn has_values_to_copy(source: &str) -> bool {
-    let source = source.to_lowercase();
+    let source = source.to_lowercase().replace('×', " x ");
     let words = source
         .split(|letter: char| !letter.is_alphanumeric() && letter != '#')
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>();
-    let is_number = |word: &str| !word.is_empty() && word.chars().all(|one| one.is_ascii_digit());
-    let colors = words.iter().filter_map(|word| {
-        let code = word.strip_prefix('#')?;
-        (code.len() == 6 && code.chars().all(|one| one.is_ascii_hexdigit())).then_some(code)
-    });
-    let glued = words
-        .iter()
-        .filter_map(|word| word.strip_suffix("px"))
-        .filter(|number| is_number(number));
-    let spaced = words
+    let mut values = HashSet::new();
+    for word in &words {
+        if let Some(code) = word.strip_prefix('#')
+            && code.len() == 6
+            && code.chars().all(|one| one.is_ascii_hexdigit())
+        {
+            values.insert(code);
+        }
+        if let Some(number) = word.strip_suffix("px")
+            && is_number(number)
+        {
+            values.insert(number);
+        }
+        if let Some((width, height)) = word.split_once('x')
+            && is_number(width)
+            && is_number(height)
+        {
+            values.extend([width, height]);
+        }
+    }
+    // « 8 px », « Radius 8 », « 24 padding ».
+    for (first, second) in words.iter().zip(words.iter().skip(1)) {
+        if is_number(first) && (*second == "px" || MEASURES.contains(second)) {
+            values.insert(first);
+        }
+        if MEASURES.contains(first) && is_number(second) {
+            values.insert(second);
+        }
+    }
+    for ((width, times), height) in words
         .iter()
         .zip(words.iter().skip(1))
-        .filter(|(number, unit)| **unit == "px" && is_number(number))
-        .map(|(number, _)| *number);
-    colors
-        .chain(glued)
-        .chain(spaced)
-        .collect::<HashSet<_>>()
-        .len()
-        >= MIN_COPIED_VALUES
+        .zip(words.iter().skip(2))
+    {
+        if *times == "x" && is_number(width) && is_number(height) {
+            values.extend([*width, *height]);
+        }
+    }
+    values.len() >= MIN_COPIED_VALUES
+}
+
+fn is_number(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|one| one.is_ascii_digit())
 }
 
 fn render_prompt(texts: &[&Input], screen: &[String]) -> Result<String> {
@@ -512,6 +550,11 @@ mod tests {
             "Fond #0F172A, texte #F8FAFC et bouton #3b82f6."
         ));
         assert!(has_values_to_copy("Marge 24px, écart 8 px, rayon : 12px"));
+        assert!(has_values_to_copy("Radius 8 | 575 × 405"));
+        assert!(has_values_to_copy("Padding 24, radius 8, 16 gap"));
+        assert!(!has_values_to_copy(
+            "Une vidéo en 1080x1920, 3 idées, 10 x plus vite"
+        ));
         assert!(!has_values_to_copy("Marge 24px, encore 24 px puis 24px"));
         assert!(!has_values_to_copy(
             "#design #saas #uidesign, 3 idées en 2025"
