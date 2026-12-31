@@ -27,15 +27,17 @@ or compare something they saved, such as a reel about a tool, an interface or a 
 
 Call search first, then get_record on the promising results. Each record holds a summary, \
 key points, tools and a description of the images, when a model described the post. A post \
-that teaches something also has a `detail`: its rules or steps with their values, and the text \
-read on each image. Use read_text only for the full caption, transcription or on-screen text. \
-Always give the user the post URL.
+that teaches something also has a `detail`: its rules or steps with their values, and on \
+request the text read on each image. Use read_text only for the full caption, transcription or \
+on-screen text. Always give the user the post URL.
 
 When the user asks you to work from what they saved, such as coding a screen or setting up a \
-tool the way a post explains, search each aspect of the task, not only its title. A record is a \
-short summary: take rules and values from its `detail`, and check them with view_images on the \
-images it names. Without a `detail`, read the full texts and view the images of the posts you \
-rely on. The project's own conventions come before a post's advice. When posts disagree, say so \
+tool the way a post explains, search each aspect of the task, not only its title: to find \
+measurements, search for them, as in « dimensions espacements ». A record is a short summary: \
+take rules and values from its `detail`. A value in it can be right but tied to the wrong \
+element: before you use a measurement, see with view_images, on the image its rule names, what \
+it measures. Without a `detail`, read the full texts and view the images of the posts you rely \
+on. The project's own conventions come before a post's advice. When posts disagree, say so \
 and choose for the task at hand. At the end, list the posts you used, what each one changed in \
 your work, and what you decided on your own.
 
@@ -60,6 +62,9 @@ struct SearchParameters {
 struct RecordParameters {
     /// The `capture_id` of a search result.
     capture_id: String,
+    /// Also return the text read on each image, which can be long. Default false.
+    #[serde(default)]
+    with_screens: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -126,7 +131,10 @@ impl KnowledgeServer {
     fn get_record(
         Parameters(parameters): Parameters<RecordParameters>,
     ) -> Result<Json<Record>, String> {
-        answer(library::record(&parameters.capture_id))
+        answer(library::record(
+            &parameters.capture_id,
+            parameters.with_screens,
+        ))
     }
 
     /// Read a full text of one saved post: its caption, its transcription or the on-screen text

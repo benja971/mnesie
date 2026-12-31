@@ -80,6 +80,11 @@ pub(super) struct Record {
     /// when it was never written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<EntryDetail>,
+    /// Images whose text was read but left out of `detail`. Ask again with `with_screens` when
+    /// the rules lack a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<i64>")]
+    pub unread_screens: Option<usize>,
     /// What the transcription holds: `speech`, `none`, or `song`, the lyrics of background music,
     /// which say nothing about the post.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,7 +198,7 @@ pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, Stri
 }
 
 /// Lit la Fiche qui représente une Source, d'après [`card_priority`].
-pub(super) fn record(capture_id: &str) -> Result<Record> {
+pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
     let requested = manifest(capture_id)?;
     let identity = knowledge_source_identity(&requested);
     let mut cards = knowledge_card_records()?
@@ -216,8 +221,15 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
         .chain(&others)
         .map(|id| manifest(id))
         .collect::<Result<Vec<_>>>()?;
+    let mut detail = entries::detail(&captures)?;
+    let unread_screens = detail
+        .as_mut()
+        .filter(|_| !with_screens)
+        .map(EntryDetail::leave_screens_out)
+        .filter(|count| *count > 0);
     Ok(Record {
-        detail: entries::detail(&captures)?,
+        detail,
+        unread_screens,
         voice: latest.voice.clone(),
         note: entries::note(&identity)?,
         title: latest.title.clone(),
@@ -270,6 +282,7 @@ fn describe(
         published_at: from_remote(|remote| &remote.published_at),
         note: None,
         detail: None,
+        unread_screens: None,
         voice: None,
         statements,
         texts,
