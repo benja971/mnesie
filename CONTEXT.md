@@ -43,6 +43,11 @@ et contrôlable, sans répondre à une question particulière. Elle expose des
 éléments attribués à cette Capture et leurs preuves, plutôt que des vérités
 établies par Mnésie.
 
+**Partie détaillée**:
+Le Dérivé qui complète la Fiche quand une Source apprend à faire quelque chose :
+ses règles ou ses étapes, avec leurs valeurs, l'image qui les montre et le texte
+lu sur les images. Un simple souvenir n'en a pas, sauf si on la demande.
+
 **Noyau de connaissance**:
 La structure stable partagée par les Dérivés de connaissance : les Énoncés
 attribués et leurs preuves. Il reste indépendant de l’usage métier qui les

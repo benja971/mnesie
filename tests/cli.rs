@@ -321,6 +321,33 @@ done
 printf '{"id":"video-1","webpage_url":"https://www.instagram.com/reel/video-1/","uploader":"alice","channel":"alice_handle","upload_date":"20260914","description":"Caption Instagram video","formats":[{"url":"https://93.184.216.34/video.mp4","vcodec":"avc1"}]}'
 "#;
 
+/// Écrit ce que `yt-dlp` écrit pour chaque appel : métadonnées, sous-titres ou vidéo.
+const FAKE_YOUTUBE_YT_DLP: &str = r#"#!/bin/sh
+set -eu
+out=""
+previous=""
+mode=info
+for arg in "$@"; do
+  case "$arg" in
+    --version) printf '2026.08.19\n'; exit 0 ;;
+    --write-auto-subs) mode=speech ;;
+    --write-subs) echo 'ERROR: HTTP Error 404' >&2; exit 1 ;;
+    --merge-output-format) mode=video ;;
+  esac
+  [ "$previous" != "-o" ] || out="$arg"
+  previous="$arg"
+done
+case "$mode" in
+  info) printf '%s' '{"id":"7gT8VyDOW-I","title":"Le RAG en 2027","channel":"Jonas","uploader_id":"@jonas","upload_date":"20261229","duration":20,"language":"fr","description":"Mes liens","chapters":[{"title":"Debut","start_time":0}],"subtitles":{"fr":[]},"automatic_captions":{"en-orig":[],"fr-orig":[]},"formats":[{"url":"https://example.com/?ip=203.0.113.7"}]}' > "$out.info.json" ;;
+  speech) [ ! -e "${0%/*}/no-subtitles" ] || { echo 'ERROR: HTTP Error 429' >&2; exit 1; }
+    printf '%s' '{"events":[{"tStartMs":65000,"segs":[{"utf8":"sous-titres de la chaine"}]}]}' > "$out.fr-orig.json3" ;;
+  video) case " $* " in
+      *"url!*="*) echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1 ;;
+    esac
+    printf 'video' > "${out%.*}.mp4" ;;
+esac
+"#;
+
 const FAKE_INSTAGRAM_CAROUSEL_YT_DLP: &str = r#"#!/bin/sh
 set -eu
 for arg in "$@"; do
@@ -1098,7 +1125,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("mnesie 0.8.0\n")
+        .stdout("mnesie 0.9.0\n")
         .stderr(predicate::str::is_empty());
 }
 
@@ -1925,6 +1952,82 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
     )
     .expect("résultat de recherche JSON valide");
     assert_eq!(search["captures"][0]["capture_id"], capture_id);
+}
+
+fn capture_youtube_video(env: &TestEnv, link: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["capture", link, "--policy", "safe-web@1"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON valide");
+    let job_id = created["job"]["job_id"]
+        .as_str()
+        .expect("identifiant de Job");
+    let job = wait_for_agent_job(env, job_id);
+    assert_eq!(job["state"], "succeeded", "{job}");
+    inspect_agent_capture(env, job["capture_id"].as_str().expect("Capture"))
+}
+
+fn capture_text(env: &TestEnv, capture: &Value, artifact_id: &str) -> String {
+    let manifest = &capture["manifest"];
+    let path = manifest["extractions"]
+        .as_array()
+        .expect("extractions")
+        .iter()
+        .chain([&manifest["proof"]])
+        .find(|artifact| artifact["artifact_id"] == artifact_id)
+        .and_then(|artifact| artifact["path"].as_str())
+        .expect("artefact");
+    let id = manifest["capture_id"].as_str().expect("identifiant");
+    fs::read_to_string(env.xdg_data.join("mnesie/v2/captures").join(id).join(path))
+        .expect("texte de la Capture")
+}
+
+#[test]
+fn a_youtube_video_keeps_the_subtitles_of_its_own_language() {
+    let env = TestEnv::new("youtube-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_YOUTUBE_YT_DLP);
+    env.install_binary("parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
+    let capture = capture_youtube_video(&env, "https://youtu.be/7gT8VyDOW-I?si=abc");
+    let remote = &capture["manifest"]["remote_provenance"];
+    assert_eq!(remote["platform"], "youtube");
+    assert_eq!(remote["post_id"], "7gT8VyDOW-I");
+    assert_eq!(
+        remote["canonical_url"],
+        "https://www.youtube.com/watch?v=7gT8VyDOW-I"
+    );
+    assert_eq!(
+        capture_text(&env, &capture, "extraction-media-0-transcription"),
+        "[1:05] sous-titres de la chaine"
+    );
+    assert_eq!(
+        capture_text(&env, &capture, "extraction-caption"),
+        "Le RAG en 2027\n\nChapitres :\n0:00 Debut\n\nMes liens"
+    );
+    let metadata = capture_text(&env, &capture, "proof-youtube-metadata");
+    assert!(!metadata.contains("203.0.113.7"), "{metadata}");
+    // Un autre lien vers la même vidéo ne la télécharge pas de nouveau.
+    let again = capture_youtube_video(&env, "https://www.youtube.com/watch?v=7gT8VyDOW-I&t=9");
+    assert_eq!(
+        again["manifest"]["capture_id"],
+        capture["manifest"]["capture_id"]
+    );
+}
+
+#[test]
+fn a_youtube_video_whose_subtitles_fail_is_transcribed_on_this_pc() {
+    let env = TestEnv::new("youtube-no-subtitles");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_YOUTUBE_YT_DLP);
+    env.install_binary("no-subtitles", "");
+    let capture = capture_youtube_video(&env, "https://youtu.be/7gT8VyDOW-I");
+    let transcription = capture_text(&env, &capture, "extraction-media-0-transcription");
+    assert_eq!(transcription.trim(), "faux contenu transcrit");
 }
 
 #[test]
@@ -4266,7 +4369,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 while [ -e "$here/curl-gate" ]; do :; done
-copy "$here/curl-response" "$output"
+answer=curl-response
+read -r body < "$here/curl-body" || true
+case "$body" in
+  *"un autre alphabet"*) answer=curl-repair ;;
+  *'"temperature":0.3'*) answer=curl-retry ;;
+  *'"name":"readings"'*) answer=curl-readings ;;
+  *'"name":"detail"'*) answer=curl-detail ;;
+esac
+copy "$here/$answer" "$output"
 read -r status < "$here/curl-status" || true
 exit "$status"
 "#;
@@ -4288,6 +4399,10 @@ fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
 }
 
 fn remote_response(finish_reason: &str) -> String {
+    remote_response_of(finish_reason, "souvenir")
+}
+
+fn remote_response_of(finish_reason: &str, nature: &str) -> String {
     let description = serde_json::json!({
         "titre": "Bibliothèque de graphiques Nivo",
         "theme": "Dashboard",
@@ -4297,11 +4412,17 @@ fn remote_response(finish_reason: &str) -> String {
         "visuel": "",
         "termes_fr": ["librairie de graphiques"],
         "termes_en": ["react chart library"],
+        "type": nature,
+        "son": "musique",
     });
+    model_answer(finish_reason, &description)
+}
+
+fn model_answer(finish_reason: &str, content: &Value) -> String {
     serde_json::json!({
         "choices": [{
             "finish_reason": finish_reason,
-            "message": {"content": description.to_string()},
+            "message": {"content": content.to_string()},
         }],
     })
     .to_string()
@@ -4333,6 +4454,49 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
             .as_str()
             .expect("identifiant de Job"),
     )
+}
+
+#[test]
+fn a_damaged_answer_is_repaired_or_asked_again() {
+    let env = TestEnv::new("remote-derive-retry");
+    let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
+    configure_remote_derive(&env, "0", &damaged);
+    let title = |env: &TestEnv| {
+        let capture_id = create_text_capture(env);
+        let finished = run_remote_derive(env, &capture_id);
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+        let derivative = env
+            .xdg_data
+            .join("mnesie/v2/captures")
+            .join(&capture_id)
+            .join("derivatives")
+            .join(
+                finished["derive_id"]
+                    .as_str()
+                    .expect("identifiant de Dérivé"),
+            );
+        let card: Value = serde_json::from_str(
+            &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
+        )
+        .expect("Fiche JSON valide");
+        card["knowledge_core"]["title"].clone()
+    };
+    // Sans correction, les lettres étrangères partent seules.
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+
+    let env = TestEnv::new("remote-derive-repaired");
+    configure_remote_derive(&env, "0", &damaged);
+    let repaired = json!({"choices": [{
+        "finish_reason": "stop", "message": {"content": "Bibliothèque libre de graphiques Nivo"},
+    }]});
+    fs::write(env.bin_dir.join("curl-repair"), repaired.to_string()).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque libre de graphiques Nivo");
+
+    // Une réponse sans fin est redemandée aussi.
+    let env = TestEnv::new("remote-derive-endless");
+    configure_remote_derive(&env, "0", &remote_response("length"));
+    fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
+    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
 }
 
 #[test]
@@ -4382,6 +4546,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    assert_eq!(card["knowledge_core"]["voice"], "song");
     let responses = call_mcp(
         &env,
         &[
@@ -6421,6 +6586,91 @@ fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
     assert_eq!(record["account_handle"], "alice_handle");
 }
 
+/// Faux `ffmpeg` pour les images : des vignettes grises à comparer, ou une image réduite.
+const FAKE_IMAGE_FFMPEG: &str = r#"#!/bin/sh
+set -eu
+for last in "$@"; do :; done
+if [ "$last" = "-" ]; then
+  printf '%014400d' 0
+else
+  printf 'reduced' > "$last"
+fi
+"#;
+
+#[test]
+fn mcp_shows_the_images_of_a_post_without_changing_its_capture() {
+    let env = TestEnv::new("mcp-images");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
+    let capture_id = create_instagram_photo_capture(&env, "https://www.instagram.com/p/post-1/");
+    env.install_binary("ffmpeg", FAKE_IMAGE_FFMPEG);
+    let directory = env.xdg_data.join("mnesie/v2/captures").join(&capture_id);
+    let files = || fs::read_dir(&directory).expect("Capture").count();
+    let before = files();
+
+    let proposed = &call_mcp(
+        &env,
+        &[("view_images", serde_json::json!({"capture_id": capture_id}))],
+    )[1];
+    let content = proposed["content"].as_array().expect("contenu");
+    assert_eq!(content.len(), 3, "{proposed}");
+    let (artifact_id, path) = content[0]["text"]
+        .as_str()
+        .and_then(|text| text.split_once(", original file: "))
+        .expect("nom et fichier de l'image");
+    assert_eq!(fs::read(path).expect("image d'origine"), b"photo");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/jpeg");
+    assert_eq!(content[1]["data"], "cmVkdWNlZA==");
+    assert_eq!(content[2]["text"], "No more images to propose.");
+    assert_eq!(files(), before, "la Capture ne change pas");
+
+    let ask = |ids: Vec<&str>| {
+        (
+            "view_images",
+            serde_json::json!({"capture_id": capture_id, "artifact_ids": ids}),
+        )
+    };
+    let responses = call_mcp(
+        &env,
+        &[
+            ask(vec![artifact_id]),
+            ask(vec![artifact_id; 4]),
+            ask(vec![artifact_id; 5]),
+            ask(vec!["extraction-caption"]),
+            (
+                "view_images",
+                serde_json::json!({"capture_id": capture_id, "offset": 1}),
+            ),
+        ],
+    );
+    assert_eq!(responses[1]["content"][0], content[0]);
+    assert_eq!(responses[2]["content"].as_array().expect("quatre").len(), 9);
+    let error = |response: &Value| {
+        assert_eq!(response["isError"], true, "{response}");
+        response["content"][0]["text"]
+            .as_str()
+            .expect("erreur")
+            .to_string()
+    };
+    assert!(error(&responses[3]).starts_with("invalid_pagination"));
+    assert!(error(&responses[4]).starts_with("unknown_image"));
+    assert_eq!(responses[5]["content"].as_array().expect("fin").len(), 1);
+}
+
+#[test]
+fn mcp_says_when_a_post_has_no_image() {
+    let env = TestEnv::new("mcp-no-image");
+    let capture_id = create_text_capture(&env);
+    let response = &call_mcp(
+        &env,
+        &[("view_images", serde_json::json!({"capture_id": capture_id}))],
+    )[1];
+    assert_eq!(response["isError"], false, "{response}");
+    assert_eq!(response["content"][0]["text"], "This post has no image.");
+}
+
 #[test]
 fn mcp_reports_errors_to_the_model() {
     let env = TestEnv::new("mcp-errors");
@@ -6955,38 +7205,59 @@ fn a_shared_text_file_stays_on_the_laptop_and_becomes_searchable() {
     assert!(phone.receive().is_empty());
 }
 
-#[test]
-fn files_dropped_on_the_window_are_added_known_or_refused() {
-    use std::io::{BufRead, BufReader};
+/// `mnesie serve` de ce Référentiel, arrêté à la fin du test.
+struct RunningServe {
+    _service: RunningService,
+    url: String,
+}
 
-    let env = TestEnv::new("dropped-files");
-    let mut serve = RunningService(
-        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
-            .args(["serve", "--port", "0"])
-            .env("PATH", &env.bin_dir)
-            .env("XDG_CONFIG_HOME", &env.xdg_config)
-            .env("XDG_CACHE_HOME", &env.xdg_cache)
-            .env("XDG_DATA_HOME", &env.xdg_data)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("démarrage du service"),
-    );
-    let mut line = String::new();
-    BufReader::new(serve.0.stdout.take().expect("sortie du service"))
-        .read_line(&mut line)
-        .expect("adresse du service");
-    let listening: Value = serde_json::from_str(&line).expect("adresse JSON");
-    let url = listening["url"].as_str().expect("adresse").to_string();
-    let request = |path: &str, arguments: &[&str]| -> Value {
+impl RunningServe {
+    fn start(env: &TestEnv) -> Self {
+        use std::io::{BufRead, BufReader};
+
+        let mut service = RunningService(
+            std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+                .args(["serve", "--port", "0"])
+                .env("PATH", &env.bin_dir)
+                .env("XDG_CONFIG_HOME", &env.xdg_config)
+                .env("XDG_CACHE_HOME", &env.xdg_cache)
+                .env("XDG_DATA_HOME", &env.xdg_data)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("démarrage du service"),
+        );
+        let mut line = String::new();
+        BufReader::new(service.0.stdout.take().expect("sortie du service"))
+            .read_line(&mut line)
+            .expect("adresse du service");
+        let listening: Value = serde_json::from_str(&line).expect("adresse JSON");
+        Self {
+            _service: service,
+            url: listening["url"].as_str().expect("adresse").to_string(),
+        }
+    }
+
+    /// `null` pour une réponse vide.
+    fn request(&self, path: &str, arguments: &[&str]) -> Value {
         let output = std::process::Command::new("curl")
-            .args(["-sS", "-H", &format!("Origin: {url}")])
+            .args(["-sS", "-H", &format!("Origin: {}", self.url)])
             .args(["-H", "Content-Type: application/json"])
             .args(arguments)
-            .arg(format!("{url}{path}"))
+            .arg(format!("{}{path}", self.url))
             .output()
             .expect("curl");
+        if output.stdout.is_empty() {
+            return Value::Null;
+        }
         serde_json::from_slice(&output.stdout).expect("réponse JSON")
-    };
+    }
+}
+
+#[test]
+fn files_dropped_on_the_window_are_added_known_or_refused() {
+    let env = TestEnv::new("dropped-files");
+    let serve = RunningServe::start(&env);
+    let request = |path: &str, arguments: &[&str]| serve.request(path, arguments);
     let drops = env.xdg_data.join("mnesie/drops");
     let drop_files = |id: &str, files: &[(&str, &[u8])]| -> Value {
         for (rank, (name, content)) in files.iter().enumerate() {
@@ -7473,6 +7744,142 @@ fn knowledge_batch_replaces_the_local_card_with_the_description() {
     let found = search_knowledge(&env, "caption instagram");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["reference"], items[0]["reference"]);
+}
+
+/// Un post dont le modèle lit l'image, puis écrit une règle.
+fn detailed_env(label: &str, nature: &str) -> TestEnv {
+    let env = instagram_env(label);
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    configure_remote_derive(&env, "0", &remote_response_of("stop", nature));
+    let answer = |name: &str, content: &Value| {
+        fs::write(env.bin_dir.join(name), model_answer("stop", content)).expect("réponse");
+    };
+    answer(
+        "curl-readings",
+        &json!({"vues": [{"montre": "Des cartes.", "texte": "gap 24px"}]}),
+    );
+    answer(
+        "curl-detail",
+        &json!({
+            "sections": [{"nom": "Espacer", "points": [{
+                "element": "Laisser 24 px entre les cartes.",
+                "raison": "", "valeurs": ["24px"], "vue": 1,
+            }]}],
+            "silences": ["La largeur des cartes."],
+        }),
+    );
+    env
+}
+
+/// Attend que plus aucun détail ne s'écrive, et rend ce qui reste à montrer.
+fn settled_details(serve: &RunningServe) -> Value {
+    let started = Instant::now();
+    loop {
+        let details = serve.request("/api/sends", &[])["details"].clone();
+        let list = details.as_array().expect("détails");
+        if list.iter().all(|detail| detail["error"].is_object()) {
+            return details;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{details}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_source_with_rules_gets_its_detail_after_its_card() {
+    let env = detailed_env("detail-rules", "conseils");
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let capture_id = finished["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("Capture");
+    let serve = RunningServe::start(&env);
+    assert_eq!(settled_details(&serve), json!([]));
+
+    let library = serve.request("/api/library", &[]);
+    let detail = &library["entries"][0]["detail"];
+    let item = &detail["sections"][0]["items"][0];
+    assert_eq!(detail["sections"][0]["title"], "Espacer", "{library}");
+    assert_eq!(item["text"], "Laisser 24 px entre les cartes.");
+    assert_eq!(item["values"], json!(["24px"]));
+    assert_eq!(item["origin"], "written");
+    assert_eq!(item["artifact_id"], "media-0");
+    assert_eq!(detail["screens"][0]["text"], "gap 24px");
+    assert_eq!(detail["screens"][0]["artifact_id"], "media-0");
+    assert_eq!(detail["unspecified"], json!(["La largeur des cartes."]));
+    assert_eq!(detail["capture_id"], capture_id);
+
+    let responses = call_mcp(
+        &env,
+        &[
+            ("get_record", json!({"capture_id": capture_id})),
+            (
+                "get_record",
+                json!({"capture_id": capture_id, "with_screens": true}),
+            ),
+        ],
+    );
+    let record = &responses[1]["structuredContent"];
+    assert_eq!(record["detail"]["sections"], detail["sections"]);
+    assert_eq!(record["detail"]["screens"], json!([]));
+    assert_eq!(record["unread_screens"], 1);
+    let full = &responses[2]["structuredContent"];
+    assert_eq!(
+        &full["detail"], detail,
+        "l'app et le MCP disent la même chose"
+    );
+    assert!(full.get("unread_screens").is_none());
+    assert_eq!(record["voice"], "song");
+
+    let derivatives = env
+        .xdg_data
+        .join("mnesie/v2/captures")
+        .join(capture_id)
+        .join("derivatives");
+    let prompts = fs::read_dir(derivatives)
+        .expect("Dérivés")
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path().join("prompt.txt")).ok())
+        .collect::<Vec<_>>();
+    // Ce que le modèle a lu sur l'image sert à écrire le détail.
+    assert!(prompts.iter().any(|prompt| prompt.contains("gap 24px")));
+}
+
+#[test]
+fn a_keepsake_gets_its_detail_only_on_request() {
+    let env = detailed_env("detail-keepsake", "souvenir");
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+    let capture_id = finished["batch_items"][0]["capture_id"]
+        .as_str()
+        .expect("Capture");
+    let serve = RunningServe::start(&env);
+    let detail_of = || serve.request("/api/library", &[])["entries"][0]["detail"].clone();
+    assert_eq!(settled_details(&serve), json!([]));
+    assert_eq!(detail_of(), Value::Null);
+    let responses = call_mcp(&env, &[("get_record", json!({"capture_id": capture_id}))]);
+    assert!(responses[1]["structuredContent"].get("detail").is_none());
+
+    let ask = || serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
+    // Une panne se voit, et la demande suivante la remplace.
+    set_remote_status(&env, "7");
+    assert_eq!(ask(), Value::Null);
+    let failed = settled_details(&serve);
+    assert_eq!(failed[0]["capture_id"], capture_id, "{failed}");
+    assert_eq!(detail_of(), Value::Null);
+
+    set_remote_status(&env, "0");
+    assert_eq!(ask(), Value::Null);
+    assert_eq!(settled_details(&serve), json!([]));
+    assert_eq!(detail_of()["sections"][0]["title"], "Espacer");
+}
+
+#[test]
+fn the_detail_of_a_shared_file_is_never_asked_to_the_model() {
+    let env = detailed_env("detail-file", "conseils");
+    let capture_id = create_text_capture(&env);
+    let serve = RunningServe::start(&env);
+    let answer = serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+    assert!(!model_was_called(&env));
 }
 
 #[test]

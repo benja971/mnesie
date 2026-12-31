@@ -4,11 +4,15 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
+use super::entries::EntryDetail;
+use super::key_images::{self, KeyImage};
 use super::{
     KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
     RemoteProvenance, Why, artifact_from_extraction, artifact_from_proof, captures_dir, derive,
@@ -72,6 +76,19 @@ pub(super) struct Record {
     pub note: Option<String>,
     /// What the record says about the post. Empty when the post was never described.
     pub statements: Vec<Statement>,
+    /// What it takes to apply the post without seeing it again. Absent for a mere keepsake, or
+    /// when it was never written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<EntryDetail>,
+    /// Images whose text was read but left out of `detail`. Ask again with `with_screens` when
+    /// the rules lack a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<i64>")]
+    pub unread_screens: Option<usize>,
+    /// What the transcription holds: `speech`, `none`, or `song`, the lyrics of background music,
+    /// which say nothing about the post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
     /// Full texts of the post, to read with `read_text`.
     pub texts: Vec<TextEntry>,
     /// Other described captures of the same post, whose content differed.
@@ -105,6 +122,22 @@ pub(super) struct TextContent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<i64>")]
     pub next_offset: Option<u64>,
+}
+
+/// Des images d'une Source, à montrer à un modèle.
+pub(super) struct Pictures {
+    pub shown: Vec<Picture>,
+    /// Nombre d'images proposées, sur toutes les pages.
+    pub total: usize,
+    pub next_offset: Option<usize>,
+}
+
+pub(super) struct Picture {
+    pub artifact_id: String,
+    pub time_secs: Option<f64>,
+    /// L'image d'origine sur ce PC, sans réduction.
+    pub path: PathBuf,
+    pub jpeg: Vec<u8>,
 }
 
 /// Cherche dans les Fiches et retourne une page de Résultats, un par Source.
@@ -165,7 +198,7 @@ pub(super) fn card_priority(card: &KnowledgeCardRecord) -> (bool, u64, u64, Stri
 }
 
 /// Lit la Fiche qui représente une Source, d'après [`card_priority`].
-pub(super) fn record(capture_id: &str) -> Result<Record> {
+pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
     let requested = manifest(capture_id)?;
     let identity = knowledge_source_identity(&requested);
     let mut cards = knowledge_card_records()?
@@ -182,8 +215,22 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
     let others = cards
         .map(|card| card.derivative.reference.capture_id)
         .filter(|id| seen.insert(id.clone()))
-        .collect();
+        .collect::<Vec<_>>();
+    // Une recapture plus récente n'a pas toujours sa propre partie détaillée.
+    let captures = std::iter::once(&latest_id)
+        .chain(&others)
+        .map(|id| manifest(id))
+        .collect::<Result<Vec<_>>>()?;
+    let mut detail = entries::detail(&captures)?;
+    let unread_screens = detail
+        .as_mut()
+        .filter(|_| !with_screens)
+        .map(EntryDetail::leave_screens_out)
+        .filter(|count| *count > 0);
     Ok(Record {
+        detail,
+        unread_screens,
+        voice: latest.voice.clone(),
         note: entries::note(&identity)?,
         title: latest.title.clone(),
         theme: latest.theme.clone(),
@@ -234,10 +281,54 @@ fn describe(
         account_handle: from_remote(|remote| &remote.account_handle),
         published_at: from_remote(|remote| &remote.published_at),
         note: None,
+        detail: None,
+        unread_screens: None,
+        voice: None,
         statements,
         texts,
         other_capture_ids,
     }
+}
+
+/// Les images clés d'une Source, la plus utile en premier.
+pub(super) fn pictures(capture_id: &str, offset: usize, limit: usize) -> Result<Pictures> {
+    validate_page_limit(limit)?;
+    let mut images = key_images::list(capture_id)?;
+    images.sort_by_key(|image| image.rank);
+    let total = images.len();
+    Ok(Pictures {
+        shown: images
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|image| picture(capture_id, image))
+            .collect::<Result<_>>()?,
+        total,
+        next_offset: Some(offset.saturating_add(limit)).filter(|next| *next < total),
+    })
+}
+
+/// Les images demandées par leur identifiant, clés ou non.
+pub(super) fn named_pictures(capture_id: &str, artifact_ids: &[String]) -> Result<Pictures> {
+    let shown = key_images::named(capture_id, artifact_ids)?
+        .into_iter()
+        .map(|image| picture(capture_id, image))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Pictures {
+        total: shown.len(),
+        shown,
+        next_offset: None,
+    })
+}
+
+fn picture(capture_id: &str, image: KeyImage) -> Result<Picture> {
+    let reduced = entries::view(capture_id, &image.artifact_id)?;
+    Ok(Picture {
+        jpeg: fs::read(&reduced).with_context(|| format!("reading {}", reduced.display()))?,
+        artifact_id: image.artifact_id,
+        time_secs: image.time_secs,
+        path: image.path,
+    })
 }
 
 /// Lit au plus `length` octets d'un texte publié, à partir de `offset`.

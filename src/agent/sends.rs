@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::{
     DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
-    REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, StructuredError, entries, is_terminal,
-    jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
+    REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, entries,
+    is_terminal, jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
 };
 use crate::config::Config;
 
@@ -181,9 +181,15 @@ pub(super) fn jobs() -> Result<Vec<Job>> {
         right
             .created_at
             .cmp(&left.created_at)
-            .then_with(|| right.id.cmp(&left.id))
+            .then_with(|| launched(right).cmp(launched(left)))
     });
     Ok(jobs)
+}
+
+/// Fin de l'identifiant d'un Job : son instant exact. Le PID qui la précède ne suit pas
+/// l'ordre des lancements.
+fn launched(job: &Job) -> &str {
+    job.id.rsplit('-').next().unwrap_or_default()
 }
 
 fn current_job(path: &Path) -> Result<Job> {
@@ -256,6 +262,62 @@ pub(super) fn describe_again(
         command.args(["--retry-of", retry_of]);
     }
     run_mnesie(&mut command)
+}
+
+/// Ce que devient une partie détaillée demandée et pas encore là.
+#[derive(Debug, Serialize)]
+pub(super) struct PendingDetail {
+    capture_id: String,
+    /// `None` tant que le modèle l'écrit.
+    error: Option<StructuredError>,
+}
+
+/// Les parties détaillées en cours ou manquées, d'après la dernière demande de chaque Capture.
+pub(super) fn pending_details() -> Result<Vec<PendingDetail>> {
+    let mut seen = HashSet::new();
+    Ok(jobs()?
+        .into_iter()
+        .filter(|job| is_detail(job) && seen.insert(job.source.clone()))
+        .filter(|job| !matches!(job.state.as_str(), "succeeded" | "cancelled"))
+        .map(|job| PendingDetail {
+            error: is_terminal(&job.state).then(|| {
+                job.error.unwrap_or_else(|| StructuredError {
+                    code: "interrupted".to_string(),
+                    message: "Le PC s'est arrêté avant la fin.".to_string(),
+                    capability: None,
+                })
+            }),
+            capture_id: job.source,
+        })
+        .collect())
+}
+
+fn is_detail(job: &Job) -> bool {
+    matches!(&job.operation, JobOperation::Derive { recipe, .. } if recipe.kind == RecipeKind::Detail)
+}
+
+/// Demande la partie détaillée d'une Capture, sauf si elle est déjà en route.
+pub(super) fn detail(capture_id: &str) -> Result<()> {
+    if Config::load()?.remote_derive.is_none() {
+        bail!("Aucun modèle distant n'est configuré.");
+    }
+    let (_, manifest) = entries::capture(capture_id)?;
+    if manifest.remote_provenance.is_none() {
+        bail!("Un fichier partagé reste sur ce PC : il n'est pas envoyé au modèle.");
+    }
+    if jobs()?
+        .iter()
+        .any(|job| is_detail(job) && job.source == capture_id && !is_terminal(&job.state))
+    {
+        return Ok(());
+    }
+    run_mnesie(
+        Command::new(std::env::current_exe().context("resolving current executable")?)
+            .args(["derive", capture_id, "--whole-capture"])
+            .args(["--policy", REMOTE_DERIVE_POLICY_NAME])
+            .args(["--recipe", crate::detail_derive::RECIPE])
+            .args(["--provider", REMOTE_DERIVE_PROVIDER]),
+    )
 }
 
 /// Refait la transcription d'une publication, depuis ses médias conservés.

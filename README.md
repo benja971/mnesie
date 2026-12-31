@@ -138,7 +138,7 @@ Par exemple, avec niri :
 Mod+Space repeat=false { spawn "mnesie-desktop" "--search"; }
 ```
 
-Un lien Instagram ajouté dans l'app est capturé puis décrit, par le Provider distant
+Un lien Instagram ou YouTube ajouté dans l'app est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
 enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 
@@ -173,11 +173,13 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | Outil | Rôle |
 | --- | --- |
 | `search` | Recherche de connaissance, un Résultat par Source |
-| `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, liste des textes |
+| `get_record` | Fiche décrite la plus récente du post : titre, thème, auteur, date, Énoncés, partie détaillée, liste des textes |
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
+| `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
 
 Demandez par exemple : « retrouve le reel sur les graphiques React et dis-moi
-quels outils il cite ». Le texte lu est transmis au modèle de Claude Code.
+quels outils il cite », ou « code cet écran en t'appuyant sur les dashboards que j'ai
+enregistrés ». Les textes et les images lus sont transmis au modèle de Claude Code.
 
 ## Ligne de commande
 
@@ -193,12 +195,17 @@ mnesie capture inspect <capture_id>
 mnesie capture search "une expression"
 ```
 
-`safe-web@1` capture les pages publiques et les publications Instagram ou
-LinkedIn. Pour ces publications, Mnésie récupère la caption et les médias
+`safe-web@1` capture les pages publiques, les vidéos YouTube et les publications
+Instagram ou LinkedIn. Pour ces publications, Mnésie récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
 transcription locale via Parakeet et des keyframes via ffmpeg. Un profil Instagram
 public donne sa bio et ses 12 derniers posts, légende et couverture seulement
 ([ADR 0018](docs/adr/0018-instagram-profile-as-one-source.md)).
+
+Une vidéo YouTube de 3 heures au plus est gardée en 720p, avec ses chapitres et sa
+description. Ses paroles viennent des sous-titres de sa langue d'origine, sinon de la
+transcription locale, limitée à 40 minutes de vidéo
+([ADR 0022](docs/adr/0022-youtube-videos.md)).
 
 La recherche parcourt les preuves textuelles, captions et transcriptions
 publiées. Elle effectue actuellement une correspondance textuelle

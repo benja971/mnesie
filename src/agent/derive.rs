@@ -3,6 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -113,6 +114,53 @@ struct RecipeOutput {
     claims: Vec<RecipeClaim>,
     #[serde(default)]
     knowledge_core: Option<KnowledgeCore>,
+    #[serde(default)]
+    detail: Option<Detail>,
+}
+
+/// Partie détaillée d'une Entrée : ce qu'il faut pour appliquer la Source sans la revoir.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Detail {
+    pub(super) sections: Vec<DetailSection>,
+    /// Texte lu sur chaque image, recopié sans passer par la rédaction.
+    pub(super) screens: Vec<DetailScreen>,
+    /// Ce que la Source ne dit pas et qu'il faudrait savoir.
+    pub(super) unspecified: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetailScreen {
+    pub(super) image: Reference,
+    pub(super) text: String,
+    pub(super) shows: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetailSection {
+    pub(super) title: String,
+    pub(super) items: Vec<DetailItem>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetailItem {
+    pub(super) text: String,
+    /// Nombres, couleurs, commandes et noms, recopiés de la Source.
+    pub(super) values: Vec<String>,
+    pub(super) reason: Option<String>,
+    pub(super) origin: Option<DetailOrigin>,
+    /// L'image qui le montre.
+    pub(super) image: Option<Reference>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DetailOrigin {
+    Said,
+    Written,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +174,10 @@ struct KnowledgeCore {
     title: Option<String>,
     #[serde(default)]
     theme: Option<String>,
+    #[serde(default)]
+    nature: Option<String>,
+    #[serde(default)]
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +358,12 @@ pub(super) fn publish(job: &Job) -> Result<()> {
         staging: &staging,
         derive_id: &derive_id,
     });
+    if matches!(result, Ok(true)) && recipe.kind == RecipeKind::KnowledgeCard {
+        // La Fiche est publiée : un détail qui ne part pas ne doit pas la faire échouer.
+        if let Err(error) = follow_with_detail(job, capture_id, &derive_id) {
+            eprintln!("détail de {capture_id} pas demandé : {error:#}");
+        }
+    }
     if result.is_err() || result.as_ref().is_ok_and(|published| !published) {
         drop(fs::remove_dir_all(&staging));
     }
@@ -436,6 +494,9 @@ fn validate_recipe_output(
             ),
         ));
     }
+    if output.detail.is_some() != (recipe.kind == RecipeKind::Detail) {
+        return invalid_recipe_output("a detail comes with the detail Recipe only");
+    }
     if output.recipe != recipe.kind {
         return Err(coded_error(
             AgentErrorCode::InvalidRecipeOutput,
@@ -450,6 +511,9 @@ fn validate_recipe_output(
             return invalid_recipe_output("knowledge-card output must contain a knowledge_core");
         };
         return validate_knowledge_core(knowledge_core, capture_id, inputs, excluded_candidates);
+    }
+    if let Some(detail) = output.detail {
+        return validate_detail(&detail, inputs);
     }
     if output.knowledge_core.is_some() {
         return invalid_recipe_output("only knowledge-card output may contain a knowledge_core");
@@ -498,6 +562,27 @@ fn invalid_recipe_output<T>(message: impl Into<String>) -> Result<T> {
     Err(coded_error(AgentErrorCode::InvalidRecipeOutput, message))
 }
 
+fn validate_detail(detail: &Detail, inputs: &[SelectedInput]) -> Result<()> {
+    let items = || detail.sections.iter().flat_map(|section| &section.items);
+    if items().next().is_none() && detail.screens.is_empty() {
+        return invalid_recipe_output("the detail of this Source is empty");
+    }
+    if items().any(|item| item.text.trim().is_empty()) {
+        return invalid_recipe_output("detail item has empty text");
+    }
+    if items()
+        .filter_map(|item| item.image.as_ref())
+        .chain(detail.screens.iter().map(|screen| &screen.image))
+        .any(|image| !inputs.iter().any(|input| input.reference == *image))
+    {
+        return Err(coded_error(
+            AgentErrorCode::InvalidRecipeCitation,
+            "detail image is not a selected artifact Reference",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_knowledge_core(
     knowledge_core: KnowledgeCore,
     capture_id: &str,
@@ -511,12 +596,19 @@ fn validate_knowledge_core(
     {
         return invalid_recipe_output("knowledge-card search terms must not be empty");
     }
-    if [&knowledge_core.title, &knowledge_core.theme]
-        .into_iter()
-        .flatten()
-        .any(|label| label.trim().is_empty())
+    if [
+        &knowledge_core.title,
+        &knowledge_core.theme,
+        &knowledge_core.nature,
+        &knowledge_core.voice,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|label| label.trim().is_empty())
     {
-        return invalid_recipe_output("knowledge-card title and theme must not be empty");
+        return invalid_recipe_output(
+            "knowledge-card title, theme, nature and voice must not be empty",
+        );
     }
     validate_coverage(
         knowledge_core.coverage,
@@ -932,6 +1024,61 @@ pub(super) fn described_card(capture_id: &str) -> Result<Option<PublishedCard>> 
         }
     }
     Ok(None)
+}
+
+/// Le dernier détail écrit pour cette Capture, avec sa date.
+pub(super) fn detail(capture_id: &str) -> Result<Option<(u64, Detail)>> {
+    let Some(derivative) = list(capture_id)?
+        .into_iter()
+        .rfind(|derivative| derivative.recipe.kind == RecipeKind::Detail)
+    else {
+        return Ok(None);
+    };
+    let path = artifact_path(&captures_dir()?.join(capture_id), &derivative.artifact)?;
+    let output: RecipeOutput = read_json(&path)?;
+    Ok(output.detail.map(|detail| (derivative.created_at, detail)))
+}
+
+/// Demande la partie détaillée d'une Fiche tout juste publiée, si sa nature en veut une.
+fn follow_with_detail(job: &Job, capture_id: &str, derive_id: &str) -> Result<()> {
+    if !job
+        .policy
+        .snapshot
+        .allowed_recipes
+        .contains(&RecipeKind::Detail)
+    {
+        return Ok(());
+    }
+    let path = captures_dir()?
+        .join(capture_id)
+        .join("derivatives")
+        .join(derive_id)
+        .join("content");
+    let card: KnowledgeCard = read_json(&path)?;
+    let wants_detail = card
+        .knowledge_core
+        .nature
+        .is_some_and(|nature| nature != crate::remote_derive::KEEPSAKE);
+    if !wants_detail || detail(capture_id)?.is_some() {
+        return Ok(());
+    }
+    super::enqueue_job(
+        capture_id.to_string(),
+        job.policy.clone(),
+        JobOperation::Derive {
+            capture_id: capture_id.to_string(),
+            recipe: Recipe {
+                kind: RecipeKind::Detail,
+                target: RecipeTarget::Capture {
+                    capture_id: capture_id.to_string(),
+                },
+            },
+            provider: super::REMOTE_DERIVE_PROVIDER.to_string(),
+            parameters: json!({}),
+        },
+        None,
+    )
+    .map(drop)
 }
 
 pub(super) fn reference_for(capture_id: &str, derive_id: &str) -> Result<Option<Reference>> {

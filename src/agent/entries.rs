@@ -12,13 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use super::derive::{Detail, DetailOrigin};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
-    artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir, derive,
-    instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
+    Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
+    derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_card_records,
     knowledge_source_identity, knowledge_statement_content, knowledge_tokens, library,
     list_manifests, now_secs, read_json, rebuild_knowledge_index, record_knowledge_degradation,
-    repository_dir, sha256_bytes, unique_id, write_json,
+    repository_dir, sha256_bytes, unique_id, write_json, youtube_capture,
 };
 use crate::remote_derive::THEMES;
 
@@ -34,6 +35,9 @@ const PLAIN_FRAME_RATIO: u64 = 4;
 const THUMBNAIL_WIDTH: u32 = 480;
 /// Les douze couvertures d'un profil partent au téléphone dans un seul message.
 const COVER_WIDTH: u32 = 240;
+/// Une Frame de reel y tient entière. Une image plus haute que 8 000 px serait refusée.
+const VIEW_WIDTH: u32 = 1080;
+const VIEW_HEIGHT: u32 = 1920;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Entry {
@@ -61,11 +65,17 @@ pub(super) struct Entry {
     summary: Option<String>,
     points: Vec<String>,
     tools: Option<String>,
+    /// Partie détaillée. `None` si la Source n'en demande pas, ou pas encore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<EntryDetail>,
     visual: Option<String>,
     caption: Option<String>,
     transcript: Option<String>,
     /// Des passages de `transcript` sont mal lus.
     transcript_uncertain: bool,
+    /// Ce que le modèle a entendu dans `transcript` : `speech`, `song` ou `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
     /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
     text: Option<String>,
     duration_secs: Option<f64>,
@@ -94,6 +104,130 @@ struct ProfilePost {
     /// Artefact de sa couverture. `None` si elle n'a pas pu être lue.
     #[serde(skip_serializing_if = "Option::is_none")]
     cover: Option<String>,
+}
+
+/// Sert à l'app et au MCP : les descriptions en anglais s'adressent au modèle qui la lit.
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct EntryDetail {
+    /// Capture dont viennent ses images.
+    #[schemars(description = "The `capture_id` to give to `view_images` for the images below.")]
+    capture_id: String,
+    #[schemars(description = "Rules or steps, written by a model from the texts and images.")]
+    sections: Vec<EntryDetailSection>,
+    #[schemars(description = "What was read on each image, on request: see `unread_screens`.")]
+    screens: Vec<EntryScreen>,
+    #[schemars(description = "What the post does not say and one would need to apply it.")]
+    unspecified: Vec<String>,
+}
+
+impl EntryDetail {
+    /// Retire le texte lu sur les images, long et répété d'une image à l'autre, et dit combien
+    /// il y en avait. Sans règle écrite, il est tout ce que le détail contient : il reste.
+    pub(super) fn leave_screens_out(&mut self) -> usize {
+        if self.sections.is_empty() {
+            return 0;
+        }
+        std::mem::take(&mut self.screens).len()
+    }
+}
+
+/// Le texte lu sur une image. La lecture est automatique : l'image reste à côté.
+#[derive(Debug, Serialize, JsonSchema)]
+struct EntryScreen {
+    artifact_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+    #[schemars(
+        description = "Text copied from the image by a model. Small print can be misread: \
+                              the image is right."
+    )]
+    text: String,
+    #[schemars(
+        description = "What a model believes the image shows. Sometimes wrong: check the \
+                              image before relying on it."
+    )]
+    shows: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct EntryDetailSection {
+    title: String,
+    items: Vec<EntryDetailItem>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct EntryDetailItem {
+    text: String,
+    #[schemars(description = "Numbers, colours, commands and names this item relies on.")]
+    values: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Why, when the post gives a reason.")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "said: its values are in the speech or the caption. written: they \
+                              are in the text of the images. Absent: not established."
+    )]
+    origin: Option<DetailOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "The image that shows it, for `view_images`.")]
+    artifact_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_secs: Option<f64>,
+}
+
+/// Le dernier détail écrit pour cette Source, quelle que soit sa Capture.
+pub(super) fn detail(manifests: &[Manifest]) -> Result<Option<EntryDetail>> {
+    let mut newest: Option<(u64, &str, Detail)> = None;
+    for manifest in manifests {
+        if let Some((written_at, detail)) = derive::detail(&manifest.capture_id)?
+            && newest
+                .as_ref()
+                .is_none_or(|(known, ..)| written_at >= *known)
+        {
+            newest = Some((written_at, &manifest.capture_id, detail));
+        }
+    }
+    Ok(newest.map(|(_, capture_id, detail)| EntryDetail {
+        capture_id: capture_id.to_string(),
+        sections: detail
+            .sections
+            .into_iter()
+            .map(|section| EntryDetailSection {
+                title: section.title,
+                items: section
+                    .items
+                    .into_iter()
+                    .map(|item| EntryDetailItem {
+                        text: item.text,
+                        values: item.values,
+                        reason: item.reason,
+                        origin: item.origin,
+                        time_secs: item.image.as_ref().and_then(time_secs),
+                        artifact_id: item.image.map(|image| image.artifact_id),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        screens: detail
+            .screens
+            .into_iter()
+            .map(|screen| EntryScreen {
+                time_secs: time_secs(&screen.image),
+                artifact_id: screen.image.artifact_id,
+                text: screen.text,
+                shows: screen.shows,
+            })
+            .collect(),
+        unspecified: detail.unspecified,
+    }))
+}
+
+fn time_secs(image: &Reference) -> Option<f64> {
+    match &image.locator {
+        Some(Locator::MediaTimestamp { timestamps_secs }) => timestamps_secs.first().copied(),
+        _ => None,
+    }
 }
 
 impl Entry {
@@ -362,9 +496,11 @@ fn entry(
         summary,
         points: newest.map_or_else(Vec::new, points),
         tools: described("description-outils"),
+        detail: detail(manifests)?,
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        voice: newest.and_then(|card| card.voice.clone()),
         transcript_uncertain: manifest
             .extractions
             .iter()
@@ -434,6 +570,10 @@ pub(super) fn entry_id(identity: &str) -> String {
 pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
     match shared_source(url).ok()? {
         SharedSource::Instagram { post, .. } => Some(post_entry_id(&post)),
+        SharedSource::YouTube { id, .. } => Some(entry_id(&format!(
+            "social:{}:{id}",
+            youtube_capture::PLATFORM
+        ))),
         SharedSource::LinkedIn { .. } => None,
         SharedSource::Page { url } => Some(entry_id_for_content(&sha256_bytes(url.as_bytes()))),
     }
@@ -463,6 +603,10 @@ pub(super) enum SharedSource {
     LinkedIn {
         url: String,
     },
+    YouTube {
+        url: String,
+        id: String,
+    },
     Page {
         url: String,
     },
@@ -472,7 +616,10 @@ impl SharedSource {
     /// Adresse confiée à la Capture, la même pour toutes les formes d'un lien.
     pub(super) fn into_url(self) -> String {
         match self {
-            Self::Instagram { url, .. } | Self::LinkedIn { url } | Self::Page { url } => url,
+            Self::Instagram { url, .. }
+            | Self::LinkedIn { url }
+            | Self::YouTube { url, .. }
+            | Self::Page { url } => url,
         }
     }
 }
@@ -510,7 +657,11 @@ pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'s
         });
     }
     if belongs_to("youtube.com") || belongs_to("youtu.be") {
-        return Err("Les vidéos YouTube ne sont pas encore acceptées.");
+        return youtube_capture::video_id(&canonical)
+            .map(|id| SharedSource::YouTube { url: canonical, id })
+            .ok_or(
+                "Sur YouTube, seules les vidéos sont acceptées, pas les chaînes ni les playlists.",
+            );
     }
     let is_linkedin = matches!(host, "linkedin.com" | "www.linkedin.com");
     // Une fragment `#/` ou `#!` choisit la page dans certaines apps web.
@@ -782,20 +933,33 @@ pub(super) fn thumbnail(capture_id: &str) -> Result<Option<PathBuf>> {
     let Some(source) = thumbnail_source(&manifest) else {
         return Ok(None);
     };
-    resized(&directory, &source, THUMBNAIL_WIDTH).map(Some)
+    resized(&directory, &source, THUMBNAIL_WIDTH, None).map(Some)
 }
 
 /// Couverture d'un post d'un profil ou image d'une vidéo, réduite.
 pub(super) fn cover(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
     let (directory, manifest) = capture(capture_id)?;
     let source = super::artifact_for(&manifest, artifact_id).context("unknown cover")?;
-    resized(&directory, &source, COVER_WIDTH)
+    resized(&directory, &source, COVER_WIDTH, None)
 }
 
-/// Image JPEG d'un artefact, à cette largeur au plus, produite une fois.
-fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<PathBuf> {
+/// Image d'une Source, assez grande pour que Claude en lise les détails.
+pub(super) fn view(capture_id: &str, artifact_id: &str) -> Result<PathBuf> {
+    let (directory, manifest) = capture(capture_id)?;
+    let source = super::artifact_for(&manifest, artifact_id).context("unknown image")?;
+    resized(&directory, &source, VIEW_WIDTH, Some(VIEW_HEIGHT))
+}
+
+/// Image JPEG d'un artefact, à cette largeur et cette hauteur au plus, produite une fois.
+fn resized(
+    directory: &Path,
+    source: &ArtifactMetadata,
+    width: u32,
+    height: Option<u32>,
+) -> Result<PathBuf> {
     let cache = cache_dir("thumbnails")?;
-    let path = cache.join(format!("{}-{width}.jpg", source.sha256));
+    let size = height.map_or_else(|| width.to_string(), |height| format!("{width}x{height}"));
+    let path = cache.join(format!("{}-{size}.jpg", source.sha256));
     if path
         .try_exists()
         .with_context(|| format!("checking thumbnail {}", path.display()))?
@@ -824,10 +988,16 @@ fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<Pa
             .output()
             .context("launching pdftoppm")?
     } else {
+        let scale = height.map_or_else(
+            || format!("scale='min({width},iw)':-2"),
+            |height| {
+                format!("scale='min({width},iw)':'min({height},ih)':force_original_aspect_ratio=decrease")
+            },
+        );
         Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-i"])
             .arg(&original)
-            .args(["-vf", &format!("scale='min({width},iw)':-2")])
+            .args(["-vf", &scale])
             .args(["-frames:v", "1", "-q:v", "4"])
             .arg(&temporary)
             .stdin(Stdio::null())
@@ -849,13 +1019,12 @@ fn resized(directory: &Path, source: &ArtifactMetadata, width: u32) -> Result<Pa
 /// Chemin et type d'une image ou d'une vidéo conservée comme preuve.
 pub(super) fn media_file(capture_id: &str, artifact_id: &str) -> Result<Option<(PathBuf, String)>> {
     let (directory, manifest) = capture(capture_id)?;
-    if !media(&manifest)
+    let is_media = media(&manifest)
         .iter()
-        .any(|media| media.artifact_id == artifact_id)
-    {
-        return Ok(None);
-    }
+        .any(|media| media.artifact_id == artifact_id);
     super::artifact_for(&manifest, artifact_id)
+        // Une image tirée d'une vidéo se regarde aussi en entier.
+        .filter(|artifact| is_media || artifact.mime.starts_with("image/"))
         .map(|artifact| {
             Ok((
                 derive::artifact_path(&directory, &artifact)?,
@@ -996,6 +1165,22 @@ mod tests {
     }
 
     #[test]
+    fn every_link_to_a_video_leads_to_one_entry() {
+        let expected = shared_source("https://www.youtube.com/watch?v=7gT8VyDOW-I").unwrap();
+        for link in [
+            "https://youtu.be/7gT8VyDOW-I?si=abc",
+            "https://m.youtube.com/watch?v=7gT8VyDOW-I&t=60",
+            "https://www.youtube.com/shorts/7gT8VyDOW-I",
+        ] {
+            assert_eq!(shared_source(link).unwrap(), expected, "{link}");
+            assert_eq!(
+                entry_id_for_url(link),
+                Some(entry_id("social:youtube:7gT8VyDOW-I"))
+            );
+        }
+    }
+
+    #[test]
     fn a_link_that_cannot_be_captured_is_refused_with_its_reason() {
         for (link, reason) in [
             ("ftp://example.com/", "adresse web"),
@@ -1005,7 +1190,7 @@ mod tests {
             ("http://[::ffff:10.0.0.1]/", "publique"),
             ("https://www.instagram.com/explore/", "Instagram"),
             ("https://youtu.be/abc", "YouTube"),
-            ("https://m.youtube.com/watch?v=abc", "YouTube"),
+            ("https://www.youtube.com/@chaine", "YouTube"),
         ] {
             assert!(shared_source(link).unwrap_err().contains(reason), "{link}");
         }

@@ -60,11 +60,20 @@ const profileIn = (link) => {
   return name && !NOT_PROFILES.includes(name) ? `@${name}` : null;
 };
 
+// Même règle que `youtube_capture::video_id`.
+const VIDEO = /^https?:\/\/(?:(?:[\w-]+\.)*youtube\.com\/(?:watch\?(?:[^#]*&)?v=|(?:shorts|live|embed)\/)|(?:www\.)?youtu\.be\/)([\w-]{11})(?![\w-])/i;
+const identityOf = (link) => {
+  const video = VIDEO.exec(link ?? '')?.[1];
+  if (video) return `youtube:${video}`;
+  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1] ?? profileIn(link);
+  return post && `instagram:${post}`;
+};
+
 // Même identifiant que `entries::entry_id_for_url` : il lie un partage à sa fiche.
 const entryIdFor = async (link) => {
-  const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1] ?? profileIn(link);
-  if (!post) return null;
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`social:instagram:${post}`));
+  const identity = identityOf(link);
+  if (!identity) return null;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`social:${identity}`));
   return hex(new Uint8Array(digest)).slice(0, 32);
 };
 

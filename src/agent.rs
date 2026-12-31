@@ -58,6 +58,7 @@ mod social_capture;
 mod sync;
 mod transcriptions;
 mod web_capture;
+mod youtube_capture;
 
 use error::CodedError;
 pub use error::{AgentErrorCode, coded_error};
@@ -433,6 +434,7 @@ enum RecipeKind {
     Checklist,
     MarkdownNote,
     SourcedAnswer,
+    Detail,
 }
 
 impl RecipeKind {
@@ -444,6 +446,7 @@ impl RecipeKind {
             Self::Checklist => "checklist",
             Self::MarkdownNote => "markdown-note",
             Self::SourcedAnswer => "sourced-answer",
+            Self::Detail => crate::detail_derive::RECIPE,
         }
     }
 }
@@ -1001,6 +1004,8 @@ struct KnowledgeCore {
     search_terms: Vec<String>,
     title: Option<String>,
     theme: Option<String>,
+    nature: Option<String>,
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1018,6 +1023,7 @@ struct KnowledgeCardRecord {
     search_terms: Vec<String>,
     title: Option<String>,
     theme: Option<String>,
+    voice: Option<String>,
     source_identity: String,
     supersession_key: String,
     source_locator: String,
@@ -1130,6 +1136,9 @@ fn run_knowledge_batch_command(command: KnowledgeBatchCommand) -> Result<()> {
 }
 
 fn canonical_batch_source(source: String) -> String {
+    if let Some(id) = youtube_capture::video_id(&source) {
+        return youtube_capture::watch_url(&id);
+    }
     let Ok(mut url) = Url::parse(&source) else {
         return source;
     };
@@ -2371,6 +2380,12 @@ fn binary_extension(path: &Path, mime: &str) -> Result<Option<&'static str>> {
 }
 
 impl JobOperation {
+    /// Une Fiche demandée à ce Provider, et non la partie détaillée.
+    fn describes_with(&self, wanted: &str) -> bool {
+        matches!(self, Self::Derive { recipe, provider, .. }
+            if recipe.kind == RecipeKind::KnowledgeCard && provider == wanted)
+    }
+
     fn discovery_ids(&self) -> &[String] {
         match self {
             Self::Continue { discovery_ids, .. } => discovery_ids,
@@ -3243,7 +3258,9 @@ fn capture_local_media(
         && [transcribe::PROVIDER, REPLACED_TRANSCRIBER]
             .iter()
             .any(|provider| policy_allows(&job.policy, provider));
-    if record_silent_video(job, proof_path, manifest, budget, media_order) {
+    if has_transcription(manifest, media_order)
+        || record_silent_video(job, proof_path, manifest, budget, media_order)
+    {
         // Rien à transcrire.
     } else if audio_allowed {
         if let Err(error) = capture_transcription(
@@ -3315,6 +3332,15 @@ fn capture_local_media(
         media_order,
     );
     cleanup_work_dir(&work_dir, manifest);
+}
+
+/// Vrai si la Source a donné les paroles avec sa vidéo.
+fn has_transcription(manifest: &Manifest, media_order: Option<u32>) -> bool {
+    let transcription = media_artifact_id(media_order, "transcription");
+    manifest
+        .extractions
+        .iter()
+        .any(|extraction| extraction.artifact_id == transcription)
 }
 
 fn record_image_ocr_cancellation_failure(manifest: &mut Manifest, error: &anyhow::Error) {
@@ -3609,6 +3635,11 @@ fn capture_frames(
         interval_secs: config.frame_interval_secs,
         scene_threshold: config.frame_scene_threshold,
         dedup_window_secs: config.frame_dedup_window_secs,
+        reading: if policy_allows(&manifest.policy, "tesseract") {
+            frames::ScreenReading::Allowed
+        } else {
+            frames::ScreenReading::Denied
+        },
     };
     match frames::extract_frames_limited(proof_path, work_dir, &frames_dir, frame_params, budget) {
         Ok(frame_count) => {
@@ -5206,6 +5237,7 @@ fn knowledge_card_records() -> Result<Vec<KnowledgeCardRecord>> {
                 search_terms: card.knowledge_core.search_terms,
                 title: card.knowledge_core.title,
                 theme: card.knowledge_core.theme,
+                voice: card.knowledge_core.voice,
                 source_identity,
                 supersession_key,
                 source_locator: manifest.source.locator.clone(),
@@ -6077,6 +6109,7 @@ fn policy_for(value: &str) -> Result<Policy> {
             "lightpanda".to_string(),
             "instagram-provider".to_string(),
             "linkedin-provider".to_string(),
+            youtube_capture::PROVIDER.to_string(),
             "mnesie-binary-acquirer".to_string(),
             "yt-dlp".to_string(),
         ]);
@@ -6106,7 +6139,7 @@ fn remote_derive_policy() -> Result<Policy> {
     let mut snapshot = policy_for(POLICY_NAME)?.snapshot;
     snapshot.allows_remote_calls = true;
     snapshot.allowed_providers = vec![REMOTE_DERIVE_PROVIDER.to_string()];
-    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard];
+    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard, RecipeKind::Detail];
     normalize_policy("remote-derive".to_string(), 1, snapshot)
 }
 
@@ -6131,6 +6164,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
         "lightpanda",
         "instagram-provider",
         "linkedin-provider",
+        youtube_capture::PROVIDER,
         "mnesie-binary-acquirer",
         "yt-dlp",
     ];
@@ -6178,7 +6212,10 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
             .iter()
             .any(|provider| !allowed_providers.contains(&provider.as_str()))
         || (id == "safe-web" && !snapshot.allowed_recipes.is_empty())
-        || (id == "remote-derive" && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard])
+        || (id == "remote-derive"
+            // Sans `Detail` : une Policy enregistrée avant la partie détaillée.
+            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard]
+            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard, RecipeKind::Detail])
         || snapshot.allowed_recipes.iter().any(|recipe| {
             !matches!(
                 recipe,
@@ -6188,6 +6225,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
                     | RecipeKind::Checklist
                     | RecipeKind::MarkdownNote
                     | RecipeKind::SourcedAnswer
+                    | RecipeKind::Detail
             )
         })
     {

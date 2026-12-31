@@ -1,9 +1,10 @@
 import { SEND_STATES, openAdder } from './adder.js';
+import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, plural, transcriptTitle, webLink } from './entry.js';
+import { KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -417,6 +418,7 @@ const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, 
 const emptyLibrary = () => {
   const { failure, kind } = source.state;
   if (failure) return empty('La bibliothèque ne se lit pas', failure);
+  if (!source.state.loaded) return empty(LOADING);
   if (kind === 'laptop') {
     return empty('Rien pour le moment', 'Colle un premier lien, Mnésie en fera une fiche.', h('button', { class: 'pill primary', type: 'button', onclick: () => showAdder({ typing: true }) }, 'Ajouter un lien'));
   }
@@ -634,6 +636,20 @@ const longText = (title, text) => {
   return block(title, body, more);
 };
 
+/** Un texte souvent faux, replié avec un avertissement. */
+const folded = (title, warning, text) =>
+  text && h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), title), h('p', { class: 'from' }, warning), h('p', { class: 'said' }, text)));
+
+const transcript = (entry) => {
+  const [title, warning] = noise(entry) ?? [];
+  return title ? folded(title, warning, entry.transcript) : longText(transcriptTitle(entry), entry.transcript);
+};
+
+const screenText = (entry) =>
+  // La partie détaillée a déjà une meilleure lecture des mêmes images.
+  !entry.detail?.screens.length &&
+  folded(ORIGINS.screen, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.', entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n'));
+
 const saveNote = async (id) => {
   const note = drafts.get(id);
   await source.annotate({ id }, { note });
@@ -807,14 +823,15 @@ const card = (entry, close = null) => {
     doing,
     entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
     entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
+    detailBlock(source, entry, view),
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
     !entry.described && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
-    longText(transcriptTitle(entry), entry.transcript),
+    transcript(entry),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
-    longText(ORIGINS.screen, entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n')),
+    screenText(entry),
     noteField(entry),
   );
 };

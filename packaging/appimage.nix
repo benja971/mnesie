@@ -62,8 +62,8 @@ let
     pkgs.ffmpeg-headless
     # `parakeet-cli` : le projet whisper.cpp le livre, d'où le nom du paquet.
     pkgs.whisper-cpp
-    # Deno ne sert qu'à YouTube.
-    (pkgs.yt-dlp.override { javascriptSupport = false; })
+    # YouTube demande un moteur JavaScript. Node est déjà embarqué, Deno pèserait en plus.
+    (pkgs.yt-dlp.override { jsRuntime = pkgs.nodejs-slim; })
     curl
   ];
   # Le binaire du paquet Nix, avec les outils ci-dessus au lieu des siens.
@@ -73,7 +73,8 @@ let
     }
     ''
       install -Dm755 ${mnesie}/bin/.mnesie-wrapped "$out/bin/mnesie"
-      wrapProgram "$out/bin/mnesie" --prefix PATH : ${lib.makeBinPath tools}
+      # Même raison que dans `flake.nix`.
+      wrapProgram "$out/bin/mnesie" --unset LD_LIBRARY_PATH --prefix PATH : ${lib.makeBinPath tools}
     '';
 
   licenses = pkgs.runCommand "mnesie-appimage-licenses" { } ''
@@ -91,6 +92,8 @@ let
       echo
       echo "Firefox est la version modifiée par Playwright, sous licence MPL 2.0 :"
       echo "https://github.com/microsoft/playwright"
+      echo "yt-dlp et yt-dlp-ejs sont plus récents que dans nixpkgs :"
+      echo "https://github.com/yt-dlp"
       echo "FFmpeg est compilé sous licence GPL 3 ou ultérieure."
       echo "Le Modèle de transcription, téléchargé à part, est Parakeet TDT 0.6B v3 de NVIDIA, sous"
       echo "licence CC-BY-4.0, converti par ggml-org :"

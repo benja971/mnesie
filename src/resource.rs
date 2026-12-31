@@ -22,7 +22,7 @@ pub struct ResourceBudget<'a> {
     root: &'a Path,
     deadline_secs: u64,
     disk_byte_limit: u64,
-    is_cancelled: Option<&'a dyn Fn() -> Result<bool>>,
+    is_cancelled: Option<&'a (dyn Fn() -> Result<bool> + Sync)>,
 }
 
 impl<'a> ResourceBudget<'a> {
@@ -40,7 +40,10 @@ impl<'a> ResourceBudget<'a> {
         }
     }
 
-    pub fn with_cancellation(mut self, is_cancelled: &'a dyn Fn() -> Result<bool>) -> Self {
+    pub fn with_cancellation(
+        mut self,
+        is_cancelled: &'a (dyn Fn() -> Result<bool> + Sync),
+    ) -> Self {
         self.is_cancelled = Some(is_cancelled);
         self
     }

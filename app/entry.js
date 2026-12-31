@@ -60,7 +60,8 @@ const nature = (entry) => {
   if (kind === 'profile') return `Profil Instagram @${entry.handle}`;
   if (kind === 'page') return joined('Page web', siteOf(entry), entry.author);
   if (kind !== 'reel') return author(entry);
-  return `${isVideo(entry) ? 'Reel' : 'Post'} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
+  const name = entry.platform === 'youtube' ? 'Vidéo' : isVideo(entry) ? 'Reel' : 'Post';
+  return `${name} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 
 // « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
@@ -85,6 +86,53 @@ const pictured = (pictures = [], withPaths) => {
   return [heading, ...(withPaths ? pictures.map(({ path }) => (/\s/.test(path) ? `@"${path}"` : `@${path}`)) : [])].join('\n');
 };
 
+export const FROM = { said: 'Dit ou en légende', written: "Écrit à l'écran" };
+
+/** Où voir un élément dans la Source : un instant de la vidéo, ou une image du post. */
+export const placeOf = ({ artifact_id: id, time_secs: at }) => {
+  if (at !== undefined) return length(at) || '0:00';
+  const [, rank] = /^media-(\d+)$/.exec(id ?? '') ?? [];
+  return rank === undefined ? null : `Image ${Number(rank) + 1}`;
+};
+
+const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image décrite automatiquement : ${screen.shows})`}\n${screen.text.replace(/^/gm, '> ')}`;
+
+/** Le détail en Markdown, pour Claude. */
+const detailText = ({ detail }) => {
+  if (!detail) return null;
+  const line = (item) => {
+    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[item.origin]?.toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
+    return `- ${item.text} (${facts.filter(Boolean).join(' ; ')})`;
+  };
+  return [
+    ...detail.sections.map(({ title, items }) => `### ${title}\n${items.map(line).join('\n')}`),
+    detail.screens.length > 0 && `### Texte lu sur les images\nLecture automatique, parfois fausse : vérifie sur l'image les chiffres et les identifiants.\n\n${detail.screens.map(screenText).join('\n\n')}`,
+    detail.unspecified.length > 0 && `### Ce que la source ne précise pas\n${detail.unspecified.map((text) => `- ${text}`).join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+};
+
+/** Les images que le détail cite, à joindre d'office pour Claude. */
+export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }) => items.map((item) => item.artifact_id)).filter(Boolean));
+
+/** Moins de mots par seconde que dans une vraie parole ou une chanson bien lue. */
+const SLOWEST_SPEECH = 1.5;
+
+const isGarbled = (transcript) => {
+  const letters = transcript.match(/\p{L}/gu) ?? [];
+  return letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
+};
+
+/** Pourquoi la transcription n'est que du bruit : un titre et une explication, ou `null`. */
+export const noise = ({ transcript, transcript_uncertain: isUncertain, voice, duration_secs: duration }) => {
+  if (!transcript) return null;
+  if (isUncertain && isGarbled(transcript)) return ['Transcription illisible', "Le son a donné des mots sans rapport : c'est souvent de la musique."];
+  if (voice === 'song') return ['Musique de fond', "Ce sont les paroles de la musique, pas celles de la vidéo."];
+  if (isUncertain && duration && transcript.trim().split(/\s+/).length / duration < SLOWEST_SPEECH) return ['Transcription douteuse', "Peu de mots, et mal lus : c'est souvent de la musique."];
+  return null;
+};
+
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -92,9 +140,10 @@ const describe = (entry, withPaths) => {
     ['Pourquoi je le garde', entry.note],
     ['Résumé', entry.summary],
     [names.points, entry.points.map((point) => `- ${point}`).join('\n')],
+    ['En détail', detailText(entry)],
     [names.visual, entry.visual],
     ['Outils cités', entry.tools],
-    [transcriptTitle(entry), entry.transcript],
+    [transcriptTitle(entry), noise(entry) ? null : entry.transcript],
     [names.caption, entry.caption],
     ['Derniers posts', entry.posts?.map((post) => `- ${joined(postName(post)?.slice(0, 120), post.url)}`).join('\n')],
     ['Texte', entry.text],
