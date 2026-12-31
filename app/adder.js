@@ -26,8 +26,9 @@ const CAPTURE_FAILURES = {
 };
 // Le PC envoie déjà une phrase en français quand il connaît la cause.
 const failureText = ({ error }) => {
-  const message = error?.message ?? '';
-  if (/^(Ce|Ces|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
+  // Entre parenthèses, l'erreur de l'outil sert au diagnostic.
+  const message = (error?.message ?? '').replace(/ \(ERROR:.*\)$/s, '');
+  if (/^(YouTube|Sur YouTube,|Ce|Ces|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
   if (CAPTURE_FAILURES[error?.code]) return CAPTURE_FAILURES[error.code];
   if (/private|login|not available|unavailable|empty media response|404/i.test(message)) return 'Post privé ou supprimé.';
   if (/derive|remote model|description/i.test(`${error?.code ?? ''} ${message}`)) return "La description n'a pas abouti.";
@@ -57,7 +58,7 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
     autocomplete: 'off',
     autocapitalize: 'off',
     spellcheck: 'false',
-    placeholder: isPhone ? 'Colle un lien' : 'Colle un lien : reel, article, page web',
+    placeholder: isPhone ? 'Colle un lien' : 'Colle un lien : reel, YouTube, page web',
     'aria-label': 'Ajouter un lien',
     value: draft,
   });

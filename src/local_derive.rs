@@ -349,6 +349,7 @@ pub fn is_capture_metadata(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| {
         // Le texte d'une page est dans son Extraction Markdown.
         id.starts_with("proof-instagram-")
+            || id == "proof-youtube-metadata"
             || matches!(id, "proof-dom" | "discoveries" | "provenance")
     })
 }

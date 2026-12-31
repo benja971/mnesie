@@ -11,6 +11,7 @@ use super::{
     Acquisition, AcquisitionResult, Capability, Extraction, Job, Locator, Manifest,
     PreparedCapture, Proof, Provider, ProviderDependency, RemoteMediaProvenance, RemoteProvenance,
     SourceIdentity, instagram_profile, now_secs, read_job, sha256_bytes, sha256_file,
+    youtube_capture,
 };
 use crate::resource::ResourceBudget;
 
@@ -18,9 +19,13 @@ use crate::resource::ResourceBudget;
 pub(super) enum SocialPlatform {
     Instagram,
     LinkedIn,
+    YouTube,
 }
 
 pub(super) fn classify_url(url: &str) -> Option<SocialPlatform> {
+    if youtube_capture::video_id(url).is_some() {
+        return Some(SocialPlatform::YouTube);
+    }
     match Url::parse(url)
         .ok()?
         .host_str()?
@@ -41,7 +46,9 @@ pub(super) struct SocialAcquisition<'a> {
 
 impl Acquisition for SocialAcquisition<'_> {
     fn source_hash(&self, _: &Path) -> Result<AcquisitionResult<String>> {
-        Ok(AcquisitionResult::Ready(sha256_bytes(self.url.as_bytes())))
+        let url = youtube_capture::video_id(self.url).map(|id| youtube_capture::watch_url(&id));
+        let url = url.as_deref().unwrap_or(self.url);
+        Ok(AcquisitionResult::Ready(sha256_bytes(url.as_bytes())))
     }
     #[allow(clippy::too_many_lines)]
     fn acquire(
@@ -49,6 +56,9 @@ impl Acquisition for SocialAcquisition<'_> {
         capture: &super::publication::StagedCapture,
         source_hash: &str,
     ) -> Result<AcquisitionResult<PreparedCapture>> {
+        if let Some(id) = youtube_capture::video_id(self.url) {
+            return youtube_capture::acquire(self.job, &id, capture, source_hash);
+        }
         if self.platform == SocialPlatform::LinkedIn {
             return acquire_linkedin(self.job, self.url, capture, source_hash);
         }

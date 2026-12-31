@@ -321,6 +321,34 @@ done
 printf '{"id":"video-1","webpage_url":"https://www.instagram.com/reel/video-1/","uploader":"alice","channel":"alice_handle","upload_date":"20260914","description":"Caption Instagram video","formats":[{"url":"https://93.184.216.34/video.mp4","vcodec":"avc1"}]}'
 "#;
 
+/// Écrit ce que `yt-dlp` écrit pour chaque appel : métadonnées, sous-titres ou vidéo.
+const FAKE_YOUTUBE_YT_DLP: &str = r#"#!/bin/sh
+set -eu
+out=""
+previous=""
+mode=info
+for arg in "$@"; do
+  case "$arg" in
+    --version) printf '2026.08.19\n'; exit 0 ;;
+    --write-auto-subs) mode=speech ;;
+    --write-subs) echo 'ERROR: HTTP Error 404' >&2; exit 1 ;;
+    --merge-output-format) mode=video ;;
+  esac
+  [ "$previous" != "-o" ] || out="$arg"
+  previous="$arg"
+done
+case "$mode" in
+  info) printf '%s' '{"id":"7gT8VyDOW-I","title":"Le RAG en 2027","channel":"Jonas","uploader_id":"@jonas","upload_date":"20261229","duration":20,"language":"fr","description":"Mes liens","chapters":[{"title":"Debut","start_time":0}],"subtitles":{"fr":[]},"automatic_captions":{"en-orig":[],"fr-orig":[]},"formats":[{"url":"https://example.com/?ip=203.0.113.7"}]}' > "$out.info.json" ;;
+  speech) [ ! -e "${0%/*}/no-subtitles" ] || { echo 'ERROR: HTTP Error 429' >&2; exit 1; }
+    printf '%s' '{"events":[{"tStartMs":65000,"segs":[{"utf8":"sous-titres de la chaine"}]}]}' > "$out.fr-orig.json3" ;;
+  video) case " $* " in
+      *" --check-formats "*) ;;
+      *) echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1 ;;
+    esac
+    printf 'video' > "${out%.*}.mp4" ;;
+esac
+"#;
+
 const FAKE_INSTAGRAM_CAROUSEL_YT_DLP: &str = r#"#!/bin/sh
 set -eu
 for arg in "$@"; do
@@ -1925,6 +1953,82 @@ fn capture_instagram_video_transcribes_extracts_frames_and_indexes_text() {
     )
     .expect("résultat de recherche JSON valide");
     assert_eq!(search["captures"][0]["capture_id"], capture_id);
+}
+
+fn capture_youtube_video(env: &TestEnv, link: &str) -> Value {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["capture", link, "--policy", "safe-web@1"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job JSON valide");
+    let job_id = created["job"]["job_id"]
+        .as_str()
+        .expect("identifiant de Job");
+    let job = wait_for_agent_job(env, job_id);
+    assert_eq!(job["state"], "succeeded", "{job}");
+    inspect_agent_capture(env, job["capture_id"].as_str().expect("Capture"))
+}
+
+fn capture_text(env: &TestEnv, capture: &Value, artifact_id: &str) -> String {
+    let manifest = &capture["manifest"];
+    let path = manifest["extractions"]
+        .as_array()
+        .expect("extractions")
+        .iter()
+        .chain([&manifest["proof"]])
+        .find(|artifact| artifact["artifact_id"] == artifact_id)
+        .and_then(|artifact| artifact["path"].as_str())
+        .expect("artefact");
+    let id = manifest["capture_id"].as_str().expect("identifiant");
+    fs::read_to_string(env.xdg_data.join("mnesie/v2/captures").join(id).join(path))
+        .expect("texte de la Capture")
+}
+
+#[test]
+fn a_youtube_video_keeps_the_subtitles_of_its_own_language() {
+    let env = TestEnv::new("youtube-video");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_YOUTUBE_YT_DLP);
+    env.install_binary("parakeet-cli", FAKE_PARAKEET_CLI_FAILURE);
+    let capture = capture_youtube_video(&env, "https://youtu.be/7gT8VyDOW-I?si=abc");
+    let remote = &capture["manifest"]["remote_provenance"];
+    assert_eq!(remote["platform"], "youtube");
+    assert_eq!(remote["post_id"], "7gT8VyDOW-I");
+    assert_eq!(
+        remote["canonical_url"],
+        "https://www.youtube.com/watch?v=7gT8VyDOW-I"
+    );
+    assert_eq!(
+        capture_text(&env, &capture, "extraction-media-0-transcription"),
+        "[1:05] sous-titres de la chaine"
+    );
+    assert_eq!(
+        capture_text(&env, &capture, "extraction-caption"),
+        "Le RAG en 2027\n\nChapitres :\n0:00 Debut\n\nMes liens"
+    );
+    let metadata = capture_text(&env, &capture, "proof-youtube-metadata");
+    assert!(!metadata.contains("203.0.113.7"), "{metadata}");
+    // Un autre lien vers la même vidéo ne la télécharge pas de nouveau.
+    let again = capture_youtube_video(&env, "https://www.youtube.com/watch?v=7gT8VyDOW-I&t=9");
+    assert_eq!(
+        again["manifest"]["capture_id"],
+        capture["manifest"]["capture_id"]
+    );
+}
+
+#[test]
+fn a_youtube_video_whose_subtitles_fail_is_transcribed_on_this_pc() {
+    let env = TestEnv::new("youtube-no-subtitles");
+    env.write_config(&env.work_dir.join("unused"));
+    env.install_binary("yt-dlp", FAKE_YOUTUBE_YT_DLP);
+    env.install_binary("no-subtitles", "");
+    let capture = capture_youtube_video(&env, "https://youtu.be/7gT8VyDOW-I");
+    let transcription = capture_text(&env, &capture, "extraction-media-0-transcription");
+    assert_eq!(transcription.trim(), "faux contenu transcrit");
 }
 
 #[test]

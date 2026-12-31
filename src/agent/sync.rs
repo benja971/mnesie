@@ -297,7 +297,7 @@ impl Failure {
     fn from_error(error: &StructuredError) -> Self {
         match error.code.as_str() {
             "web_private_target_refused" => Self::last(entries::PRIVATE_ADDRESS),
-            "instagram_profile_private" => Self::last(&error.message),
+            "instagram_profile_private" | "youtube_video_refused" => Self::last(&error.message),
             "web_not_a_page" => Self::last("Cette adresse mène à un fichier, pas à une page web."),
             "web_dns_resolution_failed" => Self::temporary("Le site est introuvable."),
             "web_navigation_failed" => {
