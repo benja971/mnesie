@@ -92,6 +92,8 @@ let
       echo
       echo "Firefox est la version modifiée par Playwright, sous licence MPL 2.0 :"
       echo "https://github.com/microsoft/playwright"
+      echo "yt-dlp et yt-dlp-ejs sont plus récents que dans nixpkgs :"
+      echo "https://github.com/yt-dlp"
       echo "FFmpeg est compilé sous licence GPL 3 ou ultérieure."
       echo "Le Modèle de transcription, téléchargé à part, est Parakeet TDT 0.6B v3 de NVIDIA, sous"
       echo "licence CC-BY-4.0, converti par ggml-org :"
