@@ -225,7 +225,15 @@ fn has_values_to_copy(source: &str) -> bool {
             values.extend([*width, *height]);
         }
     }
-    values.len() >= MIN_COPIED_VALUES
+    // Le signe « × » se perd à la lecture : « 575 405 » est une taille.
+    let is_side =
+        |word: &str| (2..=4).contains(&word.len()) && is_number(word) && !word.starts_with('0');
+    let sizes = source
+        .split_whitespace()
+        .zip(source.split_whitespace().skip(1))
+        .filter(|(width, height)| is_side(width) && is_side(height))
+        .collect::<HashSet<_>>();
+    values.len() >= MIN_COPIED_VALUES || sizes.len() >= MIN_COPIED_VALUES
 }
 
 fn is_number(word: &str) -> bool {
@@ -550,6 +558,12 @@ mod tests {
             "Fond #0F172A, texte #F8FAFC et bouton #3b82f6."
         ));
         assert!(has_values_to_copy("Marge 24px, écart 8 px, rayon : 12px"));
+        assert!(has_values_to_copy(
+            "Page header 1191 98 575 405 Sidebar 248 1066"
+        ));
+        assert!(!has_values_to_copy(
+            "En 2025, 12,50 € puis 10 000 abonnés le 24 12"
+        ));
         assert!(has_values_to_copy("Radius 8 | 575 × 405"));
         assert!(has_values_to_copy("Padding 24, radius 8, 16 gap"));
         assert!(!has_values_to_copy(
