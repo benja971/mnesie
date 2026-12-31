@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import { isDoubtful } from '../entry.js';
+import { noise } from '../entry.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
@@ -565,10 +565,14 @@ test('le PC : choisir les images que Claude reçoit avec la fiche', async () => 
   await context.close();
 });
 
-test('seules des paroles mal lues et presque sans mots sont douteuses', () => {
-  const heard = (words, uncertain = true) => isDoubtful({ transcript: 'mot '.repeat(words), transcript_uncertain: uncertain, duration_secs: 20 });
-  assert.deepEqual([heard(12), heard(40), heard(12, false)], [true, false, false]);
-  assert.equal(isDoubtful({ transcript: null, transcript_uncertain: false, duration_secs: null }), false);
+test('la musique de fond et les paroles mal lues ne passent pas pour la voix', () => {
+  const heard = (words, more) => noise({ transcript: 'mot '.repeat(words), transcript_uncertain: false, duration_secs: 20, ...more })?.[0];
+  assert.equal(heard(40, { voice: 'song' }), 'Musique de fond');
+  assert.equal(heard(40, { voice: 'speech' }), undefined);
+  assert.equal(heard(12, { transcript_uncertain: true }), 'Transcription douteuse');
+  assert.equal(heard(40, { transcript_uncertain: true }), undefined);
+  assert.equal(heard(12), undefined);
+  assert.equal(noise({ transcript: null, voice: 'song' }), null);
 });
 
 test('le PC : la partie détaillée se lit, se copie et se demande', async () => {

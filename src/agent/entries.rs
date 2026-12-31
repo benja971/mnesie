@@ -73,6 +73,9 @@ pub(super) struct Entry {
     transcript: Option<String>,
     /// Des passages de `transcript` sont mal lus.
     transcript_uncertain: bool,
+    /// Ce que le modèle a entendu dans `transcript` : `speech`, `song` ou `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
     /// Texte lu dans une page web ou un fichier, coupé à `MAX_TEXT_CHARS`.
     text: Option<String>,
     duration_secs: Option<f64>,
@@ -466,6 +469,7 @@ fn entry(
         visual,
         caption,
         transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        voice: newest.and_then(|card| card.voice.clone()),
         transcript_uncertain: manifest
             .extractions
             .iter()

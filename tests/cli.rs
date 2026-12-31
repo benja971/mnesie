@@ -4309,6 +4309,7 @@ fn remote_response_of(finish_reason: &str, nature: &str) -> String {
         "termes_fr": ["librairie de graphiques"],
         "termes_en": ["react chart library"],
         "type": nature,
+        "voix": "musique",
     });
     model_answer(finish_reason, &description)
 }
@@ -4432,6 +4433,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
         "Bibliothèque de graphiques Nivo"
     );
     assert_eq!(card["knowledge_core"]["theme"], "Dashboard");
+    assert_eq!(card["knowledge_core"]["voice"], "song");
     let responses = call_mcp(
         &env,
         &[

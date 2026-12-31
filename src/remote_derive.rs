@@ -32,6 +32,12 @@ pub const MAX_TOKENS: u32 = 2_500;
 /// natures ont une partie détaillée.
 const NATURES: [&str; 5] = [KEEPSAKE, "conseils", "tutoriel", "catalogue", "explication"];
 pub const KEEPSAKE: &str = "souvenir";
+/// Ce que dit la transcription : la musique de fond d'une vidéo donne aussi des paroles.
+const VOICES: [(&str, &str); 3] = [
+    ("parole", "speech"),
+    ("musique", "song"),
+    ("aucune", "none"),
+];
 /// Nature d'une Source que le modèle prend pour un souvenir malgré ses valeurs à recopier.
 const VALUES_NATURE: &str = "catalogue";
 const MIN_COPIED_VALUES: usize = 3;
@@ -79,7 +85,8 @@ Réponds en JSON :
 - outils : noms exacts des outils, bibliothèques, sites ou dépôts cités ou visibles. Jamais un concept, une loi, un sigle réglementaire, un prix ou un texte de bouton. Liste vide si aucun.
 - visuel : 3 à 6 phrases en français, seulement ce que les images montrent, même si la légende ou la voix parle d'autre chose. Note ce qu'une personne garde en mémoire : personne et vêtement, décor, objets, couleurs, formes et animation, schéma, annotations et mesures écrites sur l'image. Décris l'apparence de chaque dessin, mascotte ou logo illustré, pas seulement le nom du projet : visage, coiffure, objet, animal, forme. Ne mentionne jamais la couleur de peau, l'origine ni l'âge d'une personne. Pour une interface : type d'écran, disposition, composants visibles (tableau, liste, cartes, graphiques avec leur type, filtres, barre latérale), style (clair ou sombre, couleurs dominantes, densité) et ce qui la distingue. Chaîne vide sans image.
 - termes_fr et termes_en : 8 à 12 termes de recherche chacun, en français et en anglais : sujet, catégorie, type d'écran, composants et style visibles, apparence des dessins, objets et couleurs marquants des images, synonymes, et les mots qu'une personne tape pour retrouver cette Source.
-- type : « souvenir » : une idée, un exemple visuel, une annonce, une démonstration de produit ou une astuce que le résumé et les points disent déjà en entier. L'annonce d'un ou deux outils est un « souvenir », même avec des chiffres. Une Source qui montre des codes couleur, des cotes, des réglages ou des commandes à recopier n'en est jamais un. « conseils » : plusieurs règles à appliquer, souvent chiffrées. « tutoriel » : des étapes à refaire. « catalogue » : au moins trois outils ou ressources, chacun avec son usage. « explication » : un raisonnement ou une architecture en plusieurs parties, trop riche pour 8 points. En cas de doute, ne choisis pas « souvenir » : un détail en trop gêne moins qu'une information perdue.";
+- type : « souvenir » : une idée, un exemple visuel, une annonce, une démonstration de produit ou une astuce que le résumé et les points disent déjà en entier. L'annonce d'un ou deux outils est un « souvenir », même avec des chiffres. Une Source qui montre des codes couleur, des cotes, des réglages ou des commandes à recopier n'en est jamais un. « conseils » : plusieurs règles à appliquer, souvent chiffrées. « tutoriel » : des étapes à refaire. « catalogue » : au moins trois outils ou ressources, chacun avec son usage. « explication » : un raisonnement ou une architecture en plusieurs parties, trop riche pour 8 points. En cas de doute, ne choisis pas « souvenir » : un détail en trop gêne moins qu'une information perdue.
+- voix : « musique » : la transcription ne contient que les paroles d'une chanson ou des mots sans rapport avec la Source. « parole » : une personne parle, explique ou raconte, même avec de la musique derrière. « aucune » : pas de transcription. En cas de doute : « parole ».";
 
 #[derive(Deserialize)]
 struct Description {
@@ -94,6 +101,8 @@ struct Description {
     /// Après les autres champs : le modèle les écrit dans l'ordre alphabétique.
     #[serde(rename = "type")]
     nature: String,
+    #[serde(default)]
+    voix: String,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +178,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                 "title": description.titre.trim(),
                 "theme": description.theme,
                 "nature": description.nature,
+                "voice": VOICES.iter().find(|(name, _)| *name == description.voix).map(|(_, voice)| voice),
             },
         }),
         &json!({
@@ -302,12 +312,13 @@ fn describe(
             "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type"],
+                "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type", "voix"],
                 "properties": {
                     "titre": text, "theme": {"type": "string", "enum": THEMES},
                     "resume": text, "points_cles": list(12), "outils": list(MAX_TOOLS),
                     "visuel": text, "termes_fr": list(14), "termes_en": list(14),
                     "type": {"type": "string", "enum": NATURES},
+                    "voix": {"type": "string", "enum": VOICES.map(|(name, _)| name)},
                 },
             },
         }},
