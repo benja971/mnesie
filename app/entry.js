@@ -11,6 +11,7 @@ export const ORIGINS = {
   point: 'À retenir',
   tools: 'Outils cités',
   visual: "Vu à l'écran",
+  detail: 'En détail',
   screen: "Texte à l'écran",
   caption: 'Légende',
   transcript: 'Dit dans la vidéo',

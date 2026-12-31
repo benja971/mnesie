@@ -63,7 +63,7 @@ after(() => {
 });
 
 test('la recherche classe et explique comme `mnesie knowledge search`', async () => {
-  const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets', 'studio nord', 'zanzibar', 'violette zzz yyy xxx www'];
+  const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets', 'studio nord', 'zanzibar', 'espacements', 'écart tuiles 12px', 'œil commencer', 'violette zzz yyy xxx www'];
   const queries = [...known, ...Array.from({ length: 80 }, (_, rank) => [...Array.from({ length: 1 + Math.floor(draw() * 5) }, pick), ...(rank % 4 ? [] : ['zzz', 'yyy', 'xxx'])].join(' '))];
   const answers = new Map();
   const waiting = queries.values();

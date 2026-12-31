@@ -69,7 +69,7 @@ pub(super) fn restore(entry_id: &str) -> Result<()> {
     }
 }
 
-fn refresh_index() {
+pub(super) fn refresh_index() {
     if let Err(error) = rebuild_knowledge_index() {
         record_knowledge_degradation(&error);
     }

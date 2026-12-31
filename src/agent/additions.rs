@@ -81,9 +81,13 @@ impl Additions {
     }
 
     pub(super) fn of(&self, manifest: &Manifest) -> Option<&Addition> {
+        self.at(&entry_id(manifest), &manifest.source.locator)
+    }
+
+    pub(super) fn at(&self, entry_id: &str, locator: &str) -> Option<&Addition> {
         self.0
-            .get(&entry_id(manifest))
-            .or_else(|| self.0.get(&link_key(&manifest.source.locator)))
+            .get(entry_id)
+            .or_else(|| self.0.get(&link_key(locator)))
     }
 }
 
@@ -149,6 +153,13 @@ pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
     let key = link_entry_id(&url);
     if let Some(known) = known(&key, Some(&url))? {
         return Ok(known);
+    }
+    // La même Source sous une autre adresse.
+    if let Some(facts) = entries::saved_post(&url)? {
+        return Ok(Saved {
+            state: SavedState::AlreadySaved,
+            capture_id: Some(facts.capture_id),
+        });
     }
     let is_active = sends::list()?.iter().any(|send| {
         send.source == url && !matches!(send.state, SendState::Done | SendState::Failed)
@@ -282,8 +293,10 @@ pub(super) fn claim_file(path: &str) -> Result<()> {
 
 fn claim(key: &str) -> Result<()> {
     match unmark(key) {
-        Err(error) if !is_not_found(&error) => return Err(error),
-        _ => {}
+        // L'Index garde le titre et le thème que l'Ajout donnait.
+        Ok(()) => removals::refresh_index(),
+        Err(error) if is_not_found(&error) => {}
+        Err(error) => return Err(error),
     }
     removals::restore(key)
 }

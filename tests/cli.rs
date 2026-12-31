@@ -6586,6 +6586,212 @@ fn mcp_reads_the_latest_described_record_of_a_recaptured_post() {
     assert_eq!(record["account_handle"], "alice_handle");
 }
 
+#[test]
+fn mcp_says_whether_a_link_is_already_saved() {
+    let env = TestEnv::new("mcp-link");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    env.install_binary("mnesie-page-renderer", "#!/bin/sh\nexit 99\n");
+    env.install_binary("yt-dlp", FAKE_INSTAGRAM_YT_DLP);
+    let capture_id = create_instagram_photo_capture(&env, "https://www.instagram.com/p/post-1/");
+    let ask = |query: &str| ("search", json!({"query": query}));
+    let link = "regarde https://instagram.com/reel/post-1/?igsh=abc";
+
+    // Sans Fiche, donc sans Index, le post est déjà gardé.
+    let early = &call_mcp(&env, &[ask(link)])[1]["structuredContent"];
+    assert_eq!(early["saved"], true, "{early}");
+    assert_eq!(early["results"][0]["capture_id"], *capture_id);
+
+    let capture = inspect_agent_capture(&env, &capture_id);
+    let reference = artifact_reference(&capture_id, &capture, "extraction-caption");
+    publish_knowledge_card_from_reference(
+        &env,
+        &capture_id,
+        &reference,
+        &[knowledge_statement(
+            "s1",
+            "observation",
+            "Une règle.",
+            &reference,
+        )],
+    );
+    let responses = call_mcp(
+        &env,
+        &[
+            ask(link),
+            ask("instagram.com/alice/p/post-1"),
+            ask("post-1"),
+            ask("https://www.instagram.com/p/another/"),
+            ask("https://example.org/article"),
+            ask("https://www.instagram.com/explore/tags/design/"),
+            ask("règle"),
+            ask("m.instagram.com/p/post-1/"),
+            ask("Instagram.com/p/post-1/"),
+            ask("DGh3xYzAb-9"),
+        ],
+    );
+    let found = |position: usize| &responses[position]["structuredContent"];
+    for position in 1..=3 {
+        assert_eq!(found(position)["saved"], true, "{}", found(position));
+        assert_eq!(found(position)["total"], 1);
+        assert_eq!(found(position)["results"][0]["capture_id"], *capture_id);
+    }
+    for position in 4..=5 {
+        assert_eq!(found(position)["saved"], false, "{}", found(position));
+        assert_eq!(found(position)["results"], json!([]));
+    }
+    assert_eq!(responses[6]["isError"], true, "{}", responses[6]);
+    assert!(found(7).get("saved").is_none());
+    assert_eq!(found(8)["saved"], true, "{}", found(8));
+    assert_eq!(found(9)["saved"], true, "{}", found(9));
+    assert_eq!(found(10)["saved"], false, "{}", found(10));
+}
+
+#[test]
+fn mcp_lists_and_filters_what_was_saved() {
+    let env = detailed_env("mcp-filters", "conseils");
+    let finished = run_described_batch(&env, REEL, "safe-web@1");
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let serve = RunningServe::start(&env);
+    assert_eq!(settled_details(&serve), json!([]));
+    let text_id = create_text_capture_with_content(&env, "notes.txt", "Une note seule.");
+    let capture = inspect_agent_capture(&env, &text_id);
+    let reference = artifact_reference(&text_id, &capture, "proof-source");
+    publish_knowledge_card(
+        &env,
+        &text_id,
+        &[knowledge_statement(
+            "s1",
+            "observation",
+            "Une note seule.",
+            &reference,
+        )],
+    );
+    let entries = serve.request("/api/library", &[])["entries"].clone();
+    let post = entries
+        .as_array()
+        .expect("Entrées")
+        .iter()
+        .find(|entry| entry["kind"] == "reel")
+        .expect("post");
+    let tool = post["tools"].as_str().expect("outils");
+    let handle = post["handle"].as_str().expect("compte");
+
+    let responses = call_mcp(
+        &env,
+        &[
+            ("search", json!({"limit": 50})),
+            ("search", json!({"tool": tool.split(", ").next()})),
+            (
+                "search",
+                json!({"account": format!("@{}", handle.to_uppercase())}),
+            ),
+            ("search", json!({"theme": post["theme"], "account": handle})),
+            (
+                "search",
+                json!({"added_since": "2020-01-01", "added_until": "2020-12-31"}),
+            ),
+            ("search", json!({"added_since": "2020-01-01", "limit": 1})),
+            ("search", json!({"query": "seule", "account": handle})),
+            ("search", json!({"query": "laisser entre cartes 24px"})),
+            ("search", json!({"theme": "Cuisine"})),
+            ("search", json!({"added_since": "lundi"})),
+            ("search", json!({"limit": 51})),
+        ],
+    );
+    let found = |position: usize| &responses[position]["structuredContent"];
+    assert_eq!(found(1)["total"], 2, "{}", found(1));
+    assert!(found(1)["results"][0].get("why").is_none());
+    for position in 2..=4 {
+        assert_eq!(found(position)["total"], 1, "{}", found(position));
+        let result = &found(position)["results"][0];
+        assert_eq!(result["capture_id"], post["capture_id"]);
+        assert_eq!(result["account_handle"], handle);
+        assert_eq!(result["tools"], tool);
+        assert_eq!(result["kind"], "summary");
+        assert_eq!(result["added_on"].as_str().expect("jour").len(), 10);
+    }
+    assert_eq!(found(5)["total"], 0);
+    assert_eq!(found(6)["next_offset"], 1);
+    assert_eq!(found(7)["total"], 0);
+    // La règle n'est écrite que dans la partie détaillée.
+    let rule = &found(8)["results"][0];
+    assert_eq!(rule["capture_id"], post["capture_id"], "{rule}");
+    assert_eq!(rule["kind"], "detail");
+    assert_eq!(
+        rule["text"],
+        "Espacer : Laisser 24 px entre les cartes. · 24px"
+    );
+    let error = |position: usize| {
+        assert_eq!(responses[position]["isError"], true);
+        responses[position]["content"][0]["text"]
+            .as_str()
+            .expect("erreur")
+    };
+    assert!(error(9).contains("Conseil SaaS"));
+    assert!(error(10).starts_with("invalid_request"));
+    assert!(error(11).starts_with("invalid_pagination"));
+}
+
+#[test]
+fn mcp_leaves_out_of_a_described_record_the_texts_it_can_read() {
+    let env = detailed_env("mcp-copies", "souvenir");
+    run_described_batch(&env, REEL, "safe-web@1");
+    let serve = RunningServe::start(&env);
+    let post = serve.request("/api/library", &[])["entries"][0].clone();
+    let record = &call_mcp(
+        &env,
+        &[("get_record", json!({"capture_id": post["capture_id"]}))],
+    )[1]["structuredContent"];
+    let statements = record["statements"].as_array().expect("Énoncés");
+    assert!(
+        statements
+            .iter()
+            .any(|one| one["id"] == "description-resume")
+    );
+    let caption = post["caption"].as_str().expect("légende");
+    assert!(
+        statements
+            .iter()
+            .all(|one| !one["text"].as_str().expect("texte").contains(caption)),
+        "{statements:?}"
+    );
+    assert!(
+        record["texts"]
+            .as_array()
+            .expect("textes")
+            .iter()
+            .any(|text| text["artifact_id"] == "extraction-caption")
+    );
+}
+
+#[test]
+fn an_index_from_a_previous_version_is_rebuilt_by_the_first_search() {
+    let env = TestEnv::new("knowledge-index-upgrade");
+    let capture_id = create_text_capture(&env);
+    let capture = inspect_agent_capture(&env, &capture_id);
+    let reference = artifact_reference(&capture_id, &capture, "proof-source");
+    publish_knowledge_card(
+        &env,
+        &capture_id,
+        &[knowledge_statement(
+            "s1",
+            "observation",
+            "Une aiguille.",
+            &reference,
+        )],
+    );
+    let metadata = env.xdg_data.join("mnesie/v2/knowledge-index/metadata.json");
+    fs::write(
+        &metadata,
+        br#"{"version":4,"analyzer":"knowledge_v2","snapshot":"previous"}"#,
+    )
+    .expect("Index d'une version précédente");
+
+    assert_eq!(search_knowledge(&env, "aiguille").len(), 1);
+    let rebuilt = fs::read_to_string(&metadata).expect("Index refait");
+    assert!(!rebuilt.contains("previous"), "{rebuilt}");
+}
+
 /// Faux `ffmpeg` pour les images : des vignettes grises à comparer, ou une image réduite.
 const FAKE_IMAGE_FFMPEG: &str = r#"#!/bin/sh
 set -eu
@@ -6674,6 +6880,7 @@ fn mcp_says_when_a_post_has_no_image() {
 #[test]
 fn mcp_reports_errors_to_the_model() {
     let env = TestEnv::new("mcp-errors");
+    create_text_capture(&env);
     let responses = call_mcp(
         &env,
         &[
@@ -8427,6 +8634,8 @@ fn an_invalid_note_or_link_is_refused_with_its_reason() {
         assert!(error_text(&response).contains(reason), "{response}");
     }
     assert!(library.entries().is_empty());
+    // Chercher avant la toute première note n'est pas une panne.
+    assert!(library.found("piège fish").is_empty());
     let longest = library.call("save_note", note(&"é".repeat(90), &"é".repeat(50_000)));
     assert_eq!(longest["structuredContent"]["state"], "saved", "{longest}");
 }
@@ -8454,12 +8663,19 @@ fn a_link_saved_by_an_assistant_becomes_the_users_when_they_share_it() {
     };
     wait(1);
     assert_eq!(entry()["added_by"], "test");
+    let by_link = || {
+        call_mcp(&env, &[("search", json!({"query": REEL}))]).remove(1)["structuredContent"]
+            ["results"][0]["added_by"]
+            .clone()
+    };
+    assert_eq!(by_link(), "test");
     assert_eq!(save()["structuredContent"]["state"], "already_saved");
 
     let shared = serve.request("/api/sends", &["-d", &json!({"url": REEL}).to_string()]);
     assert_eq!(shared, Value::Null);
     wait(1);
     assert_eq!(entry().get("added_by"), None);
+    assert_eq!(by_link(), Value::Null);
 }
 
 #[test]
@@ -8573,8 +8789,8 @@ fn a_record_is_deleted_only_once_the_user_confirms() {
     let capture_id = library.note("Brouillon", text);
     for (action, reason) in [
         (None, "confirmation_unavailable"),
-        (Some("decline"), "refused_by_user"),
-        (Some("cancel"), "refused_by_user"),
+        (Some("decline"), "not_confirmed"),
+        (Some("cancel"), "not_confirmed"),
     ] {
         let refused = delete_with(&library.env, &capture_id, action);
         assert!(error_text(&refused).contains(reason), "{refused}");
@@ -8643,7 +8859,7 @@ fn a_stateless_client_confirms_a_deletion_in_a_second_call() {
     let mistaken = call(json!({ format!("delete-{kept}"): accepted }));
     assert_eq!(mistaken["resultType"], "input_required", "{mistaken}");
     let declined = call(json!({ &key: {"action": "decline"} }));
-    assert!(error_text(&declined).contains("refused_by_user"));
+    assert!(error_text(&declined).contains("not_confirmed"));
     assert_eq!(library.entries().len(), 2);
 
     let deleted = call(json!({ &key: accepted }));

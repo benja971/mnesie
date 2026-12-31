@@ -20,3 +20,7 @@ Deux États observés d'un même post restent actifs et cherchables, comme le de
 Le titre et la note de la personne sont comparés comme un Énoncé. Un mot du titre ajoute ses propres points : sinon « tarifs », cité une fois dans une description, passe devant une Fiche dont le titre parle de tarification. Le nom du compte et le texte lu à l'écran ont un poids réduit : un compte se retrouve, sans que son nom passe devant un sujet. Une note modifiée reconstruit l'Index.
 
 Chaque Résultat porte ses raisons (`why`) : les mots trouvés, leur forme, leur origine et leurs points, puis les mots absents. Les points classent la Source ; ils ne sont pas recalculés pour l'affichage.
+
+Les règles de la partie détaillée sont comparées aussi, avec le poids réduit du texte lu à l'écran. Un mot présent seulement dans une règle retrouve sa Source, représentée par cette règle. Ce que la Source ne précise pas n'est pas comparé : ce serait la retrouver pour ce qu'elle ne dit pas.
+
+L'Index garde aussi ce qui présente et trie une Source : titre, thème, compte, outils, date d'ajout et Captures. Un Index d'une version précédente se refait à la première lecture, sans commande. Un Index d'une version suivante reste une erreur : une ancienne commande ne doit pas défaire le travail d'une nouvelle.
