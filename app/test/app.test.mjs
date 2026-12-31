@@ -934,6 +934,13 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.goto(`${relay.origin}/`);
     await page.locator('.row').first().waitFor();
     await page.waitForFunction(() => [...document.querySelectorAll('.row img')].slice(0, 3).every((image) => image.naturalWidth > 0));
+    // La partie détaillée se lit sur le téléphone, même hors ligne.
+    await page.goto(`${relay.origin}/#/reel/${entries.find((entry) => entry.detail).id}`);
+    const detail = page.locator('.detail .detailed').last();
+    await detail.getByText('gap: 12px').waitFor();
+    await detail.locator('summary').click();
+    await detail.getByText('312 | 4,8 % | 27 j').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
     await page.goto(`${relay.origin}/#/recherche`);
     await page.locator('#query').fill('courbe violette');
     assert.match(await page.locator('.result').first().innerText(), /une seule métrique/);

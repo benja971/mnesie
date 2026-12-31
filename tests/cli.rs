@@ -1125,7 +1125,7 @@ fn cli_reports_its_package_version() {
         .arg("--version")
         .assert()
         .success()
-        .stdout("mnesie 0.8.0\n")
+        .stdout("mnesie 0.9.0\n")
         .stderr(predicate::str::is_empty());
 }
 

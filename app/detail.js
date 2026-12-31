@@ -41,7 +41,7 @@ export const detailBlock = (source, entry, show) => {
           'details',
           { class: 'read' },
           h('summary', {}, icon('down', 12), `Texte lu sur ${plural(detail.screens.length, 'image')}`),
-          h('p', { class: 'from' }, "Lecture automatique, parfois fausse : l'image à côté fait foi."),
+          h('p', { class: 'from' }, `Lecture automatique, parfois fausse${source.shot ? " : l'image à côté fait foi" : ''}.`),
           h('ul', { class: 'rules' }, detail.screens.map((screen) => h('li', {}, h('div', {}, h('p', { class: 'from' }, placeOf(screen)), h('pre', {}, screen.text)), shot(entry, screen, picture(screen), show)))),
         ),
       detail.unspecified.length > 0 && [h('h4', {}, 'Ce que la source ne précise pas'), h('ul', {}, detail.unspecified.map((text) => h('li', {}, text)))],
