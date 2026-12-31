@@ -7809,12 +7809,26 @@ fn a_source_with_rules_gets_its_detail_after_its_card() {
     assert_eq!(detail["unspecified"], json!(["La largeur des cartes."]));
     assert_eq!(detail["capture_id"], capture_id);
 
-    let responses = call_mcp(&env, &[("get_record", json!({"capture_id": capture_id}))]);
+    let responses = call_mcp(
+        &env,
+        &[
+            ("get_record", json!({"capture_id": capture_id})),
+            (
+                "get_record",
+                json!({"capture_id": capture_id, "with_screens": true}),
+            ),
+        ],
+    );
     let record = &responses[1]["structuredContent"];
+    assert_eq!(record["detail"]["sections"], detail["sections"]);
+    assert_eq!(record["detail"]["screens"], json!([]));
+    assert_eq!(record["unread_screens"], 1);
+    let full = &responses[2]["structuredContent"];
     assert_eq!(
-        &record["detail"], detail,
+        &full["detail"], detail,
         "l'app et le MCP disent la même chose"
     );
+    assert!(full.get("unread_screens").is_none());
     assert_eq!(record["voice"], "song");
 
     let derivatives = env

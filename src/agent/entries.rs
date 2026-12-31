@@ -114,10 +114,21 @@ pub(super) struct EntryDetail {
     capture_id: String,
     #[schemars(description = "Rules or steps, written by a model from the texts and images.")]
     sections: Vec<EntryDetailSection>,
-    #[schemars(description = "What was read on each image. Exact values are most often here.")]
+    #[schemars(description = "What was read on each image, on request: see `unread_screens`.")]
     screens: Vec<EntryScreen>,
     #[schemars(description = "What the post does not say and one would need to apply it.")]
     unspecified: Vec<String>,
+}
+
+impl EntryDetail {
+    /// Retire le texte lu sur les images, long et répété d'une image à l'autre, et dit combien
+    /// il y en avait. Sans règle écrite, il est tout ce que le détail contient : il reste.
+    pub(super) fn leave_screens_out(&mut self) -> usize {
+        if self.sections.is_empty() {
+            return 0;
+        }
+        std::mem::take(&mut self.screens).len()
+    }
 }
 
 /// Le texte lu sur une image. La lecture est automatique : l'image reste à côté.
