@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
 
+use super::entries::EntryDetail;
 use super::key_images::{self, KeyImage};
 use super::{
     KnowledgeCard, KnowledgeCardRecord, KnowledgeReference, Manifest, RankedResult, ReadRequest,
@@ -75,6 +76,14 @@ pub(super) struct Record {
     pub note: Option<String>,
     /// What the record says about the post. Empty when the post was never described.
     pub statements: Vec<Statement>,
+    /// What it takes to apply the post without seeing it again. Absent for a mere keepsake, or
+    /// when it was never written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<EntryDetail>,
+    /// What the transcription holds: `speech`, `none`, or `song`, the lyrics of background music,
+    /// which say nothing about the post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
     /// Full texts of the post, to read with `read_text`.
     pub texts: Vec<TextEntry>,
     /// Other described captures of the same post, whose content differed.
@@ -201,8 +210,15 @@ pub(super) fn record(capture_id: &str) -> Result<Record> {
     let others = cards
         .map(|card| card.derivative.reference.capture_id)
         .filter(|id| seen.insert(id.clone()))
-        .collect();
+        .collect::<Vec<_>>();
+    // Une recapture plus récente n'a pas toujours sa propre partie détaillée.
+    let captures = std::iter::once(&latest_id)
+        .chain(&others)
+        .map(|id| manifest(id))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Record {
+        detail: entries::detail(&captures)?,
+        voice: latest.voice.clone(),
         note: entries::note(&identity)?,
         title: latest.title.clone(),
         theme: latest.theme.clone(),
@@ -253,6 +269,8 @@ fn describe(
         account_handle: from_remote(|remote| &remote.account_handle),
         published_at: from_remote(|remote| &remote.published_at),
         note: None,
+        detail: None,
+        voice: None,
         statements,
         texts,
         other_capture_ids,
