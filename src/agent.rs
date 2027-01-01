@@ -39,6 +39,7 @@ use crate::{audio, former_name, frames, transcribe};
 mod account;
 mod additions;
 mod admission;
+mod autostart;
 mod background;
 mod derive;
 mod descriptions;

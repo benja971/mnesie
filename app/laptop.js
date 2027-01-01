@@ -136,6 +136,11 @@ export const openLaptop = () => {
       await refresh();
       return invitation;
     },
+    /** Ouvre, ou non, la fenêtre à chaque ouverture de session. */
+    openWithSession: async (wanted) => {
+      await write('PUT', '/api/startup', { opens_with_session: wanted });
+      await refresh();
+    },
     revoke: async (name) => {
       await request(`/api/devices/${name}`, { method: 'DELETE' });
       await refresh();

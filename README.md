@@ -109,6 +109,9 @@ ln -s ~/.local/share/mnesie/desktop/share/icons/hicolor/scalable/apps/dev.niddam
 
 Un lien vers Instagram s'ouvre dans le navigateur par défaut.
 
+Pour ouvrir la fenêtre à chaque démarrage du PC, active « Ouvrir Mnésie au démarrage du PC » dans
+les Paramètres. Le bureau doit lire `~/.config/autostart`, ce que Sway seul ne fait pas.
+
 Dépose des PDF, du Markdown ou du texte n'importe où dans la fenêtre : ils rejoignent ta bibliothèque.
 
 Les flèches choisissent une fiche, puis une touche agit dessus :
