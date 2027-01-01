@@ -8,7 +8,7 @@ import { android } from './phone.js';
 
 const CLOSING = 110;
 const KNOWN = 'Déjà dans ta bibliothèque';
-const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long' });
+export const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long' });
 
 export const SEND_STATES = {
   waiting_network: ['En attente du réseau', 0.05],
@@ -37,6 +37,9 @@ const failureText = ({ error }) => {
 
 // « exemple.fr/page » est complété ; un texte sans adresse est refusé.
 const typedLink = (text) => (/\s/.test(text) ? null : /^https?:/i.test(text) ? webLink(text) : /^[\w-]+(\.[\w-]+)+([/?#]|$)/.test(text) ? webLink(`https://${text}`) : null);
+
+// Envoyé de nouveau : sa fiche est là, même avant la réponse du PC.
+const isKept = (send, entry) => send.state === 'known' || Boolean(send.known && entry && send.state !== 'failed');
 
 // Un dépôt de plusieurs fichiers ne fait qu'un job.
 const idOf = (send) => send.id ?? `${send.job_id}-${send.position}`;
@@ -114,10 +117,10 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
     const entry = tools.entryOf(send);
     const name = entry?.title ?? send.title ?? (send.url ?? '').replace(/^https?:\/\/(www\.)?/, '').replace(/[/?]*(\?.*)?$/, '');
     const isFailed = send.state === 'failed';
-    // Un fichier déposé deux fois mène à la fiche qu'il a déjà.
-    const isKnown = send.state === 'known';
+    // Ce qui est envoyé deux fois mène à la fiche qu'il a déjà.
+    const isKnown = isKept(send, entry);
     const isDone = isKnown || send.state === 'done';
-    const [label, share] = SEND_STATES[send.state] ?? [isKnown ? `Ajouté le ${day.format(entry.added_at * 1000)}` : 'Ajouté à ta bibliothèque', 1];
+    const [label, share] = isKnown ? [`Ajouté le ${day.format(entry.added_at * 1000)}`, 1] : (SEND_STATES[send.state] ?? ['Ajouté à ta bibliothèque', 1]);
     const content = [
       isDone && entry ? tools.thumbnail(entry) : h('span', { class: 'thumb missing' }, isFailed ? icon('cross') : isDone ? icon('check') : progress(share)),
       h('span', { class: 'grow' }, h('strong', { title: name }, name), h('span', { class: 'meta' }, isFailed ? failureText(send) : label)),
@@ -135,7 +138,7 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
   const draw = () => {
     const groups = Map.groupBy(tools.sends(), (send) => {
       if (SEND_STATES[send.state]) watched.add(idOf(send));
-      if (send.state === 'known') return KNOWN;
+      if (isKept(send, tools.entryOf(send)) && (send.state === 'known' || watched.has(idOf(send)))) return KNOWN;
       return send.state === 'failed' ? 'Pas ajoutés' : SEND_STATES[send.state] ? 'En cours' : watched.has(idOf(send)) ? 'Ajoutés' : null;
     });
     const names = ['En cours', 'Ajoutés', KNOWN, 'Pas ajoutés'].filter((name) => groups.has(name));

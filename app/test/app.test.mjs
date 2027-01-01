@@ -63,7 +63,7 @@ const openPage = async (context, url) => {
 };
 
 /** Une image à relire, seulement si `SHOTS` nomme un dossier. */
-const shot = async (page, name) => process.env.SHOTS && page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
+const shot = async (page, name) => process.env.SHOTS && (await page.waitForTimeout(800), page).screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
 
 test('une recapture sans média ni description garde la fiche décrite', async () => {
   const [reel] = REELS;
@@ -343,6 +343,16 @@ test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () =
   assert.deepEqual(page.problems, []);
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await page.getByText("Cette adresse n'est pas publique.").waitFor();
+  // Un reel déjà gardé mène à sa fiche, sans rien relancer.
+  const { entries: saved } = await (await fetch(`${PC}/api/library`)).json();
+  const kept = saved.find(({ url, posts }) => url.includes('instagram.com') && !posts);
+  await page.locator('#link').fill(`${kept.url}?igsh=encore`);
+  await page.keyboard.press('Enter');
+  const again = page.locator('.adding section', { hasText: 'Déjà dans ta bibliothèque' });
+  await again.getByText(/^Ajouté le \d+/).waitFor();
+  assert.equal(await again.locator('a.sent').getAttribute('href'), `#/reel/${kept.id}`);
+  assert.equal(await page.locator('#link').inputValue(), '');
+  await shot(page, 'pc-deja-garde');
   await page.locator('#link').fill('exemple.fr/brouillon');
   await page.keyboard.press('Escape');
   await page.locator('.adding').waitFor({ state: 'detached' });
@@ -1038,6 +1048,26 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await relay.send('phone-1', { type: 'share_status', share_id: share.id, state: 'done', record_id: entries[0].id, updated_at: date() });
     await page.locator('.adding a.sent', { hasText: 'une seule métrique' }).click();
     await page.locator('.card h2', { hasText: 'une seule métrique' }).waitFor();
+
+    // Un reel déjà gardé le dit tout de suite, avec sa note, qui se modifie sur place.
+    const again = entries.find((entry) => entry.url.includes('instagram.com') && !entry.posts);
+    await relay.send('phone-1', { type: 'record', record_id: again.id, updated_at: date(), record: { ...again, note: 'les couleurs' } });
+    await page.goto(`${relay.origin}/#/reel/${again.id}`);
+    await page.waitForFunction(() => document.querySelector('.detail textarea')?.value === 'les couleurs');
+    await shareFromAndroid(page, `${again.url}?igsh=encore`);
+    await page.getByRole('heading', { name: /^Déjà gardé le \d+/ }).waitFor();
+    assert.equal(await page.locator('.sheet a').getAttribute('href'), `#/reel/${again.id}`);
+    await shot(page, 'telephone-deja-garde');
+    assert.equal(await page.getByRole('textbox').inputValue(), 'les couleurs');
+    await page.getByRole('textbox').fill('les couleurs et la grille');
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    await page.waitForURL('**/#/bibliotheque');
+    const resent = await relay.next();
+    assert.equal(resent.type, 'share');
+    const completed = await relay.next();
+    assert.deepEqual([completed.type, completed.record_id, completed.share_id, completed.note, completed.theme], ['annotate', again.id, resent.id, 'les couleurs et la grille', undefined]);
+    await relay.send('phone-1', { type: 'share_status', share_id: resent.id, state: 'done', record_id: again.id, updated_at: date() });
+    await page.goto(`${relay.origin}/#/reel/${entries[0].id}`);
 
     // Messages effacés faute d'avoir été lus : le téléphone redemande tout, une seule fois.
     if (relay.expire) {

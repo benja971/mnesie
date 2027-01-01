@@ -127,9 +127,13 @@ export const openLaptop = () => {
       readAt = 0;
       await refresh();
     },
+    /** Rend l'identifiant de la fiche si ce lien est déjà gardé. */
     send: async (text) => {
-      await write('POST', '/api/sends', { url: text });
+      const { known_entry_id: known } = await (await write('POST', '/api/sends', { url: text })).json();
+      // Cette fiche a pu perdre sa signature, ou revenir d'un retrait.
+      if (known) readAt = 0;
       await refresh();
+      return known;
     },
     invite: async (relay) => {
       const invitation = await (await write('POST', '/api/devices', relay)).json();
