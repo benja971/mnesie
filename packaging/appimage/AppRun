@@ -12,7 +12,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 command=$HOME/.local/bin/mnesie
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$id.sync.desktop
+autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
 
 fail() {
   echo "mnesie : $1" >&2
@@ -108,7 +108,7 @@ install_app() {
 }
 
 uninstall_app() {
-  remove_files "$command" "$entry" "$icon" "$autostart"
+  remove_files "$command" "$entry" "$icon" "$autostart/$id.desktop" "$autostart/$id.sync.desktop"
   echo "Mnésie est désinstallée. Ta bibliothèque reste dans $data/mnesie."
 }
 

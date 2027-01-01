@@ -156,6 +156,16 @@ fi
 
 step "Fenêtre ouverte depuis le lanceur"
 open_window "$command"
+with_session=$HOME/.config/autostart/dev.niddam.mnesie.desktop
+open_with_session() {
+  curl -sf -X PUT http://localhost:8420/api/startup -H 'Origin: http://localhost:8420' \
+    --json "{\"opens_with_session\":$1}"
+}
+open_with_session true || fail "le démarrage avec la session ne s'active pas"
+grep -qx "Exec=\"$command\"" "$with_session" || fail "rien n'ouvrira la fenêtre avec la session"
+open_with_session false || fail "le démarrage avec la session ne se coupe pas"
+[[ ! -e $with_session ]] || fail "la fenêtre s'ouvrirait encore avec la session"
+open_with_session true
 close_window
 until_ok "l'AppImage est encore montée" not mounted .mount_scripto
 
@@ -242,6 +252,7 @@ until_ok "l'ancienne synchronisation tourne encore" updated
 
 step "Désinstallation"
 "$command" --uninstall
+[[ ! -e $with_session ]] || fail "la fenêtre s'ouvrirait avec la session"
 [[ ! -e $autostart ]] || fail "la synchronisation se relancerait à l'ouverture de session"
 until_ok "la synchronisation tourne encore" not syncing
 if [[ -e $command ]]; then fail "la commande est encore là"; fi

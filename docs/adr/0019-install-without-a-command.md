@@ -16,6 +16,8 @@ Sur un PC, ouvrir l'AppImage suffit. Aucune des commandes d'avant (`--install`, 
 
 **Synchronisation.** Relier un appareil lance `mnesie sync --background`, détaché de la fenêtre. Avec l'AppImage, une entrée dans `~/.config/autostart` le relance à l'ouverture de session. Il s'arrête avec le dernier appareil retiré ou à la désinstallation, et passe à la nouvelle version après une mise à jour.
 
+**Fenêtre.** Dans les Paramètres, « Ouvrir Mnésie au démarrage du PC » pose une seconde entrée dans `autostart`, qui ouvre la fenêtre. C'est un choix, éteint au départ. Il marche aussi avec Nix, où le service reste à la charge de l'utilisateur. Le fichier est la seule trace de ce choix : une entrée coupée depuis les réglages du bureau se voit aussi dans l'app. Il ne s'affiche pas si la fenêtre n'est pas installée.
+
 ## Considered Options
 
 - Embarquer le Modèle dans l'AppImage : rejeté, voir l'ADR 0014. Le fichier passerait à 1,2 Go, à reprendre à chaque mise à jour.
@@ -29,4 +31,4 @@ Autoriser le fichier à s'exécuter reste à faire à la main : Linux le demande
 
 Seules les publications sociales sont transcrites après coup, comme pour `capture reextract`. Une vidéo capturée depuis un fichier local avant l'arrivée du Modèle garde sa Fiche sans paroles.
 
-Fichiers posés sur le PC : `~/.local/bin/mnesie`, `~/.local/share/applications/dev.niddam.mnesie.desktop`, l'icône du même nom, et `~/.config/autostart/dev.niddam.mnesie.sync.desktop` dès qu'un téléphone est relié. `mnesie --uninstall` les retire.
+Fichiers posés sur le PC : `~/.local/bin/mnesie`, `~/.local/share/applications/dev.niddam.mnesie.desktop`, l'icône du même nom, et `~/.config/autostart/dev.niddam.mnesie.sync.desktop` dès qu'un téléphone est relié, et `~/.config/autostart/dev.niddam.mnesie.desktop` si la fenêtre s'ouvre avec la session. `mnesie --uninstall` les retire.
