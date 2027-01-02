@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::additions::{self, Saved};
-use super::entries::Change;
+use super::entries::{Change, Wording};
 use super::library::{self, Edited, Pictures, Record, SearchRequest, SearchResults, TextContent};
 use super::{agent_error, structured_error};
 use crate::remote_derive::THEMES;
@@ -354,6 +354,7 @@ impl KnowledgeServer {
             title: parameters.title.as_deref(),
             theme: parameters.theme.as_deref(),
             note: parameters.note.as_deref(),
+            wording: Wording::Written,
         };
         answer(library::edit(
             &parameters.capture_id,

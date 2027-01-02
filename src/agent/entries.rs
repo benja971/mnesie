@@ -93,6 +93,8 @@ pub(super) struct Entry {
     media: Vec<Media>,
     has_thumbnail: bool,
     pub(super) note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dictation: Option<Dictation>,
     /// Les Énoncés comparés par la recherche, dans l'ordre de l'Index.
     statements: Vec<Statement>,
     search_terms: Vec<String>,
@@ -504,10 +506,73 @@ pub(super) enum Origin {
 struct Annotation {
     #[serde(flatten)]
     labels: Labels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dictation: Option<Dictation>,
     updated_at: u64,
     /// États d'avant chaque changement fait par un Agent, du plus ancien au plus récent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history: Vec<Version>,
+}
+
+/// Où en est une note dictée, que le modèle distant débarrasse de ses hésitations.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Dictation {
+    /// La note est encore telle que dictée.
+    Waiting,
+    /// La note est nettoyée. `original` garde ce que la personne a dit.
+    Tidied { original: String },
+}
+
+impl Dictation {
+    const fn original(&self) -> Option<&String> {
+        match self {
+            Self::Waiting => None,
+            Self::Tidied { original } => Some(original),
+        }
+    }
+}
+
+/// Comment une note a été écrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wording {
+    Written,
+    /// Dictée. La personne demande à la nettoyer, donc à l'envoyer au modèle distant.
+    Dictated,
+}
+
+impl Annotation {
+    fn set_note(&mut self, note: &str, wording: Wording) {
+        self.labels.note = chosen(note);
+        self.dictation = match (&self.labels.note, wording, self.dictation.take()) {
+            (Some(_), Wording::Dictated, _) => Some(Dictation::Waiting),
+            (Some(note), Wording::Written, Some(Dictation::Tidied { original }))
+                if *note != original =>
+            {
+                Some(Dictation::Tidied { original })
+            }
+            (None, _, _) | (Some(_), Wording::Written, _) => None,
+        };
+    }
+
+    /// `title` est celui de `change`, déjà validé.
+    fn apply(&mut self, title: Option<String>, change: &Change<'_>) {
+        if let Some(title) = title {
+            self.labels.title = chosen(&title);
+        }
+        if let Some(note) = change.note {
+            self.set_note(note, change.wording);
+        }
+        if let Some(theme) = change.theme {
+            self.labels.theme = chosen(theme);
+        }
+    }
+}
+
+/// Une valeur vide efface le choix.
+fn chosen(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 /// The title, theme and note that the user chose. An absent one was never chosen.
@@ -534,6 +599,7 @@ pub(super) struct Change<'a> {
     pub(super) title: Option<&'a str>,
     pub(super) theme: Option<&'a str>,
     pub(super) note: Option<&'a str>,
+    pub(super) wording: Wording,
 }
 
 pub(super) fn entries() -> Result<Vec<Entry>> {
@@ -604,6 +670,7 @@ fn entry(
         newest.and_then(|card| card.title.clone()),
         newest.and_then(|card| card.theme.clone()),
     )?;
+    let dictation = read_annotation(&id)?.dictation;
     let addition = additions.of(manifest);
     let remote = manifest.remote_provenance.as_ref();
     let described = |id: &str| statement_text(newest?, id);
@@ -712,6 +779,7 @@ fn entry(
         media: media(manifest),
         has_thumbnail: thumbnail_source(manifest).is_some(),
         note: labels.note,
+        dictation,
         statements: cards
             .iter()
             .flat_map(|card| &card.statements)
@@ -1422,33 +1490,125 @@ pub(super) fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
 }
 
 /// Enregistre la note et le thème choisis. Un champ absent garde sa valeur, un
-/// champ vide l'efface. Une note déjà plus longue que la limite se corrige sans s'allonger.
-pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
-    let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
-    let max_note = MAX_NOTE_CHARS.max(known.chars().count());
-    let change = Change {
-        title: None,
-        theme,
-        note,
-    };
-    change_annotation(entry_id, &change, max_note, History::Skip).map(drop)
+/// champ vide l'efface. Une note déjà plus longue que la limite se corrige sans s'allonger, et
+/// son texte d'origine peut toujours revenir.
+pub(super) fn annotate(entry_id: &str, change: &Change<'_>) -> Result<()> {
+    let known = read_annotation(entry_id)?;
+    let max_note = known
+        .labels
+        .note
+        .iter()
+        .chain(known.dictation.iter().filter_map(Dictation::original))
+        .map(|note| note.chars().count())
+        .fold(MAX_NOTE_CHARS, usize::max);
+    change_annotation(entry_id, change, max_note, History::Skip).map(drop)
 }
 
 /// Pose la note et le thème donnés avec un Envoi. Une note déjà là est gardée : la nouvelle la
-/// suit, même si les deux ensemble dépassent la limite.
-pub(super) fn annotate_send(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
-    validate_note(note, MAX_NOTE_CHARS)?;
-    let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
-    let note = note
-        .map(str::trim)
-        .filter(|note| !format!("\n{known}\n").contains(&format!("\n{note}\n")));
-    let joined = note.map(|note| format!("{known}\n{note}").trim().to_string());
-    let change = Change {
-        title: None,
-        theme,
-        note: joined.as_deref(),
+/// suit, même si les deux ensemble dépassent la limite. Elle prend la place de `replaced`, la
+/// version que ce même Envoi avait posée.
+pub(super) fn annotate_send(
+    entry_id: &str,
+    change: &Change<'_>,
+    replaced: Option<&str>,
+) -> Result<()> {
+    let Some(note) = change.note else {
+        return annotate(entry_id, change);
     };
-    change_annotation(entry_id, &change, usize::MAX, History::Skip).map(drop)
+    let title = validate_change(change)?;
+    let Annotation {
+        labels, dictation, ..
+    } = read_annotation(entry_id)?;
+    let shown = labels.note.unwrap_or_default();
+    let original = dictation.as_ref().and_then(Dictation::original);
+    if let (Wording::Written, None, Some(original)) = (change.wording, replaced, original) {
+        let longer = joined(original, None, note);
+        let change = Change {
+            note: Some(&joined(&shown, None, note)),
+            ..*change
+        };
+        return revise(entry_id, History::Skip, |annotation| {
+            annotation.apply(title, &change);
+            annotation.dictation = Some(Dictation::Tidied { original: longer });
+        })
+        .map(drop);
+    }
+    // `replaced` et ce qui reste à nettoyer se lisent dans le texte d'origine.
+    let whole = joined(original.map_or(&shown, |original| original), replaced, note);
+    let change = Change {
+        note: Some(&whole),
+        ..*change
+    };
+    revise(entry_id, History::Skip, |annotation| {
+        annotation.apply(title, &change);
+    })
+    .map(drop)
+}
+
+/// Ajoute une note à la suite d'une autre, sauf si elle y est déjà.
+fn joined(known: &str, replaced: Option<&str>, note: &str) -> String {
+    let kept = replaced
+        .and_then(|replaced| known.strip_suffix(replaced.trim()))
+        .filter(|kept| kept.is_empty() || kept.ends_with('\n'))
+        .unwrap_or(known)
+        .trim();
+    let note = note.trim();
+    if format!("\n{kept}\n").contains(&format!("\n{note}\n")) {
+        return kept.to_string();
+    }
+    format!("{kept}\n{note}").trim().to_string()
+}
+
+/// Les notes dictées qui attendent leur nettoyage, avec l'identifiant de leur Entrée.
+pub(super) fn waiting_dictations() -> Result<Vec<(String, String)>> {
+    let files = match fs::read_dir(annotations_dir()?) {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("listing Annotations"),
+    };
+    let mut waiting = Vec::new();
+    for file in files {
+        let path = file.context("reading Annotation directory entry")?.path();
+        let Some(entry_id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|id| validate_entry_id(id).is_ok())
+        else {
+            continue;
+        };
+        match read_annotation(entry_id) {
+            Ok(Annotation {
+                labels: Labels {
+                    note: Some(note), ..
+                },
+                dictation: Some(Dictation::Waiting),
+                ..
+            }) => waiting.push((entry_id.to_string(), note)),
+            Ok(_) => {}
+            Err(error) => eprintln!("annotation {entry_id} illisible : {error:#}"),
+        }
+    }
+    Ok(waiting)
+}
+
+/// Remplace une note dictée par sa version nettoyée, et garde l'originale. Sans version
+/// nettoyée, la note reste telle que dictée. Une note changée entre-temps n'est pas touchée.
+pub(super) fn tidy(entry_id: &str, dictated: &str, tidied: Option<String>) -> Result<()> {
+    revise(entry_id, History::Skip, |annotation| {
+        if annotation.dictation != Some(Dictation::Waiting)
+            || annotation.labels.note.as_deref() != Some(dictated)
+        {
+            return;
+        }
+        annotation.dictation = None;
+        if let Some(tidied) = tidied.filter(|tidied| tidied != dictated) {
+            annotation.labels.note = Some(tidied);
+            annotation.dictation = Some(Dictation::Tidied {
+                original: dictated.to_string(),
+            });
+        }
+    })
+    .map(drop)
 }
 
 /// Fait un changement que la personne a dicté à un Agent. L'état d'avant est gardé et rendu.
@@ -1469,23 +1629,17 @@ fn change_annotation(
     history: History,
 ) -> Result<Labels> {
     let title = validate(change, max_note)?;
-    let Change { theme, note, .. } = *change;
+    revise(entry_id, history, |annotation| {
+        annotation.apply(title, change);
+    })
+}
+
+/// Modifie une Annotation sur le disque. Rend l'état d'avant.
+fn revise(entry_id: &str, history: History, edit: impl FnOnce(&mut Annotation)) -> Result<Labels> {
     let path = annotation_path(entry_id)?;
     let mut annotation = read_annotation(entry_id)?;
-    let value = |value: &str| {
-        let value = value.trim();
-        (!value.is_empty()).then(|| value.to_string())
-    };
     let previous = annotation.labels.clone();
-    if let Some(title) = title {
-        annotation.labels.title = value(&title);
-    }
-    if let Some(note) = note {
-        annotation.labels.note = value(note);
-    }
-    if let Some(theme) = theme {
-        annotation.labels.theme = value(theme);
-    }
+    edit(&mut annotation);
     let is_changed = annotation.labels != previous;
     if matches!(history, History::Keep) && is_changed {
         annotation.history.push(Version {
@@ -1589,11 +1743,13 @@ pub(super) fn validate_entry_id(entry_id: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn annotations_dir() -> Result<PathBuf> {
+    Ok(repository_dir()?.join("annotations"))
+}
+
 fn annotation_path(entry_id: &str) -> Result<PathBuf> {
     validate_entry_id(entry_id)?;
-    Ok(repository_dir()?
-        .join("annotations")
-        .join(format!("{entry_id}.json")))
+    Ok(annotations_dir()?.join(format!("{entry_id}.json")))
 }
 
 #[cfg(test)]

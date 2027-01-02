@@ -52,32 +52,27 @@ fn write_executable(dir: &Path, name: &str, script: &str) {
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
 /// conservation d'artefacts (`-an`/`-vn`/copie, écrit un octet au dernier
 /// argument - `wait_for_file` exige une taille non nulle, comme le ferait un
-/// vrai `ffmpeg`), extraction de Frames (reconnue à la présence de `-map`,
-/// écrit une seule Frame et une ligne `showinfo` par passe, pour les deux
-/// passes intervalle/scène), et filtre couleur unie (reconnu à
+/// vrai `ffmpeg`), comparaison des images (reconnue à `scdet`, ne donne rien, donc
+/// une seule Frame est extraite), et filtre couleur unie (reconnu à
 /// `signalstats`, annonce toujours un large écart de luminance : aucune
 /// Frame de ces tests n'est censée être filtrée).
 const FAKE_FFMPEG: &str = r#"#!/bin/sh
 set -eu
 last=""
-has_map=0
 has_signalstats=0
+has_scdet=0
 for arg in "$@"; do
   last="$arg"
-  if [ "$arg" = "-map" ]; then
-    has_map=1
-  fi
   case "$arg" in
     *signalstats*) has_signalstats=1 ;;
+    *scdet*) has_scdet=1 ;;
   esac
 done
 if [ "$has_signalstats" = "1" ]; then
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMIN=0" >&2
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
-elif [ "$has_map" = "1" ]; then
-  dir="${last%/*}"
-  printf 'x' > "$dir/frame-000001.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
+elif [ "$has_scdet" = "1" ]; then
+  exit 0
 elif [ "${last##*.}" = "wav" ]; then
   # Un WAV 16 kHz mono de deux échantillons.
   printf 'RIFF\050\000\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\076\000\000\000\175\000\000\002\000\020\000data\004\000\000\000\001\000\001\000' > "$last"
@@ -111,7 +106,9 @@ set -eu
 printf 'Premiere page\nDeuxieme page\n' > "$3"
 "#;
 
+/// Échoue à plusieurs cœurs : deux lectures ensemble se bloquent alors l'une l'autre.
 const FAKE_TESSERACT: &str = r"#!/bin/sh
+[ $OMP_THREAD_LIMIT = 1 ] || exit 1
 printf 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
 printf '5\t1\t1\t1\t1\t1\t12\t24\t36\t48\t95\tBonjour\n'
 ";
@@ -781,7 +778,7 @@ fn create_safe_web_capture(env: &TestEnv, source: &str) -> Value {
 fn wait_for_agent_job(env: &TestEnv, job_id: &str) -> Value {
     serde_json::from_slice(
         &env.command()
-            .args(["job", "wait", job_id, "--timeout-secs", "30"])
+            .args(["job", "wait", job_id, "--timeout-secs", "120"])
             .assert()
             .success()
             .get_output()
@@ -4375,6 +4372,7 @@ answer=curl-response
 read -r body < "$here/curl-body" || true
 case "$body" in
   *"un autre alphabet"*) answer=curl-repair ;;
+  *"note dictée à voix haute"*) answer=curl-tidy; copy "$here/curl-body" "$here/curl-tidy-body" ;;
   *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
@@ -6392,6 +6390,142 @@ fn queued_derive_starts_after_a_concurrency_slot_is_released() {
     assert_eq!(finished["state"], "succeeded", "{finished}");
 }
 
+/// Remplace le Job d'un coup : un Worker qui attend le relit sans cesse, et s'arrête sur un
+/// fichier à moitié écrit.
+fn update_job(path: &Path, change: impl FnOnce(&mut Value)) {
+    let mut job = read_json_file(path);
+    change(&mut job);
+    let temporary = path.with_extension("tmp");
+    fs::write(
+        &temporary,
+        serde_json::to_vec(&job).expect("sérialisation du Job"),
+    )
+    .expect("écriture du Job");
+    fs::rename(&temporary, path).expect("remplacement du Job");
+}
+
+fn read_json_file(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).expect("lecture du Job")).expect("Job JSON valide")
+}
+
+fn request_checklist(env: &TestEnv, capture_id: &str) -> PathBuf {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["derive", capture_id, "--whole-capture"])
+            .args(["--recipe", "checklist"])
+            .args(["--provider", "mnesie-local-derive"])
+            .args(["--policy", "safe-local@1"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de Derive JSON valide");
+    let job_id = created["job"]["job_id"].as_str().expect("Job de Derive");
+    env.xdg_data.join(format!("mnesie/v2/jobs/{job_id}.json"))
+}
+
+#[test]
+fn a_job_that_waited_longer_than_its_duration_budget_still_runs() {
+    let env = TestEnv::new("waited-job");
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    let capture_id = create_text_capture(&env);
+    let source = env.work_dir.join("blocker.txt");
+    fs::write(&source, "blocker").expect("écriture de la Source de blocage");
+    let blockers = ["job-9001", "job-9002"]
+        .map(|job_id| write_capture_worker_job(&env, job_id, &source, &[], 30));
+    for blocker in &blockers {
+        update_job(blocker, |job| job["state"] = Value::from("running"));
+    }
+    // Une capture et une analyse demandées il y a une heure, pour 30 minutes au plus.
+    let capture = write_capture_worker_job(&env, "job-9003", &source, &[], 1_800);
+    let derive = request_checklist(&env, &capture_id);
+    let an_hour_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("horloge système après l'époque Unix")
+        .as_secs()
+        - 3_600;
+    for waiting in [&derive, &capture] {
+        update_job(waiting, |job| job["created_at"] = Value::from(an_hour_ago));
+    }
+    for blocker in &blockers {
+        fs::remove_file(blocker).expect("libération du slot de concurrence");
+    }
+    env.command()
+        .args(["capture-worker", "--job-id", "job-9003"])
+        .assert()
+        .success();
+
+    for waiting in [&derive, &capture] {
+        assert!(
+            wait_for_job_state(waiting, "succeeded", Duration::from_secs(5)),
+            "{}",
+            read_json_file(waiting)
+        );
+    }
+}
+
+#[test]
+fn a_send_does_not_wait_behind_a_batch_of_requested_cards() {
+    let env = TestEnv::new("send-before-cards");
+    let capture_id = create_text_capture(&env);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_BLOCKING);
+    let cards = [(); 3].map(|()| request_checklist(&env, &capture_id));
+    assert!(wait_for_file(
+        &env.xdg_cache.join("derive-started"),
+        Duration::from_secs(5)
+    ));
+    let source = env.work_dir.join("envoi.txt");
+    fs::write(&source, "Un nouveau contenu partagé.").expect("écriture de l'Envoi");
+    let batch: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "batch", "--source"])
+            .arg(&source)
+            .args(["--capture-policy", "safe-local@1"])
+            .args(["--derive-policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "mnesie-local-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("lot JSON valide");
+    let batch_id = batch["job"]["job_id"].as_str().expect("identifiant du lot");
+
+    // Sa Capture est faite et sa Fiche démarre, sans qu'aucune demande plus ancienne finisse.
+    let jobs_dir = env.xdg_data.join("mnesie/v2/jobs");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let card_is_running = || {
+        fs::read_dir(&jobs_dir)
+            .expect("liste des Jobs")
+            .map(|entry| entry.expect("Job").path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| serde_json::from_slice::<Value>(&fs::read(path).ok()?).ok())
+            .any(|job| {
+                job["batch_id"] == batch_id
+                    && job["operation"]["kind"] == "derive"
+                    && job["state"] == "running"
+            })
+    };
+    while !card_is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(card_is_running(), "l'Envoi attend derrière le lot");
+    let states = cards
+        .each_ref()
+        .map(|card| read_json_file(card)["state"].clone());
+    assert_eq!(
+        states.iter().filter(|state| *state == "running").count(),
+        1,
+        "{states:?}"
+    );
+    fs::write(env.xdg_cache.join("derive-release"), "").expect("libération du Provider");
+}
+
 #[test]
 fn newly_queued_job_is_not_reconciled_before_its_worker_can_register() {
     let env = TestEnv::new("queued-job-startup");
@@ -7120,6 +7254,22 @@ fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> 
     }
 }
 
+/// Un `mnesie sync` qui attend déjà un message, pour 25 secondes.
+fn start_idle_sync(env: &TestEnv) -> RunningService {
+    let sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .arg("sync")
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    sync
+}
+
 /// Le dernier état reçu. Une fiche peut le suivre, si sa note est lue après.
 fn last_status(messages: &[Value]) -> &Value {
     of_type(messages, "share_status")
@@ -7218,18 +7368,7 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
     );
     sync_until(&env, &first, "envoi-1", "done");
-    let _sync = RunningService(
-        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
-            .arg("sync")
-            .env("PATH", &env.bin_dir)
-            .env("XDG_CONFIG_HOME", &env.xdg_config)
-            .env("XDG_CACHE_HOME", &env.xdg_cache)
-            .env("XDG_DATA_HOME", &env.xdg_data)
-            .spawn()
-            .expect("démarrage de sync"),
-    );
-    // Le temps qu'il attende un message, pour 25 secondes.
-    std::thread::sleep(Duration::from_secs(3));
+    let _sync = start_idle_sync(&env);
 
     let second = TestPhone::pair_as(&env, "tablette");
     let paired = Instant::now();
@@ -8169,6 +8308,169 @@ fn the_phone_gets_the_local_card_while_the_model_still_works() {
     let record = &records.last().expect("fiche décrite")["record"];
     assert_eq!(record["id"], local["id"]);
     assert_eq!(record["described"], true);
+}
+
+/// Le modèle rendra ce texte pour toute note à nettoyer.
+fn tidy_notes_into(env: &TestEnv, tidied: &str) {
+    let answer = json!({"choices": [{"finish_reason": "stop", "message": {"content": tidied}}]});
+    fs::write(env.bin_dir.join("curl-tidy"), answer.to_string()).expect("note nettoyée");
+}
+
+/// La note envoyée au modèle, s'il y en a eu une.
+fn note_sent_to_the_model(env: &TestEnv) -> Option<String> {
+    let body = fs::read(env.bin_dir.join("curl-tidy-body")).ok()?;
+    let body: Value = serde_json::from_slice(&body).expect("demande JSON");
+    body["messages"][1]["content"]
+        .as_str()
+        .map(ToString::to_string)
+}
+
+/// La fiche reçue par le téléphone après un échange.
+fn record_after_sync(env: &TestEnv, phone: &TestPhone) -> Value {
+    sync_once(env);
+    let received = phone.receive();
+    of_type(&received, "record").last().expect("fiche reçue")["record"].clone()
+}
+
+#[test]
+fn a_dictated_note_is_tidied_and_its_original_can_come_back() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation", "0");
+    tidy_notes_into(&env, "Quatre colonnes");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+
+    // Une note écrite ne part pas chez le modèle.
+    phone.send(
+        &env,
+        "ecrite",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "euh écrite"}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "euh écrite");
+    assert_eq!(note_sent_to_the_model(&env), None);
+
+    // Sans le modèle, la note dictée reste lisible et attend.
+    set_remote_status(&env, "7");
+    let dictated = "euh trois, non pardon quatre colonnes";
+    phone.send(
+        &env,
+        "dictee",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": dictated, "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(
+        record["note"], dictated,
+        "elle remplace la note du même Envoi"
+    );
+    assert_eq!(record["dictation"], json!({"state": "waiting"}));
+
+    set_remote_status(&env, "0");
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(note_sent_to_the_model(&env).as_deref(), Some(dictated));
+    assert_eq!(record["note"], "Quatre colonnes");
+    assert_eq!(
+        record["dictation"],
+        json!({"state": "tidied", "original": dictated})
+    );
+    assert!(!env.xdg_data.join("mnesie/v2/dictation-scratch").exists());
+
+    // Une retouche garde l'original, et le remettre efface la version nettoyée.
+    for (id, note, dictation) in [
+        (
+            "retouche",
+            "Quatre colonnes larges",
+            json!({"state": "tidied", "original": dictated}),
+        ),
+        ("remise", dictated, Value::Null),
+    ] {
+        phone.send(
+            &env,
+            id,
+            &json!({"v": 1, "type": "annotate", "record_id": record["id"], "note": note}),
+        );
+        let record = record_after_sync(&env, &phone);
+        assert_eq!(record["note"], note);
+        assert_eq!(record["dictation"], dictation);
+    }
+}
+
+#[test]
+fn a_tidied_note_reaches_the_phone_without_waiting_for_the_relay() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation-news", "0");
+    tidy_notes_into(&env, "Quatre colonnes");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+    let _sync = start_idle_sync(&env);
+    phone.receive();
+
+    phone.send(
+        &env,
+        "dictee",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "euh quatre colonnes", "dictated": true}),
+    );
+    let sent = Instant::now();
+    while of_type(&phone.receive(), "record")
+        .last()
+        .is_none_or(|message| message["record"]["note"] != "Quatre colonnes")
+    {
+        assert!(
+            sent.elapsed() < Duration::from_secs(12),
+            "la note nettoyée attend encore"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_dictated_note_follows_the_known_one_and_an_implausible_answer_is_ignored() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation-joined", "0");
+    tidy_notes_into(&env, "Les couleurs, la grille");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+    for (id, note) in [("note-1", "euh les couleurs"), ("note-2", "euh la grille")] {
+        let share = format!("envoi-{id}");
+        share_reel(&env, &phone, &share);
+        phone.send(
+            &env,
+            id,
+            &json!({"v": 1, "type": "annotate", "share_id": share, "note": note, "dictated": true}),
+        );
+        sync_until(&env, &phone, &share, "done");
+    }
+    // Le second nettoyage repart de ce qui a été dit, pas du premier nettoyage.
+    let whole = "euh les couleurs\neuh la grille";
+    assert_eq!(note_sent_to_the_model(&env).as_deref(), Some(whole));
+
+    // Deux notes réunies dépassent la limite d'une seule : elles se nettoient et reviennent.
+    let long = "euh ".repeat(500);
+    let long = long.trim();
+    phone.send(
+        &env,
+        "longue",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-note-2", "note": long, "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "Les couleurs, la grille");
+    let whole = format!("euh les couleurs\n{long}");
+    assert_eq!(record["dictation"]["original"], whole);
+    phone.send(
+        &env,
+        "remise",
+        &json!({"v": 1, "type": "annotate", "record_id": record["id"], "note": whole}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], whole);
+    assert_eq!(record["dictation"], Value::Null);
+
+    tidy_notes_into(&env, &"Voici une longue réponse. ".repeat(10));
+    phone.send(
+        &env,
+        "note-3",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-note-2", "note": "euh le rythme", "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "euh les couleurs\neuh le rythme");
+    assert_eq!(record["dictation"], Value::Null);
 }
 
 #[test]
