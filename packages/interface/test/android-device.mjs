@@ -122,11 +122,21 @@ shell('settings put secure show_ime_with_hard_keyboard 1');
 // Un émulateur lent affiche « l'interface du système ne répond pas » par-dessus Mnésie.
 shell('settings put global hide_error_dialogs 1');
 let device;
-// Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté.
-const openPage = async () => {
+// Une connexion neuve à chaque démarrage : l'ancienne garde la page du processus arrêté. Playwright
+// n'y lit le nom de l'app qu'une fois : s'il le manque, seule une autre connexion trouve la page.
+const connect = async (attempts = 4) => {
   await device?.close();
   [device] = await _android.devices();
-  const view = await device.webView({ pkg: APP }, { timeout: 20_000 });
+  try {
+    return await device.webView({ pkg: APP }, { timeout: 5_000 });
+  } catch (error) {
+    if (attempts === 1) throw error;
+    console.log(`  page introuvable, nouvelle connexion : ${error.message}`);
+    return connect(attempts - 1);
+  }
+};
+const openPage = async () => {
+  const view = await connect();
   const page = await view.page();
   page.setDefaultTimeout(15_000);
   return page;
@@ -163,8 +173,10 @@ try {
     const [, left, top, right, bottom] = new RegExp(`text="${label}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'i').exec(dialog()).map(Number);
     shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
   };
-  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml`);
+  // Android renomme ce fichier le temps de le réécrire : il peut manquer un instant.
+  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml || true`);
   const before = paired();
+  assert.ok(before, 'la clé du premier PC est gardée');
   const scanned = await relay.pair('tablette');
   const byPage = `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d mnesie://relier/ --es link '${scanned}' -p ${APP}`;
   await scan(byPage);
