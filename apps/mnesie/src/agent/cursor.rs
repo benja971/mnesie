@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::CaptureSummary;
+use super::captures::CaptureSummary;
 use super::knowledge_search::RankedResult;
 use super::storage::{read_json, repository_dir, write_json};
 use crate::unique_id::unique_id;

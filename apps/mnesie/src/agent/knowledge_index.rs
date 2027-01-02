@@ -12,10 +12,11 @@ use tantivy::schema::{Field, IndexRecordOption, STORED, Schema, TextFieldIndexin
 use tantivy::tokenizer::{Language, LowerCaser, SimpleTokenizer, TextAnalyzer};
 use tantivy::{Index, TantivyDocument, doc};
 
+use super::captures::list_manifests;
 use super::model::{Locator, Manifest, StructuredError};
 use super::storage::{captures_dir, read_json, repository_dir, sha256_bytes, write_json};
 use super::words::{KnowledgeStemmer, knowledge_raw_tokens, knowledge_tokens};
-use super::{AgentError, entries, list_manifests, removals, structured_error};
+use super::{AgentError, entries, removals, structured_error};
 use crate::unique_id::unique_id;
 
 const KNOWLEDGE_INDEX_VERSION: u8 = 6;

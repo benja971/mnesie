@@ -12,15 +12,16 @@ use tantivy::query::QueryParser;
 use tantivy::schema::{Field, STORED, STRING, Schema, TEXT, Value as TantivyValue};
 use tantivy::{Index, TantivyDocument, doc};
 
+use super::captures::{
+    CaptureSummary, MAX_READ_LENGTH, artifact_from_extraction, artifact_from_proof, is_text_mime,
+    list_manifests,
+};
 use super::cursor::{
     SearchCursor, decode_search_cursor, encode_search_cursor, validate_page_limit,
 };
 use super::model::{ArtifactMetadata, Manifest, Reference, SourceIdentity, StructuredError};
 use super::storage::{captures_dir, read_json, repository_dir, write_json};
-use super::{
-    AgentError, CaptureSummary, MAX_READ_LENGTH, artifact_from_extraction, artifact_from_proof,
-    derive, is_text_mime, list_manifests, print_json,
-};
+use super::{AgentError, derive, print_json};
 use crate::unique_id::unique_id;
 
 const SEARCH_MAX_CANDIDATES: usize = 500;
