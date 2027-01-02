@@ -166,15 +166,28 @@ impl Attachment {
                     format!("{caption}\n- {choice}")
                 }),
             Self::Quiz(answers) => {
+                let mut explanations = answers
+                    .iter()
+                    .filter_map(|answer| answer.explanation.as_deref())
+                    .collect::<Vec<_>>();
+                explanations.dedup();
+                // YouTube répète souvent la même explication sous chaque réponse.
+                let shared = match explanations.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                };
                 let mut caption = "Quiz :".to_string();
                 for answer in answers {
                     let _ = write!(caption, "\n- {}", answer.text);
                     if answer.is_correct {
                         caption.push_str(" (bonne réponse)");
                     }
-                    if let Some(explanation) = &answer.explanation {
+                    if let (None, Some(explanation)) = (shared, &answer.explanation) {
                         let _ = write!(caption, " : {explanation}");
                     }
+                }
+                if let Some(explanation) = shared {
+                    let _ = write!(caption, "\nExplication : {explanation}");
                 }
                 caption
             }
@@ -536,14 +549,24 @@ mod tests {
         ]}}));
         assert_eq!(poll.caption(), "Ton avis ?\n\nSondage :\n- Sphinx\n- Hydre");
         assert_eq!(poll.images, ["https://yt3.ggpht.com/s=s1600"]);
-        let quiz = caption(&json!({"quizRenderer": {"choices": [
-            {"text": {"runs": [{"text": "Hydrogène"}]}, "isCorrect": false},
-            {"text": {"runs": [{"text": "Hélium"}]}, "isCorrect": true,
-             "explanation": {"runs": [{"text": "Il ne gèle pas."}]}},
-        ]}}));
+        let quiz = |hydrogen: &str, helium: &str| {
+            let answer = |text: &str, is_correct: bool, explanation: &str| {
+                json!({"text": {"runs": [{"text": text}]}, "isCorrect": is_correct,
+                       "explanation": {"runs": [{"text": explanation}]}})
+            };
+            let choices = [
+                answer("Hydrogène", false, hydrogen),
+                answer("Hélium", true, helium),
+            ];
+            caption(&json!({"quizRenderer": {"choices": choices}})).caption()
+        };
         assert_eq!(
-            quiz.caption(),
-            "Ton avis ?\n\nQuiz :\n- Hydrogène\n- Hélium (bonne réponse) : Il ne gèle pas."
+            quiz("Il gèle.", "Il ne gèle pas."),
+            "Ton avis ?\n\nQuiz :\n- Hydrogène : Il gèle.\n- Hélium (bonne réponse) : Il ne gèle pas."
+        );
+        assert_eq!(
+            quiz("Même texte.", "Même texte."),
+            "Ton avis ?\n\nQuiz :\n- Hydrogène\n- Hélium (bonne réponse)\nExplication : Même texte."
         );
         let video = caption(&json!({"videoRenderer": {
             "videoId": "ALWp-RMMP5k", "title": {"runs": [{"text": "Pandora"}]},
