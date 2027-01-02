@@ -1100,6 +1100,7 @@ test('le PC : la partie détaillée se lit, se copie et se demande', async () =>
 
   // Des paroles sans rapport restent consultables, mais repliées et hors de la copie.
   await page.locator('.row', { hasText: 'La pâte à crêpes' }).click();
+  await page.locator('.card').getByText("Aucune IA n'est branchée").waitFor();
   await screen.getByText('Не матеріал').waitFor({ state: 'hidden' });
   await screen.locator('summary', { hasText: 'Transcription illisible' }).click();
   await screen.getByText('Не матеріал').waitFor();
@@ -1381,7 +1382,7 @@ test('le PC : la note d’un agent est signée, se supprime et se remet', async 
   await row.click();
   await page.locator('.card h2', { hasText: title }).waitFor();
   assert.match(await page.locator('.card').innerText(), /Note de Claude Code/);
-  assert.equal(await page.getByText('Pas encore décrit').count(), 0);
+  assert.equal(await page.getByText('Son texte').count(), 0);
   await shot(page, 'agent-note');
 
   const remove = async () => {

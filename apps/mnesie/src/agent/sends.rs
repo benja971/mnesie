@@ -171,13 +171,23 @@ fn running(
 /// Tous les Jobs, du plus récent au plus ancien. Un Job actif sans Worker vivant
 /// est d'abord marqué interrompu.
 pub(super) fn jobs() -> Result<Vec<Job>> {
+    jobs_by(current_job)
+}
+
+/// Comme `jobs`, sans rien verrouiller ni corriger : un Worker qui tient le verrou de son
+/// Job peut l'appeler.
+pub(super) fn jobs_as_written() -> Result<Vec<Job>> {
+    jobs_by(read_json)
+}
+
+fn jobs_by(read: fn(&Path) -> Result<Job>) -> Result<Vec<Job>> {
     let mut jobs = Vec::new();
     for entry in std::fs::read_dir(jobs_dir()?).context("listing Jobs")? {
         let path = entry.context("reading Job entry")?.path();
         if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
             continue;
         }
-        match current_job(&path) {
+        match read(&path) {
             Ok(job) => jobs.push(job),
             Err(error) => eprintln!("Job illisible ignoré, {} : {error:#}", path.display()),
         }
