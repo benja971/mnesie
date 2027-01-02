@@ -212,6 +212,8 @@
             desktopTest
           ];
           buildInputs = desktopLibraries;
+          # Deux tests ouvrent JavaScriptCore : sur deux fils à la fois, il peut s'arrêter net.
+          RUST_TEST_THREADS = "1";
         };
       };
     };
