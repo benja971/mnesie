@@ -47,8 +47,9 @@ export const detailBlock = (source, entry, show) => {
       detail.unspecified.length > 0 && [h('h4', {}, 'Ce que la source ne précise pas'), h('ul', {}, detail.unspecified.map((text) => h('li', {}, text)))],
     );
   }
-  // Un fichier partagé ne part jamais vers le modèle.
-  if (!source.detail || !entry.described || !['reel', 'page'].includes(kindOf(entry))) return null;
+  // Un document ne part vers l'IA que si la personne l'a permis.
+  const leaves = entry.url ? ['reel', 'page'].includes(kindOf(entry)) : source.state.setup?.ai?.current?.sends_documents;
+  if (!source.detail || !entry.described || !leaves) return null;
   const pending = source.state.details?.find(({ capture_id: id }) => id === entry.capture_id);
   if (pending && !pending.error) {
     return h('section', { class: 'block detailed' }, h('h3', {}, 'En détail'), h('p', { class: 'writing', role: 'status' }, 'Le détail s’écrit, il apparaîtra ici…'));

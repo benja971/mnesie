@@ -57,15 +57,17 @@ const causes = (who, service) => ({
 const HOPELESS = ['ai_key_missing', 'ai_address_refused'];
 
 const pill = (text, onclick, kind = '') => h('button', { class: `pill ${kind}`, type: 'button', onclick }, text);
+const switchFor = (id, label, isOn, change) =>
+  h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(isOn), 'aria-label': label, 'data-id': id, onclick: change });
 const row = (picture, name, about, ...acts) => h('li', {}, icon(picture, 17), h('span', { class: 'grow' }, h('strong', {}, name), h('span', { class: 'meta' }, about)), ...acts);
 
-const leaves = (isHere, pc = 'ce PC') =>
+const leaves = (ai, pc, control) =>
   h(
     'ul',
     { class: 'leaves' },
     row('link', 'Posts, vidéos et pages', 'Légende, paroles, texte et images'),
     row('note', 'Notes dictées', 'Si tu as activé leur nettoyage'),
-    row('document', 'PDF et documents', isHere ? 'Pas encore lus par une IA' : `Restent sur ${pc}`),
+    row('document', 'Tes PDF et documents', ai.sends_documents ? 'Leur texte, pas le fichier' : ai.is_on_this_pc ? "Elle ne les lit pas" : `Restent sur ${pc}`, control),
   );
 
 /** Ce que dit un téléphone : l'IA se règle sur le PC. */
@@ -77,7 +79,7 @@ export const aiOnPhone = (ai) => {
     'div',
     { class: 'settings assistants ai' },
     h('section', {}, h('h2', {}, `${named(ai)} décrit tes fiches`), h('p', {}, ai.is_on_this_pc ? staysHere(ai, 'ton PC') : `Ce que tu partages part chez ${named(ai)}, depuis ton PC.`), ai.model && h('p', { class: 'muted' }, `Modèle : ${modelName(ai)}`)),
-    h('section', {}, h('h3', {}, "Ce qu'elle lit"), leaves(ai.is_on_this_pc, 'ton PC')),
+    h('section', {}, h('h3', {}, "Ce qu'elle lit"), leaves(ai, 'ton PC')),
     h('p', { class: 'muted' }, 'Pour en changer, passe par le PC.'),
   );
 };
@@ -92,7 +94,7 @@ export const aiPage = ({ source, rerender, update }) => {
     const known = current?.service === service ? current : null;
     const { advised } = SERVICES[service];
     const isOther = advised && known && known.model !== advised.id;
-    draft = { service, address: known?.base_url ?? '', model: isOther ? OTHER : (known?.model ?? advised?.id ?? ''), typed: isOther ? known.model : '', key: '', trial: null, error: null };
+    draft = { service, address: known?.base_url ?? '', model: isOther ? OTHER : (known?.model ?? advised?.id ?? ''), typed: isOther ? known.model : '', key: '', documents: current?.sends_documents ?? true, trial: null, error: null };
     if (service === 'ollama') findLocal();
     rerender();
   };
@@ -150,7 +152,7 @@ export const aiPage = ({ source, rerender, update }) => {
   const connect = async () => {
     const asked = draft;
     try {
-      await source.connectAi({ ...wanted(), has_failed_trial: asked.trial?.state === 'fails' });
+      await source.connectAi({ ...wanted(), sends_documents: asked.documents, has_failed_trial: asked.trial?.state === 'fails' });
       draft = null;
       isChanging = false;
       toast(`${serviceName(asked.service)} est branché`);
@@ -158,6 +160,24 @@ export const aiPage = ({ source, rerender, update }) => {
       Object.assign(asked, { trial: null, error: error.message });
     }
     rerender();
+  };
+  const shareDocuments = async ({ currentTarget: control }) => {
+    const wanted = !current.sends_documents;
+    control.setAttribute('aria-checked', String(wanted));
+    try {
+      await source.sendDocuments(wanted);
+    } catch (error) {
+      toast(`Réglage pas enregistré : ${error.message}`, { failed: true });
+    }
+    rerender();
+  };
+  const documents = () => {
+    const change = ({ currentTarget: control }) => {
+      draft.documents = !draft.documents;
+      control.setAttribute('aria-checked', String(draft.documents));
+    };
+    const label = 'Lui confier aussi tes PDF et documents';
+    return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('strong', {}, label), h('p', { class: 'muted' }, 'Leur texte seulement, pour les prochains que tu gardes.')), switchFor('ai-with-documents', label, draft.documents, change));
   };
   const settle = (work, done) => async () => {
     try {
@@ -237,7 +257,7 @@ export const aiPage = ({ source, rerender, update }) => {
     again.disabled = isRunning;
     return h('div', { class: 'ends' }, again, works && pill('Brancher', connect, 'primary'), trial?.state === 'fails' && !HOPELESS.includes(trial.cause) && pill('Brancher quand même', connect));
   };
-  const inside = () => h('form', { class: 'inside', onsubmit: (event) => { event.preventDefault(); attempt(); } }, draft.service === 'ollama' ? onThisPc() : draft.service === 'compatible' ? elsewhere() : hosted(), outcome(), ends(), h('button', { type: 'submit', hidden: true }));
+  const inside = () => h('form', { class: 'inside', onsubmit: (event) => { event.preventDefault(); attempt(); } }, draft.service === 'ollama' ? onThisPc() : draft.service === 'compatible' ? elsewhere() : hosted(), (draft.service !== 'ollama' || local?.models?.length > 0) && documents(), outcome(), ends(), h('button', { type: 'submit', hidden: true }));
 
   const choices = () =>
     h(
@@ -268,7 +288,7 @@ export const aiPage = ({ source, rerender, update }) => {
       current.has_failed_trial && h('p', { class: 'warned' }, icon('cross'), h('span', {}, "Son essai avait échoué : tes fiches resteront peut-être sans description. Passe par « Changer » pour l'essayer de nouveau.")),
       current.key && h('p', { class: 'muted' }, KEPT[current.key]),
     ),
-    h('section', {}, h('h3', {}, current.is_on_this_pc ? "Ce qu'elle lit" : 'Ce qui part, et vers qui'), h('p', {}, current.is_on_this_pc ? staysHere(current, 'ce PC') : `Mnésie envoie ceci à ${named(current)}, et à personne d'autre.`), leaves(current.is_on_this_pc)),
+    h('section', {}, h('h3', {}, current.is_on_this_pc ? "Ce qu'elle lit" : 'Ce qui part, et vers qui'), h('p', {}, current.is_on_this_pc ? staysHere(current, 'ce PC') : `Mnésie envoie ceci à ${named(current)}, et à personne d'autre.`), leaves(current, 'ce PC', switchFor('ai-documents', 'Envoyer tes PDF et documents', current.sends_documents, shareDocuments))),
   ];
   const choosing = () => [
     h(

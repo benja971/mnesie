@@ -30,6 +30,7 @@ struct Known {
     key: Option<KeptIn>,
     /// Branchée alors que son essai avait échoué.
     has_failed_trial: bool,
+    sends_documents: bool,
 }
 
 /// Où est la clé, jamais laquelle.
@@ -56,6 +57,7 @@ impl Known {
                 None => ai.api_key_file.as_ref().map(|_| KeptIn::ConfigFile),
             },
             has_failed_trial,
+            sends_documents: ai.sends_documents,
         }
     }
 }
@@ -71,6 +73,13 @@ pub(super) struct Request {
     key: Option<String>,
     #[serde(default)]
     has_failed_trial: bool,
+    #[serde(default)]
+    sends_documents: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DocumentsChoice {
+    sends_documents: bool,
 }
 
 impl Request {
@@ -79,6 +88,7 @@ impl Request {
         let model = filled(self.model).context("choisis un modèle")?;
         let base_url = self.base_url.and_then(filled);
         let mut ai = RemoteDeriveConfig::new(self.service, base_url, model, KeySource::Absent);
+        ai.sends_documents = self.sends_documents;
         ai.address()
             .context("cette adresse n'est pas complète, par exemple https://llm.exemple.fr/v1")?;
         ai.key = match self.key.and_then(filled) {
@@ -150,6 +160,10 @@ pub(super) fn connect(request: Request) -> Result<()> {
     let mut ai = request.into_ai(current.as_ref())?;
     ai.is_hosted = ai.service == AiService::Ollama && inference::is_relayed(&ai.model);
     ai::connect(&ai, current.as_ref(), has_failed_trial)
+}
+
+pub(super) fn send_documents(documents: &DocumentsChoice) -> Result<()> {
+    ai::send_documents(documents.sends_documents)
 }
 
 pub(super) fn unplug() -> Result<()> {

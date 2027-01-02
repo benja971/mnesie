@@ -16,6 +16,6 @@ La page garde l'interface : elle reçoit l'événement `mnesie-files` (`over`, `
 
 ## Consequences
 
-Comme un fichier partagé du téléphone, un fichier déposé reste confié au Provider local : son texte ne part jamais vers le modèle distant. Les types et la limite de 50 Mo sont les mêmes, dans `apps/mnesie/src/agent/shared_file.rs`.
+Comme un fichier partagé du téléphone, un fichier déposé reste confié au Provider local : son texte ne part jamais vers le modèle distant. Les types et la limite de 50 Mo sont les mêmes, dans `apps/mnesie/src/agent/shared_file.rs`. Depuis l'ADR 0033, ce texte part si la personne l'a permis.
 
 Une copie s'efface au démarrage du service, une fois ses Captures finies. L'app ouverte dans un navigateur ne reçoit pas de fichiers.

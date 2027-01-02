@@ -246,7 +246,7 @@ fn publish_note(key: &str, addition: &Addition, text: &str, wait: Duration) -> R
     let name = Format::Markdown.file_name(&format!("{}.md", title.replace(['/', '\\'], " ")));
     let source = dropped_files::place(&name, text.as_bytes())?;
     mark(key, addition)?;
-    if let Err(error) = sends::start_files(std::slice::from_ref(&source)) {
+    if let Err(error) = sends::start_note(&source) {
         unmark(key)?;
         return Err(error);
     }

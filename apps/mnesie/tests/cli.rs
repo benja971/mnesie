@@ -4416,6 +4416,14 @@ read -r status < "$here/curl-status" || true
 exit "$status"
 "#;
 
+/// Retire l'envoi des documents : une IA réglée avant ce choix n'en recevait aucun.
+fn keep_documents_here(env: &TestEnv) {
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let content = fs::read_to_string(&config).expect("configuration");
+    assert!(content.contains("sends_documents = true\n"));
+    fs::write(&config, content.replace("sends_documents = true\n", "")).expect("configuration");
+}
+
 fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
     env.write_config(&env.work_dir);
     let key = env.work_dir.join("llm.key");
@@ -4423,7 +4431,7 @@ fn configure_remote_derive(env: &TestEnv, status: &str, response: &str) {
     let config = env.xdg_config.join("mnesie/config.toml");
     let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
     let content = format!(
-        "{base}\n[remote_derive]\nbase_url = \"https://llm.example/v1\"\nmodel = \"vision-test\"\napi_key_file = \"{}\"\n",
+        "{base}\n[remote_derive]\nbase_url = \"https://llm.example/v1\"\nmodel = \"vision-test\"\napi_key_file = \"{}\"\nsends_documents = true\n",
         key.display()
     );
     fs::write(&config, content).expect("écriture de la configuration de test");
@@ -4678,8 +4686,11 @@ fn configure_ai(env: &TestEnv, section: &str, response: &str) {
     fs::write(env.work_dir.join("llm.key"), "clef-de-test\n").expect("écriture de la clé de test");
     let config = env.xdg_config.join("mnesie/config.toml");
     let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
-    fs::write(&config, format!("{base}\n[remote_derive]\n{section}\n"))
-        .expect("écriture de la configuration de test");
+    fs::write(
+        &config,
+        format!("{base}\n[remote_derive]\nsends_documents = true\n{section}\n"),
+    )
+    .expect("écriture de la configuration de test");
     env.install_binary("curl", FAKE_REMOTE_CURL);
     fs::write(env.bin_dir.join("curl-status"), "0").expect("écriture du statut");
     fs::write(env.bin_dir.join("curl-response"), response).expect("écriture de la réponse");
@@ -8985,8 +8996,9 @@ fn a_keepsake_gets_its_detail_only_on_request() {
 }
 
 #[test]
-fn the_detail_of_a_shared_file_is_never_asked_to_the_model() {
+fn the_detail_of_a_document_kept_here_is_never_asked_to_the_model() {
     let env = detailed_env("detail-file", "conseils");
+    keep_documents_here(&env);
     let capture_id = create_text_capture(&env);
     let serve = RunningServe::start(&env);
     let answer = serve.request(&format!("/api/details/{capture_id}"), &["-X", "POST"]);
@@ -9174,7 +9186,7 @@ fn the_phone_learns_which_machine_reads_for_this_pc() {
     assert_eq!(settings[0]["model_host"], "llm.example");
     assert_eq!(
         settings[0]["ai"],
-        json!({"service": "compatible", "host": "llm.example", "model": "vision-test", "is_on_this_pc": false})
+        json!({"service": "compatible", "host": "llm.example", "model": "vision-test", "is_on_this_pc": false, "sends_documents": true})
     );
     assert!(hosts().is_empty(), "rien de nouveau : rien n'est renvoyé");
 
@@ -9393,8 +9405,9 @@ fn a_description_cut_by_a_shutdown_is_resumed_without_a_new_capture() {
 }
 
 #[test]
-fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
+fn a_document_stays_here_until_the_person_sends_them() {
     let (env, _relay, phone) = described_sync_env("sync-file-model", "0");
+    keep_documents_here(&env);
     env.install_binary("pdfinfo", FAKE_PDFINFO);
     env.install_binary("pdftotext", FAKE_PDFTOTEXT);
     let text = b"La cle du garage est sous le pot bleu.";
@@ -9420,17 +9433,85 @@ fn a_file_is_never_sent_to_the_model_without_an_explicit_request() {
     sync_once(&env);
     assert!(!model_was_called(&env));
 
-    // Même décrit à la demande, un fichier ne repart pas seul après un échec.
-    set_remote_status(&env, "7");
+    // Même demandé en ligne de commande, il ne part pas.
     let source = env.work_dir.join("source.txt");
     fs::write(&source, "Une preuve locale.").expect("Source");
     let source = source.to_str().expect("UTF-8");
     let finished = run_described_batch(&env, source, "safe-local@1");
-    assert_eq!(finished["batch_items"][0]["description"], "failed");
+    let item = &finished["batch_items"][0];
+    assert_eq!(item["error"]["code"], "document_kept_here", "{item}");
+    assert!(!model_was_called(&env));
+
+    // Activé dans l'app, l'envoi vaut pour les prochains : ceux déjà gardés ne partent pas.
+    let serve = RunningServe::start(&env);
+    let change = |sends: bool| {
+        let body = json!({"sends_documents": sends}).to_string();
+        serve.request("/api/ai/documents", &["-X", "PUT", "-d", &body])
+    };
+    assert_eq!(change(true), Value::Null);
+    let ai = serve.request("/api/setup", &[])["setup"]["ai"].clone();
+    assert_eq!(ai["current"]["sends_documents"], true, "{ai}");
+    assert_eq!(ai["configured"], Value::Null, "{ai}");
+    share_file(
+        &env,
+        &phone,
+        "suivant",
+        ("d.txt", "text/plain"),
+        &[b"Le contrat finit en juin."],
+    );
+    sync_until(&env, &phone, "suivant", "done");
+    let sent = || fs::read_to_string(env.bin_dir.join("curl-body")).expect("demande");
+    assert!(sent().contains("Texte du document"), "{}", sent());
+    assert!(sent().contains("Le contrat finit en juin."));
+    // Ceux qui avaient été refusés ne repartent pas d'eux-mêmes.
+    let asked = || count_jobs(&env, "derive", Some("mnesie-remote-derive"));
+    let before = asked();
     let_retry_delay_pass(&env);
     sync_once(&env);
-    let remote = Some("mnesie-remote-derive");
-    assert_eq!(count_jobs(&env, "derive", remote), 1);
+    assert_eq!(asked(), before);
+}
+
+#[test]
+fn a_document_already_described_is_not_sent_again() {
+    let env = TestEnv::new("document-again");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    let source = env.work_dir.join("source.txt");
+    fs::write(&source, "Le contrat finit en juin.").expect("Source");
+    let source = source.to_str().expect("UTF-8");
+    let first = run_described_batch(&env, source, "safe-local@1");
+    assert_eq!(first["state"], "succeeded", "{first}");
+    let again = run_described_batch(&env, source, "safe-local@1");
+    assert_eq!(
+        again["batch_items"][0]["reference"],
+        first["batch_items"][0]["reference"]
+    );
+    assert_eq!(count_jobs(&env, "derive", Some("mnesie-remote-derive")), 1);
+}
+
+#[test]
+fn a_failed_document_is_resumed_only_while_they_are_sent() {
+    let (env, _relay, phone) = described_sync_env("document-resumed", "7");
+    share_file(
+        &env,
+        &phone,
+        "texte",
+        ("a.txt", "text/plain"),
+        &[b"Le contrat finit en juin."],
+    );
+    sync_until(&env, &phone, "texte", "done");
+    let asked = || count_jobs(&env, "derive", Some("mnesie-remote-derive"));
+    assert_eq!(asked(), 1);
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let sending = fs::read_to_string(&config).expect("configuration");
+    keep_documents_here(&env);
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert_eq!(asked(), 1);
+
+    fs::write(&config, sending).expect("configuration");
+    let_retry_delay_pass(&env);
+    sync_once(&env);
+    assert_eq!(asked(), 2);
 }
 
 /// Donne `profile.html` à l'ouverture d'une page, et `cover.jpg` pour toute autre adresse.
@@ -10884,7 +10965,7 @@ impl AiPage {
 }
 
 fn openai(key: Option<&str>) -> Value {
-    json!({"service": "openai", "model": "gpt-6-luna", "key": key})
+    json!({"service": "openai", "model": "gpt-6-luna", "key": key, "sends_documents": true})
 }
 
 #[test]
@@ -10913,7 +10994,7 @@ fn an_ai_connected_from_the_app_keeps_its_key_in_the_keyring() {
     page.ask(
         "PUT",
         "/api/ai",
-        &json!({"service": "openai", "model": "gpt-6"}),
+        &json!({"service": "openai", "model": "gpt-6", "sends_documents": true}),
     );
     assert_eq!(page.current()["current"]["key"], "keyring");
     page.ask(
@@ -10994,7 +11075,7 @@ fn the_ai_of_the_configuration_file_can_be_replaced_unplugged_and_taken_back() {
     page.ask(
         "PUT",
         "/api/ai",
-        &json!({"service": "compatible", "base_url": "https://llm.example/v1", "model": "autre"}),
+        &json!({"service": "compatible", "base_url": "https://llm.example/v1", "model": "autre", "sends_documents": true}),
     );
     assert_eq!(page.current()["current"]["key"], "config_file");
     assert_eq!(page.current()["configured"]["model"], "vision-test");
@@ -11005,6 +11086,9 @@ fn the_ai_of_the_configuration_file_can_be_replaced_unplugged_and_taken_back() {
     page.ask("DELETE", "/api/ai", &json!({}));
     assert_eq!(page.current()["current"], Value::Null);
     assert_eq!(page.current()["configured"]["model"], "vision-test");
+    let documents = json!({"sends_documents": true});
+    let refused = page.ask("PUT", "/api/ai/documents", &documents);
+    assert!(refused["error"]["message"].is_string(), "{refused}");
 
     page.ask("POST", "/api/ai/restore", &json!({}));
     assert_eq!(page.current()["current"]["model"], "vision-test");
