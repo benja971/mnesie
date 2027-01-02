@@ -62,6 +62,7 @@ mod sessions;
 mod shared_file;
 mod social_capture;
 mod sync;
+mod titles;
 mod transcriptions;
 mod web_capture;
 mod youtube_capture;

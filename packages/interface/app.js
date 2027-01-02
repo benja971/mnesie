@@ -5,7 +5,7 @@ import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
+import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink, whyUndescribed } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -893,7 +893,7 @@ const card = (entry, close = null) => {
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
-    !entry.described && !isAgentNote(entry) && block('Description', h('p', {}, "Pas encore décrit. Son texte est quand même cherchable.")),
+    !entry.described && !isAgentNote(entry) && block('Description', h('p', {}, whyUndescribed(entry))),
     transcript(entry),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),

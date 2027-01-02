@@ -3,12 +3,13 @@
 //!
 //! Tout se lit dans les Jobs : un arrêt du PC ne perd aucune reprise.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use fs2::FileExt;
+use serde::Serialize;
 
 use super::{
     DescriptionState, Job, JobOperation, Manifest, REMOTE_DERIVE_PROVIDER, captures_dir,
@@ -96,6 +97,84 @@ impl Descriptions {
         }
         Ok(())
     }
+}
+
+/// Pourquoi une Source n'a pas de description. Quand ses Captures diffèrent, la première
+/// de ces raisons l'emporte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Undescribed {
+    /// Aucun modèle distant n'est configuré.
+    NoModel,
+    /// Demandée, ou à redemander toute seule.
+    Waiting,
+    /// Le modèle a échoué, et plus rien ne la redemande.
+    Failed,
+    NotAsked,
+}
+
+/// Ce que les Jobs disent des descriptions, lu une fois pour toute la bibliothèque.
+pub(super) struct Progress {
+    has_model: bool,
+    /// Où en est la description de chaque Capture à qui on l'a demandée.
+    reasons: HashMap<String, Undescribed>,
+}
+
+impl Progress {
+    pub(super) fn load() -> Result<Self> {
+        // Une configuration illisible ne dit pas qu'il n'y a pas de modèle.
+        let has_model = Config::load().map_or(true, |config| config.remote_derive.is_some());
+        let jobs = if has_model {
+            sends::jobs_as_written()?
+        } else {
+            Vec::new()
+        };
+        Ok(Self::of(has_model, &jobs))
+    }
+
+    /// `jobs` va du plus récent au plus ancien.
+    fn of(has_model: bool, jobs: &[Job]) -> Self {
+        let mut reasons = HashMap::new();
+        for (capture_id, reason) in jobs.iter().flat_map(asked) {
+            reasons.entry(capture_id.to_string()).or_insert(reason);
+        }
+        for attempt in attempts(jobs) {
+            reasons.insert(attempt.capture_id.to_string(), Undescribed::Waiting);
+        }
+        Self { has_model, reasons }
+    }
+
+    /// `captures` sont celles d'une même Source, sans description.
+    pub(super) fn why<'a>(&self, captures: impl Iterator<Item = &'a str>) -> Undescribed {
+        if !self.has_model {
+            return Undescribed::NoModel;
+        }
+        captures
+            .filter_map(|capture_id| self.reasons.get(capture_id))
+            .min()
+            .copied()
+            .unwrap_or(Undescribed::NotAsked)
+    }
+}
+
+/// Les Captures dont ce Job a demandé la description, et où il en est.
+fn asked(job: &Job) -> Vec<(&str, Undescribed)> {
+    let state = |is_missing: bool| match job.state.as_str() {
+        state if !is_terminal(state) => Undescribed::Waiting,
+        "cancelled" => Undescribed::NotAsked,
+        _ if is_missing => Undescribed::Failed,
+        _ => Undescribed::NotAsked,
+    };
+    if is_description(job) {
+        return vec![(&job.source, state(job.state != "succeeded"))];
+    }
+    job.batch_items
+        .iter()
+        .filter_map(|item| {
+            let is_missing = item.description? != DescriptionState::Published;
+            Some((item.capture_id.as_deref()?, state(is_missing)))
+        })
+        .collect()
 }
 
 struct Attempt<'a> {
@@ -199,7 +278,7 @@ fn is_remote_source(capture_id: &str) -> Result<bool> {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Job, RETRY_DELAYS_SECS, attempts};
+    use super::{Job, Progress, RETRY_DELAYS_SECS, Undescribed, attempts};
 
     const CAPTURE: &str = "capture-1";
 
@@ -249,6 +328,40 @@ mod tests {
             }),
             &json!([]),
         )
+    }
+
+    /// Pourquoi la Capture n'est pas décrite, d'après des Jobs donnés dans l'ordre du temps.
+    fn why(jobs: Vec<Job>) -> Undescribed {
+        let jobs = jobs.into_iter().rev().collect::<Vec<_>>();
+        Progress::of(true, &jobs).why(std::iter::once(CAPTURE))
+    }
+
+    #[test]
+    fn a_description_waits_until_its_last_attempt_fails() {
+        let failures = |count: u64| {
+            std::iter::once(batch("partial", "failed", 0))
+                .chain((1..=count).map(|rank| description("failed", rank)))
+                .collect::<Vec<_>>()
+        };
+        let all = u64::try_from(RETRY_DELAYS_SECS.len()).unwrap();
+
+        assert_eq!(why(Vec::new()), Undescribed::NotAsked);
+        assert_eq!(
+            why(vec![batch("running", "pending", 0)]),
+            Undescribed::Waiting
+        );
+        assert_eq!(why(failures(1)), Undescribed::Waiting);
+        assert_eq!(why(failures(all)), Undescribed::Waiting);
+        assert_eq!(why(failures(all + 1)), Undescribed::Failed);
+
+        // La dernière demande est en cours.
+        let mut asked_again = failures(all + 1);
+        asked_again.push(description("running", 100));
+        assert_eq!(why(asked_again), Undescribed::Waiting);
+        assert_eq!(
+            why(vec![batch("cancelled", "pending", 0)]),
+            Undescribed::NotAsked
+        );
     }
 
     /// Date de la prochaine tentative, d'après des Jobs donnés dans l'ordre du temps.

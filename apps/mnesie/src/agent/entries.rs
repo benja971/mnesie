@@ -14,6 +14,7 @@ use url::Url;
 
 use super::additions::Additions;
 use super::derive::{Detail, DetailOrigin};
+use super::descriptions::{Progress, Undescribed};
 use super::removals::Removals;
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
@@ -21,8 +22,8 @@ use super::{
     derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_cards_of,
     knowledge_facts, knowledge_source_identity, knowledge_statement_content, knowledge_tokens,
     library, list_manifests, now_secs, read_json, rebuild_knowledge_index,
-    record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, unique_id,
-    write_json, youtube_capture,
+    record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, titles,
+    unique_id, write_json, youtube_capture,
 };
 use crate::config::Config;
 use crate::remote_derive::THEMES;
@@ -73,6 +74,9 @@ pub(super) struct Entry {
     theme: String,
     /// `false` tant qu'aucun modèle n'a décrit la Source.
     pub(super) described: bool,
+    /// Pourquoi aucun modèle ne l'a décrite. `entries` le remplit, et `None` si elle l'est.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undescribed: Option<Undescribed>,
     summary: Option<String>,
     points: Vec<String>,
     tools: Option<String>,
@@ -605,6 +609,7 @@ pub(super) struct Change<'a> {
 pub(super) fn entries() -> Result<Vec<Entry>> {
     let additions = Additions::load()?;
     let removals = Removals::load()?;
+    let progress = Progress::load()?;
     let mut manifests: BTreeMap<String, Vec<Manifest>> = BTreeMap::new();
     let mut captures = list_manifests()?;
     captures.retain(|manifest| !removals.has(manifest));
@@ -625,12 +630,13 @@ pub(super) fn entries() -> Result<Vec<Entry>> {
     let mut entries = manifests
         .into_iter()
         .map(|(identity, manifests)| {
-            entry(
-                &identity,
-                &manifests,
-                cards.remove(&identity).unwrap_or_default(),
-                &additions,
-            )
+            let cards = cards.remove(&identity).unwrap_or_default();
+            let mut entry = entry(&identity, &manifests, cards, &additions)?;
+            let captures = manifests
+                .iter()
+                .map(|manifest| manifest.capture_id.as_str());
+            entry.undescribed = (!entry.described).then(|| progress.why(captures));
+            Ok(entry)
         })
         .collect::<Result<Vec<_>>>()?;
     entries.sort_by(|left, right| {
@@ -713,10 +719,29 @@ fn entry(
         .map(|host| host.strip_prefix("www.").unwrap_or(&host).to_string());
     let author = remote.and_then(|remote| remote.author.clone());
     let handle = remote.and_then(|remote| remote.account_handle.clone());
+    let transcript = extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?;
+    let transcript_uncertain = manifest
+        .extractions
+        .iter()
+        .any(|extraction| extraction.artifact_id.ends_with("-uncertain-transcription"));
+    let screen = newest
+        .and_then(|card| {
+            card.statements
+                .iter()
+                .find(|statement| matches!(origin(statement), Origin::Screen))
+        })
+        .map(|statement| knowledge_statement_content(&statement.text));
     let title = labels
         .title
         .or_else(|| summary.as_deref().and_then(title_from))
-        .or_else(|| caption.as_deref().and_then(title_from))
+        .or_else(|| match kind {
+            Kind::Reel => titles::of_post(
+                caption.as_deref(),
+                transcript.as_deref().filter(|_| !transcript_uncertain),
+                screen,
+            ),
+            _ => caption.as_deref().and_then(title_from),
+        })
         .or_else(|| {
             let stem = Path::new(file_name.as_deref()?).file_stem()?;
             Some(stem.to_string_lossy().into_owned())
@@ -762,18 +787,16 @@ fn entry(
         title,
         theme,
         described: summary.is_some(),
+        undescribed: None,
         summary,
         points: newest.map_or_else(Vec::new, points),
         tools: described("description-outils"),
         detail: detail(manifests)?,
         visual,
         caption,
-        transcript: extraction_text(&directory, manifest, |id| id.ends_with("-transcription"))?,
+        transcript,
         voice: newest.and_then(|card| card.voice.clone()),
-        transcript_uncertain: manifest
-            .extractions
-            .iter()
-            .any(|extraction| extraction.artifact_id.ends_with("-uncertain-transcription")),
+        transcript_uncertain,
         text,
         duration_secs: duration(&directory, manifest),
         media: media(manifest),
@@ -1216,7 +1239,7 @@ fn extraction_text(
 }
 
 /// Première phrase, coupée au dernier mot entier.
-fn title_from(text: &str) -> Option<String> {
+pub(super) fn title_from(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let sentence = line
         .split_inclusive(['.', '!', '?'])
@@ -1224,11 +1247,13 @@ fn title_from(text: &str) -> Option<String> {
         .unwrap_or(line)
         .trim_end_matches('.')
         .trim();
-    if sentence.is_empty() {
-        return None;
-    }
+    (!sentence.is_empty()).then(|| shortened(sentence))
+}
+
+/// Coupée au dernier mot entier qui tient dans un titre.
+pub(super) fn shortened(sentence: &str) -> String {
     if sentence.chars().count() <= MAX_TITLE_CHARS {
-        return Some(sentence.to_string());
+        return sentence.to_string();
     }
     let mut title = String::new();
     for word in sentence.split_whitespace() {
@@ -1245,7 +1270,7 @@ fn title_from(text: &str) -> Option<String> {
         }
         title.push_str(word);
     }
-    Some(format!("{title}…"))
+    format!("{title}…")
 }
 
 /// Thème de repli pour les Fiches décrites avant que le modèle ne le donne.

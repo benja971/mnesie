@@ -3320,7 +3320,13 @@ fn an_unreadable_transcription_is_reported_and_ranked_below_clear_speech() {
         .as_array()
         .expect("Résultats")
         .iter()
-        .map(|result| result["why"]["words"][0]["origins"][0].clone())
+        .map(|result| {
+            let origins = result["why"]["words"][0]["origins"].as_array();
+            origins
+                .and_then(|origins| origins.last())
+                .cloned()
+                .expect("origine du mot")
+        })
         .collect::<Vec<_>>();
     assert_eq!(origins, ["transcript", "uncertain_transcript"], "{found}");
 
@@ -8060,6 +8066,38 @@ fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Val
 }
 
 const REEL: &str = "https://www.instagram.com/p/post-1/";
+
+#[test]
+fn a_record_says_why_it_has_no_description() {
+    let env = instagram_env("without-description");
+    env.install_binary("mnesie-binary-acquirer", FAKE_INSTAGRAM_BINARY_ACQUIRER);
+    configure_remote_derive(&env, "7", &remote_response("stop"));
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let connected = fs::read_to_string(&config).expect("configuration");
+    let (alone, _) = connected
+        .split_once("[remote_derive]")
+        .expect("modèle distant");
+    let reason = || {
+        let serve = RunningServe::start(&env);
+        serve.request("/api/library", &[])["entries"][0]["undescribed"].clone()
+    };
+
+    fs::write(&config, alone).expect("configuration");
+    create_instagram_photo_capture(&env, REEL);
+    assert_eq!(reason(), "no_model");
+
+    // Le modèle arrive après : personne ne lui a encore demandé cette fiche.
+    fs::write(&config, &connected).expect("configuration");
+    assert_eq!(reason(), "not_asked");
+
+    // Il ne répond pas : Mnésie réessaiera.
+    run_described_batch(&env, REEL, "safe-web@1");
+    assert_eq!(reason(), "waiting");
+
+    fs::write(env.bin_dir.join("curl-status"), "0").expect("statut");
+    run_described_batch(&env, REEL, "safe-web@1");
+    assert_eq!(reason(), Value::Null);
+}
 
 #[test]
 fn knowledge_batch_keeps_a_searchable_local_card_when_the_model_fails() {
