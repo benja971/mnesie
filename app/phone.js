@@ -193,7 +193,7 @@ const announceChange = () => {
 // L'Envoi dont ce message change l'état. Un morceau ne compte que s'il est refusé, sauf s'il
 // était déjà reçu (409).
 const sendTouchedBy = (id, type, refused) => {
-  if (type === 'share' || type === 'share_file') return id;
+  if (type === 'share' || type === 'share_file' || type === 'reread') return id;
   if (type === 'share_part' && refused && refused.status !== 409) return id.replace(/-\d+$/, '');
   return null;
 };
@@ -251,6 +251,8 @@ const APPLY = {
         title: message.title ?? send.title,
         entry_id: message.record_id ?? send.entry_id,
         error,
+        // Datée par le PC, une relecture se compare à la date de la page.
+        ...(message.is_reread && { is_reread: true, capture_id: message.capture_id, sent_at: message.sent_at }),
         // Un échec oublié ne revient que si le PC reprend cet Envoi.
         forgotten: send.forgotten && message.state === 'failed',
         updated_at: message.updated_at,
@@ -507,6 +509,13 @@ export const openPhone = () => {
     },
     annotateShare: async (id, change) => {
       await queue({ type: 'annotate', share_id: id, ...change, updated_at: now() });
+      push();
+    },
+    reread: async (entry) => {
+      const id = crypto.randomUUID();
+      const send = newSend(id, { url: entry.url, entry_id: entry.id, is_reread: true });
+      await queue({ type: 'reread', record_id: entry.id }, id, ['sends'], (store) => store('sends').put(send, id));
+      await load();
       push();
     },
     send: async (text) => {

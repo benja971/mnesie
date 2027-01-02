@@ -554,6 +554,117 @@ const openPc = async (address = PC) => {
   return { context, page, press, said, copied, hasImage };
 };
 
+test('une page gardée se relit, et garde sa version d’avant', async (t) => {
+  const [bin, text, proof] = ['living-bin', 'living-text', 'living.png'].map((name) => join(home, name));
+  mkdirSync(bin);
+  const drawing = await browser.newPage();
+  await drawing.setContent('<h1>Tarifs d’Atelier Nord</h1><p>Le forfait Studio</p>');
+  await drawing.screenshot({ path: proof });
+  await drawing.close();
+  writeFileSync(
+    join(bin, 'mnesie-page-renderer'),
+    `#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do case "$1" in --url) url="$2"; shift 2 ;; --output-dir) out="$2"; shift 2 ;; *) shift ;; esac; done
+cp ${text} "$out/extractions/page.md"
+echo "<main>$$</main>" > "$out/proofs/dom.html"
+cp ${proof} "$out/proofs/screenshot.png"
+echo '[]' > "$out/discoveries.json"
+printf '{"initial_url":"%s","final_url":"%s","browser":"firefox"}' "$url" "$url" > "$out/provenance.json"
+`,
+    { mode: 0o755 },
+  );
+  const write = (price) => writeFileSync(text, `# Tarifs d’Atelier Nord\n\nLe forfait Studio coûte ${price} euros par mois, avec trois projets et un espace partagé.\n`);
+  write(10);
+  const child = spawn(MNESIE, ['serve', '--port', String(PORT + 11)], { env: { ...env('living'), PATH: `${bin}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready) => child.stdout.once('data', ready));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(15_000);
+  const url = 'https://93.184.216.34/tarifs';
+  let phone;
+  try {
+    const origin = `http://localhost:${PORT + 11}`;
+    const page = await openPage(context, origin);
+    const add = async () => {
+      await page.getByRole('button', { name: 'Ajouter un lien' }).first().click();
+      await page.locator('#link').fill(url);
+      await page.keyboard.press('Enter');
+    };
+    await add();
+    await page.locator('.adding a.sent', { hasText: 'Atelier Nord' }).waitFor();
+    await page.keyboard.press('Escape');
+
+    // Renvoyée, la page se relit depuis la fenêtre d'ajout. Elle n'a pas changé.
+    await add();
+    const row = page.locator('.adding li', { hasText: 'Ajouté le' });
+    await row.getByText("l'ancienne version reste dans la fiche").waitFor();
+    await shot(page, 'pc-proposer-relire');
+    await row.getByRole('button', { name: 'Relire la page' }).click();
+    await row.getByText("le texte n'a pas changé").waitFor();
+    await row.locator('a.sent').click();
+    const versions = page.locator('.card .versions');
+    await versions.getByText("le texte n'a pas changé").waitFor();
+    assert.equal(await versions.locator('details').count(), 0);
+
+    write(15);
+    await versions.getByRole('button', { name: 'Relire la page' }).click();
+    await versions.getByText('le texte avait changé').waitFor();
+    await page.locator('.card').getByText('coûte 15 euros').first().waitFor();
+    // L'heure distingue deux versions du même jour.
+    assert.match(await versions.locator('summary').innerText(), /^Version d'avant, lue le \d+ \S+ à \d+:\d+$/);
+    await versions.locator('summary').click();
+    await versions.getByText('coûte 10 euros').waitFor();
+    await shot(page, 'pc-versions');
+    await versions.locator('summary').click();
+
+    rmSync(text);
+    await versions.getByRole('button', { name: 'Relire la page' }).click();
+    await versions.getByText(/^Pas relue : .* Ta fiche n'a pas changé\.$/).waitFor();
+    await versions.getByRole('button', { name: 'Réessayer' }).waitFor();
+    assert.equal(await page.getByText('à revoir').count(), 0);
+    assert.deepEqual(page.problems, []);
+
+    // Sur le téléphone, la relecture se demande dès le partage.
+    const [entry] = (await (await fetch(`${origin}/api/library`)).json()).entries;
+    const relay = await startRelay();
+    t.after(relay.down);
+    phone = await browser.newContext(devices['Pixel 7']);
+    phone.setDefaultTimeout(10_000);
+    const mobile = await openPage(phone, await relay.pair('phone-1'));
+    await mobile.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
+    const date = () => new Date().toISOString();
+    await relay.send('phone-1', { type: 'record', record_id: entry.id, updated_at: date(), record: entry });
+    await mobile.locator('.row').waitFor();
+    await mobile.evaluate(() => navigator.serviceWorker.ready);
+    await shareFromAndroid(mobile, url);
+    await mobile.getByRole('heading', { name: /^Déjà gardé le/ }).waitFor();
+    await shot(mobile, 'telephone-proposer-relire');
+    await mobile.getByRole('button', { name: 'Relire la page' }).click();
+    await mobile.getByText(/La relecture (attend ton PC|partira)/).waitFor();
+    assert.equal((await relay.next()).type, 'share');
+    const reread = await relay.next();
+    assert.deepEqual([reread.type, reread.record_id], ['reread', entry.id]);
+    await mobile.getByRole('button', { name: 'Terminé' }).click();
+    await mobile.goto(`${relay.origin}/#/reel/${entry.id}`);
+    const status = { type: 'share_status', share_id: reread.id, is_reread: true, record_id: entry.id, url };
+    const block = mobile.locator('.card .versions');
+    await relay.send('phone-1', { ...status, state: 'failed', error: "Cette page n'existe pas ou plus (404).", sent_at: entry.captured_at + 60, updated_at: date() });
+    await block.getByText("Pas relue : Cette page n'existe pas ou plus (404). Ta fiche n'a pas changé.").waitFor();
+    await relay.send('phone-1', { ...status, state: 'done', capture_id: entry.capture_id, sent_at: entry.captured_at + 60, updated_at: date() });
+    await block.getByText("le texte n'a pas changé").waitFor();
+    await block.locator('summary').click();
+    await block.getByText('coûte 10 euros').waitFor();
+    await block.scrollIntoViewIfNeeded();
+    await shot(mobile, 'telephone-versions');
+    assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), await mobile.evaluate(() => innerWidth));
+    assert.deepEqual(mobile.problems, []);
+  } finally {
+    child.kill();
+    await context.close();
+    await phone?.close();
+  }
+});
+
 test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', async () => {
   const { context, page, press, said, copied, hasImage } = await openPc();
   const title = (rank) => page.locator('.row strong').nth(rank).innerText();
