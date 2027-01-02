@@ -27,8 +27,10 @@ Sans `~/.config/mnesie`, enlève `.config/mnesie` de la commande. Le modèle se 
 et les deux index se reconstruisent.
 
 **Garde cette archive comme un mot de passe.** En plus de tes contenus en clair, elle contient les
-clés de tes appareils et le jeton du relais, dans `mnesie/relay/`. Pour une copie sans ces secrets,
-ajoute `--exclude=mnesie/relay` : il faudra alors relier chaque appareil de nouveau.
+clés de tes appareils et le jeton du relais, dans `mnesie/relay/`, et la clé de ton IA si ce PC n'a
+pas de trousseau, dans `mnesie/ai-key.json`. Pour une copie sans ces secrets, ajoute
+`--exclude=mnesie/relay --exclude=mnesie/ai-key.json` : il faudra alors relier chaque appareil et
+donner la clé de nouveau.
 
 La copie que garde le téléphone n'est pas une sauvegarde : il n'a ni les vidéos, ni les originaux.
 
@@ -62,6 +64,8 @@ recherche de Claude Code et celle du terminal répondent `index_unavailable`.
 ~/.local/share/mnesie/
   models/              le modèle de transcription
   relay/               secrets : compte du relais, clés et état de chaque appareil
+  ai.json              l'IA choisie dans l'app, sans sa clé
+  ai-key.json          sa clé, seulement si ce PC n'a pas de trousseau
   drops/               fichiers déposés, le temps de les capturer
   v2/
     captures/          un dossier par Capture : l'original, les textes et les Fiches
@@ -76,6 +80,7 @@ recherche de Claude Code et celle du terminal répondent `index_unavailable`.
     capture-keys/      verrous, sans contenu, comme les fichiers .lock
     capture-ledgers/
     cursors/           pages suivantes des recherches du terminal
+    descriptions-wanted.json   les fiches que tu as demandé à l'IA de décrire
 ```
 
 Une Entrée est ce que l'app appelle une fiche : une source, avec sa dernière Fiche et tes corrections.

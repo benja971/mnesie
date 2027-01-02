@@ -67,10 +67,11 @@ IA, elle n'a que la légende, les paroles et le texte lu. Avec une IA, chaque fi
 une description des images et des synonymes.
 
 **Ce qui sort du PC.** Sans IA ni appareil relié : les demandes aux sites que tu captures, et le
-téléchargement du modèle depuis Hugging Face. Avec une IA, son service reçoit les textes de chaque contenu
-(légende, paroles, page, document, texte lu à l'écran) et 40 images au plus. Il reçoit aussi tes
-notes dictées, si tu demandes à les nettoyer. Claude Code reçoit les fiches et les images qu'il lit.
-[Ce que voit chaque machine](https://mnesie.benjamin-niddam.dev/fonctionnement.html).
+téléchargement du modèle depuis Hugging Face. Avec une IA, son service reçoit les textes de chaque
+contenu (légende, paroles, page, texte lu à l'écran) et 40 images au plus. Il reçoit aussi le texte de tes
+documents, si tu le permets, et tes notes dictées, si tu demandes à les nettoyer. Claude Code reçoit les
+fiches et les images qu'il lit.
+[Qui voit tes données, et ce qui les protège](docs/guide/securite.md).
 
 ## Comment c'est fait
 

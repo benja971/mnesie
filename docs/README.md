@@ -5,6 +5,7 @@
 - [L'app sur le PC](guide/pc.md) : raccourcis, recherche seule, mise à jour
 - [Relier un appareil](guide/relier-un-appareil.md) : téléphone, tablette, navigateur
 - [Tes données sur le disque](guide/donnees.md) : sauvegarder, changer de PC, lire les fichiers
+- [Qui voit tes données, et ce qui les protège](guide/securite.md)
 - [Claude Code](guide/claude-code.md) : les outils du serveur MCP
 - [La ligne de commande](guide/ligne-de-commande.md)
 - [Installer avec Nix](guide/nix.md)
