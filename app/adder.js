@@ -25,7 +25,7 @@ const CAPTURE_FAILURES = {
   web_navigation_failed: "Le site n'a pas donné la page.",
 };
 // Le PC envoie déjà une phrase en français quand il connaît la cause.
-const failureText = ({ error }) => {
+export const failureText = ({ error }) => {
   // Entre parenthèses, l'erreur de l'outil sert au diagnostic.
   const message = (error?.message ?? '').replace(/ \(ERROR:.*\)$/s, '');
   if (/^(YouTube|Sur YouTube,|Ce|Ces|Cet|Cette|Le|La|Les|Mnésie|Scriptor) .+\.$/.test(message)) return message;
@@ -45,7 +45,7 @@ const isKept = (send, entry) => send.state === 'known' || Boolean(send.known && 
 const idOf = (send) => send.id ?? `${send.job_id}-${send.position}`;
 
 /**
- * Ouvre la fenêtre. `tools` : `sends`, `entryOf`, `thumbnail`, `send`, `retry`, `forget`, `open`,
+ * Ouvre la fenêtre. `tools` : `sends`, `entryOf`, `thumbnail`, `send`, `retry`, `forget`, `open`, `offer`,
  * et `takesFiles` quand la fenêtre reçoit des fichiers.
  * `isPhone` : en feuille, depuis `button`. `typing` : prêt à écrire. `closed` reçoit le texte en cours.
  */
@@ -127,7 +127,7 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
     ];
     const attributes = { 'data-move': idOf(send), 'data-state': send.state };
     if (isDone && entry) {
-      return h('li', attributes, h('a', { class: 'sent', href: `#/reel/${entry.id}`, onclick: (event) => (event.preventDefault(), leave(), tools.open(entry)) }, content, icon('forward', 13)));
+      return h('li', attributes, h('a', { class: 'sent', href: `#/reel/${entry.id}`, onclick: (event) => (event.preventDefault(), leave(), tools.open(entry)) }, content, icon('forward', 13)), isKnown && tools.offer(entry));
     }
     return h(
       'li',

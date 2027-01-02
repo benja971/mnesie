@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::error::{AgentErrorCode, coded_error};
 use super::removals::Removals;
 use super::{
     Job, JobOperation, LedgerEvent, Manifest, RemoteProvenance, captures_dir, entries,
@@ -9,6 +10,9 @@ use super::{
 };
 use crate::resource::directory_size;
 use anyhow::{Context, Result, bail};
+
+/// Relit une page : une Capture de plus seulement si elle a changé.
+pub(super) const REFRESH: &str = "refresh";
 
 pub(super) enum AcquisitionResult<T> {
     Ready(T),
@@ -89,7 +93,8 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
         AcquisitionResult::Cancelled => return Ok(Publication::Cancelled),
     };
     let capture_lock = lock_capture_key(&source_hash)?;
-    if let Some(capture_id) = find_capture_by_source_hash(&source_hash)? {
+    let known = find_capture_by_source_hash(&source_hash)?;
+    if let Some(capture_id) = known.clone() {
         match job.policy.snapshot.duplicate_mode.as_str() {
             "reuse" => {
                 drop(capture_lock);
@@ -100,7 +105,7 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
                 });
             }
             "fail" => bail!("Capture already exists for this Source"),
-            "create" => {}
+            "create" | REFRESH => {}
             _ => bail!("invalid Policy duplicate_mode"),
         }
     }
@@ -113,6 +118,16 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
     if job.policy.snapshot.duplicate_mode == "reuse"
         && matches!(job.operation, JobOperation::Capture { .. })
         && let Some(capture_id) = find_page(&prepared.manifest)?
+    {
+        return Ok(Publication::Published {
+            capture_id,
+            partial: false,
+            reused: true,
+        });
+    }
+    if job.policy.snapshot.duplicate_mode == REFRESH
+        && let Some(capture_id) = known
+        && !has_changed(&capture_id, &prepared.manifest)?
     {
         return Ok(Publication::Published {
             capture_id,
@@ -140,6 +155,26 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
         partial: prepared.partial,
         reused: false,
     })
+}
+
+/// Compare le texte lu, car le HTML change souvent sans que la page change. Une page qui mène
+/// ailleurs, à une connexion par exemple, ne remplace pas la bonne version.
+fn has_changed(known: &str, page: &Manifest) -> Result<bool> {
+    let (_, known) = entries::capture(known)?;
+    if !entries::is_same_address(&known.source.locator, &page.source.locator) {
+        return Err(coded_error(
+            AgentErrorCode::PageMoved,
+            "Cette adresse mène maintenant à une autre page.",
+        ));
+    }
+    let text = |manifest: &Manifest| {
+        manifest
+            .extractions
+            .iter()
+            .find(|extraction| extraction.artifact_id == "extraction-markdown")
+            .map(|extraction| extraction.sha256.clone())
+    };
+    Ok(text(&known) != text(page))
 }
 
 /// La Capture de cette page, sauf si son Entrée est retirée : elle resterait cachée.
