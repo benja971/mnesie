@@ -14,6 +14,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 use crate::binary::ensure_present_in;
+use crate::confine::Network;
 use crate::resource::ResourceBudget;
 
 mod reel;
@@ -450,7 +451,7 @@ fn run_output(
     budget: Option<&ResourceBudget<'_>>,
 ) -> Result<std::process::Output> {
     match budget {
-        Some(budget) => budget.output(command),
+        Some(budget) => budget.confined_output(command, Network::None),
         None => command.output().context("launching Provider"),
     }
 }

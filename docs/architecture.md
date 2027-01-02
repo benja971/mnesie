@@ -34,7 +34,8 @@ Les chemins en `src/` sont dans `apps/mnesie/`.
 3. **La Capture** garde l'original et en extrait les textes : `social_capture.rs`,
    `youtube_capture.rs`, `youtube_post.rs`, `instagram_profile.rs` et `web_capture.rs`, dans
    `src/agent/`. Les outils externes (`ffmpeg`, `yt-dlp`, `tesseract`…) sont bornés en durée et en
-   disque par `src/resource.rs`. Une Capture publiée ne change plus.
+   disque par `src/resource.rs`, et [enfermés](security/outils-enfermes.md) par `src/confine.rs`. Une
+   Capture publiée ne change plus.
 4. **La Fiche** est écrite deux fois : tout de suite depuis les textes (`src/local_derive.rs`), puis
    par le modèle distant s'il est configuré (`src/remote_derive.rs`).
 5. **L'Entrée** réunit les Captures et les Fiches d'une même Source (`src/agent/entries.rs`). C'est ce

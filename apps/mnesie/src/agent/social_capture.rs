@@ -13,6 +13,7 @@ use super::{
     SourceIdentity, instagram_profile, now_secs, read_job, sha256_bytes, sha256_file,
     youtube_capture,
 };
+use crate::confine::Network;
 use crate::resource::ResourceBudget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +84,7 @@ impl Acquisition for SocialAcquisition<'_> {
         let mut version_command = Command::new("yt-dlp");
         version_command.args(["--ignore-config", "--version"]);
         let version = budget
-            .output(&mut version_command)
+            .confined_output(&mut version_command, Network::None)
             .context("launching yt-dlp --version")?;
         if !version.status.success() {
             bail!("yt-dlp --version failed");
@@ -99,7 +100,7 @@ impl Acquisition for SocialAcquisition<'_> {
             ])
             .arg(self.url);
         let output = budget
-            .output(&mut metadata_command)
+            .confined_output(&mut metadata_command, Network::Web)
             .context("launching yt-dlp Instagram metadata extraction")?;
         if !output.status.success() {
             bail!(

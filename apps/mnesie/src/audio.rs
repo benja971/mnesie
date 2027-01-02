@@ -7,6 +7,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 use crate::binary::ensure_present_in;
+use crate::confine::Network;
 use crate::resource::ResourceBudget;
 
 pub fn extract_audio_limited(
@@ -25,7 +26,7 @@ pub fn extract_audio_limited(
         .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
         .arg(output_wav);
     let output = budget
-        .output(&mut command)
+        .confined_output(&mut command, Network::None)
         .context("failed to launch `ffmpeg`")?;
     if !output.status.success() {
         bail!(

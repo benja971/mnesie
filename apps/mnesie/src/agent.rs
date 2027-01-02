@@ -32,6 +32,7 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
 
 use crate::config::Config;
+use crate::confine::Network;
 use crate::resource::ResourceBudget;
 use crate::unique_id::unique_id;
 use crate::{audio, former_name, frames, transcribe};
@@ -2934,22 +2935,17 @@ fn extract_pdf_document(
     let output_path = output_dir.join("pdf-text.txt");
     let mut command = Command::new("pdftotext");
     command.args(["-layout"]).arg(proof_path).arg(&output_path);
-    let output = budget.output(&mut command).map_err(|error| {
-        document_failure(
-            CAPABILITY,
-            text_provider.clone(),
-            "extraction_failed",
-            error,
-        )
-    })?;
-    provider_succeeded("pdftotext", &output).map_err(|error| {
-        document_failure(
-            CAPABILITY,
-            text_provider.clone(),
-            "extraction_failed",
-            error,
-        )
-    })?;
+    budget
+        .confined_output(&mut command, Network::None)
+        .and_then(|output| provider_succeeded("pdftotext", &output))
+        .map_err(|error| {
+            document_failure(
+                CAPABILITY,
+                text_provider.clone(),
+                "extraction_failed",
+                error,
+            )
+        })?;
     let extraction = document_extraction(
         "extraction-pdf-text",
         "extractions/pdf-text.txt",
@@ -3058,7 +3054,7 @@ fn ocr_image(
     let mut command = tesseract();
     command.args([target.image_path, Path::new("stdout"), Path::new("tsv")]);
     let output = budget
-        .output(&mut command)
+        .confined_output(&mut command, Network::None)
         .map_err(|error| Box::new(ocr_extraction_failure(provider.clone(), error)))?;
     provider_succeeded("tesseract", &output)
         .map_err(|error| Box::new(ocr_extraction_failure(provider.clone(), error)))?;
@@ -3210,7 +3206,7 @@ fn document_provider(
 fn pdf_page_count(proof_path: &Path, budget: &ResourceBudget<'_>) -> Result<u32> {
     let mut command = Command::new("pdfinfo");
     command.arg(proof_path);
-    let output = budget.output(&mut command)?;
+    let output = budget.confined_output(&mut command, Network::None)?;
     provider_succeeded("pdfinfo", &output)?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines()
@@ -3943,7 +3939,7 @@ fn capture_frame_ocr(
             Path::new("stdout"),
             Path::new("tsv"),
         ]);
-        let output = budget.output(&mut command)?;
+        let output = budget.confined_output(&mut command, Network::None)?;
         provider_succeeded("tesseract", &output)?;
         let (text, regions) = parse_tesseract_tsv(&output.stdout)?;
         let (_, index) = frame

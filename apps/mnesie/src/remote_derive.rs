@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::agent::CodedError;
 use crate::config::{Config, RemoteDeriveConfig};
+use crate::confine::{self, Network};
 use crate::inference::{
     Attempt, Content, Part, Question, Schema, TRUNCATED, answer, complete, settings,
 };
@@ -523,11 +524,10 @@ fn request_images(images: &[&Input], scratch: &Path) -> Result<Vec<PathBuf>> {
             .concat();
         let layout = if tiled { "2x2" } else { "1x1" };
         let filter = format!("{views}{labels}concat=n={}:v=1,tile={layout}", group.len());
-        let result = command
+        command
             .args(["-filter_complex", &filter, "-frames:v", "1", "-q:v", "4"])
-            .arg(&output)
-            .output()
-            .context("launching ffmpeg")?;
+            .arg(&output);
+        let result = confine::output(&mut command, Some(scratch), Network::None)?;
         if !result.status.success() {
             bail!(
                 "ffmpeg could not prepare images: {}",
