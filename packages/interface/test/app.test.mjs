@@ -407,7 +407,7 @@ case "$last" in
   */api/show) echo '{"capabilities":["completion","vision"]}'; exit ;;
 esac
 while [ "$1" != --output ]; do shift; done
-if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo '{}' > "$2"; printf 401; exit 22; fi
+if grep -q bonne-cle && [ ! -e ${join(home, bin)}/refuse ]; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo '{}' > "$2"; printf 401; exit 22; fi
 `;
   writeFileSync(join(home, bin, 'curl'), script, { mode: 0o755 });
   writeFileSync(join(home, bin, 'secret-tool'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -415,7 +415,14 @@ if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo 
   await new Promise((ready) => child.stdout.once('data', ready));
   const context = await browser.newContext({ viewport: { width: 1240, height: 860 } });
   try {
-    const page = await openPage(context, `http://localhost:${PORT + 12}/#/parametres/ia`);
+    const page = await openPage(context, `http://localhost:${PORT + 12}`);
+    const invitation = page.getByRole('link', { name: /Brancher une IA.*Et retrouver/s });
+    await invitation.waitFor();
+    await shot(page, 'pc-ia-invitation');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-ia-invitation');
+    await page.setViewportSize({ width: 1240, height: 860 });
+    await invitation.click();
     await page.getByRole('heading', { name: 'Branche ton IA' }).waitFor();
     await shot(page, 'pc-ia-vide');
     await page.getByRole('button', { name: 'Choisir OpenAI' }).click();
@@ -445,6 +452,25 @@ if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo 
     await page.getByRole('switch', { name: 'Envoyer tes PDF et documents' }).click();
     await page.getByText('Restent sur ce PC').waitFor();
     await shot(page, 'pc-ia-branchee');
+
+    // Une fiche déjà là se décrit à la demande. Une clé refusée la met en attente, et le dit.
+    writeFileSync(join(home, bin, 'refuse'), '');
+    await page.getByRole('heading', { name: /sans description/ }).waitFor();
+    await page.getByText(/chez OpenAI, qui te facturera/).waitFor();
+    await shot(page, 'pc-ia-sans-description');
+    await page.getByRole('button', { name: /^L(es|a) décrire$/ }).click();
+    await page.getByText('Ton IA ne répond plus.').waitFor({ timeout: 30_000 });
+    await page.getByRole('link', { name: /Bibliothèque/ }).first().click();
+    await page.getByRole('link', { name: /Ton IA ne répond plus.*description/s }).waitFor();
+    await shot(page, 'pc-ia-bloquee-bibliotheque');
+    await page.getByRole('link', { name: /Ton IA ne répond plus/ }).click();
+    await page.getByRole('button', { name: 'Essayer de nouveau' }).click();
+    await page.getByText('Clé refusée.').waitFor();
+    await shot(page, 'pc-ia-bloquee');
+    rmSync(join(home, bin, 'refuse'));
+    await page.getByRole('button', { name: 'Essayer de nouveau' }).click();
+    await page.getByText('Ton IA répond. Les descriptions reprennent.').waitFor();
+    await page.getByText('Clé refusée.').waitFor({ state: 'hidden' });
 
     // Une autre IA ne remplace celle-ci qu'une fois branchée, et n'hérite pas de sa clé.
     await page.getByRole('button', { name: 'Changer' }).click();
@@ -478,6 +504,12 @@ if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo 
     await page.getByRole('button', { name: 'Annuler' }).click();
     await page.getByRole('button', { name: 'Débrancher' }).click();
     await page.getByRole('heading', { name: 'Branche ton IA' }).waitFor();
+    await page.getByRole('link', { name: /Bibliothèque/ }).first().click();
+    await page.getByRole('button', { name: "Fermer l'invitation" }).click();
+    await invitation.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.locator('.row').first().waitFor();
+    assert.equal(await invitation.count(), 0);
     assert.deepEqual(page.problems, []);
   } finally {
     child.kill();
@@ -1192,7 +1224,7 @@ test('le PC : la partie détaillée se lit, se copie et se demande', async () =>
 
   // Des paroles sans rapport restent consultables, mais repliées et hors de la copie.
   await page.locator('.row', { hasText: 'La pâte à crêpes' }).click();
-  await page.locator('.card').getByText("Aucune IA n'est branchée").waitFor();
+  await page.locator('.card').getByText('Pas encore décrit. Brancher une IA').waitFor();
   await screen.getByText('Не матеріал').waitFor({ state: 'hidden' });
   await screen.locator('summary', { hasText: 'Transcription illisible' }).click();
   await screen.getByText('Не матеріал').waitFor();

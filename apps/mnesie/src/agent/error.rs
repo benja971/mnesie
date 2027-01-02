@@ -66,6 +66,16 @@ impl AgentErrorCode {
         Self::AiTooSlow,
     ];
 
+    /// Ce que seule la personne peut régler. Redemander avant échouerait de la même façon.
+    pub const AI_BLOCKED: [Self; 6] = [
+        Self::AiAddressRefused,
+        Self::AiKeyMissing,
+        Self::AiKeyRefused,
+        Self::AiKeyringLocked,
+        Self::AiCreditExhausted,
+        Self::AiModelUnknown,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidDeriveTarget => "invalid_derive_target",

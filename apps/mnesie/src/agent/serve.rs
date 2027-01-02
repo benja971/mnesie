@@ -324,6 +324,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         )
         .route("/api/relay", get(read_relay).put(change_relay))
         .route("/api/relay/check", post(check_relay))
+        .route("/api/ai/describe", post(describe_missing))
         .route("/api/ai/documents", put(send_documents))
         .route("/api/ai", put(connect_ai).delete(unplug_ai))
         .route("/api/ai/check", post(check_ai))
@@ -583,6 +584,11 @@ async fn connect_ai(Json(request): Json<own_ai::Request>) -> ApiResult {
 
 async fn send_documents(Json(documents): Json<own_ai::DocumentsChoice>) -> ApiResult {
     blocking(move || own_ai::send_documents(&documents)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn describe_missing(Json(asked): Json<own_ai::ToDescribe>) -> ApiResult {
+    blocking(move || own_ai::describe(asked)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
