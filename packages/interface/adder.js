@@ -8,6 +8,7 @@ import { android } from './phone.js';
 
 const CLOSING = 110;
 const KNOWN = 'Déjà dans ta bibliothèque';
+const GROUPS = /** @type {const} */ (['En cours', 'Ajoutés', KNOWN, 'Pas ajoutés']);
 export const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long' });
 
 export const SEND_STATES = {
@@ -141,7 +142,7 @@ export const openAdder = (tools, { isPhone, button, typing, draft = '', closed }
       if (isKept(send, tools.entryOf(send)) && (send.state === 'known' || watched.has(idOf(send)))) return KNOWN;
       return send.state === 'failed' ? 'Pas ajoutés' : SEND_STATES[send.state] ? 'En cours' : watched.has(idOf(send)) ? 'Ajoutés' : null;
     });
-    const names = ['En cours', 'Ajoutés', KNOWN, 'Pas ajoutés'].filter((name) => groups.has(name));
+    const names = GROUPS.filter((name) => groups.has(name));
     list.replaceChildren(
       ...names.map((name) => h('section', {}, h('h3', { 'data-move': name }, name), h('ul', {}, groups.get(name).map(row)))),
       ...(isPhone && !names.length ? [h('p', { class: 'none', 'data-move': 'none' }, 'Tu peux aussi envoyer à Mnésie depuis le menu Partager.')] : []),

@@ -5,3 +5,5 @@
 !packages/app-version
 !packages/interface
 packages/interface/test
+packages/interface/types
+packages/interface/tsconfig.json

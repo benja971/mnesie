@@ -202,6 +202,7 @@
             pageRenderer
             pageRendererTest
             appTest
+            pkgs.typescript
             binaryAcquirer
             pkgs.cargo-deny
             pkgs.cargo-machete

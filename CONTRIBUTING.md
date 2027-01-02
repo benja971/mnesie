@@ -68,6 +68,12 @@ Avec Nix, `mnesie-app-test` lance les mêmes tests. Un nouveau fichier s'ajoute 
 `apps/mnesie/src/agent/serve.rs`, et à `FILES` dans `sw.js` pour s'ouvrir hors ligne. L'empreinte qui
 fait prendre la nouvelle version aux téléphones se calcule seule (`packages/app-version`).
 
+Les types s'écrivent en commentaires JSDoc et se vérifient à part. Rien n'est compilé :
+
+```bash
+npx -p typescript@5.9 tsc -p packages/interface   # avec Nix : tsc -p packages/interface
+```
+
 ### La fenêtre du PC
 
 ```bash

@@ -31,7 +31,13 @@ const result = (request) =>
     request.onerror = () => reject(request.error);
   });
 
-// Rend la main une fois l'écriture sur le disque : l'accusé de réception en dépend.
+/** @typedef {(name: string) => IDBObjectStore} Stores Une table de la base, par son nom. */
+
+/**
+ * Rend la main une fois l'écriture sur le disque : l'accusé de réception en dépend.
+ * @param {string[]} names
+ * @param {(store: Stores) => unknown} work
+ */
 const write = async (names, work) => {
   const transaction = (await database()).transaction(names, 'readwrite', { durability: 'strict' });
   const done = new Promise((resolve, reject) => {
@@ -61,9 +67,9 @@ export const describeDevice = async ({ userAgent: sent, userAgentData, maxTouchP
   const written = /Android [^;)]+; ([^;)]+?)(?: Build\/[^;)]*)?[;)]/.exec(userAgent)?.[1];
   const asked = written === 'K' ? await userAgentData?.getHighEntropyValues?.(['model']).catch(() => null) : null;
   const model = asked?.model || (/^(?:K|wv|Mobile|Tablet|rv:.*)$/.test(written ?? 'K') ? null : written);
-  const machine = model ?? [[/iPad/, 'iPad'], [/iPhone/, 'iPhone'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS/, 'Mac'], [/Linux/, 'Linux']].find(([pattern]) => pattern.test(userAgent))?.[1];
+  const machine = model ?? /** @type {[RegExp, string][]} */ ([[/iPad/, 'iPad'], [/iPhone/, 'iPhone'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS/, 'Mac'], [/Linux/, 'Linux']]).find(([pattern]) => pattern.test(userAgent))?.[1];
   if (android) return { name: machine ?? 'Android', kind };
-  const program = [[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(([pattern]) => pattern.test(userAgent))?.[1] ?? 'Navigateur';
+  const program = /** @type {[RegExp, string][]} */ ([[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]).find(([pattern]) => pattern.test(userAgent))?.[1] ?? 'Navigateur';
   return { name: machine ? `${program} sur ${machine}` : program, kind };
 };
 
@@ -128,7 +134,13 @@ const entryIdForContent = async (sha256) => hex(new Uint8Array(await crypto.subt
 
 const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
 
-// Chiffre puis range un message : il partira dès que le réseau le permet.
+/**
+ * Chiffre puis range un message : il partira dès que le réseau le permet.
+ * @param {{ type: string, [field: string]: unknown }} message
+ * @param {string} [id]
+ * @param {string[]} [alongside]
+ * @param {(store: Stores) => unknown} [change]
+ */
 const queue = async (message, id = crypto.randomUUID(), alongside = [], change = () => {}) => {
   const known = await pairing();
   if (!known) throw new Error("Cet appareil n'est pas appairé.");
@@ -258,6 +270,7 @@ export const flush = () =>
 
 const STATES = { queued: 'queued', running: 'capturing', done: 'done', failed: 'failed' };
 
+/** @param {{ mime?: string, data?: string }} image */
 const toBlob = ({ mime, data }) =>
   new Blob([Uint8Array.from(atob(data), (character) => character.charCodeAt(0))], { type: mime });
 
@@ -321,6 +334,7 @@ const APPLY = {
 
 // Un PC éteint n'annonce pas la fin de ses sessions : après ce délai, le téléphone ne les dit plus en cours.
 const LIVE_MS = 3_600_000;
+/** @param {{ known: any[], sessions: any[], updated_at?: string }} [received] */
 export const assistantsFrom = ({ known, sessions, updated_at: date } = { known: [], sessions: [] }) => {
   const isOld = Date.now() - Date.parse(date) > LIVE_MS;
   return { known, sessions: sessions.map((session) => ({ ...session, ended_at: session.ended_at ?? (isOld ? session.seen_at : null) })) };
@@ -336,7 +350,7 @@ const readTogether = async (relay, messages) => {
   const results = await Promise.allSettled(messages.map((message) => relay.read(message)));
   const read = [];
   let unreadable = 0;
-  for (const [index, { value, reason }] of results.entries()) {
+  for (const [index, { value, reason }] of /** @type {{ value?: any, reason?: unknown }[]} */ (results).entries()) {
     if (value) read.push({ message: messages[index], content: value });
     // Déjà acquitté ailleurs.
     else if (reason instanceof RelayError && reason.status === 404) continue;

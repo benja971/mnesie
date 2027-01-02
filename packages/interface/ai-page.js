@@ -184,7 +184,7 @@ export const aiPage = ({ source, rerender, update }) => {
     Object.assign(draft, { trial: null, error: null });
     const end = target.selectionStart;
     rerender();
-    const again = document.getElementById(target.id);
+    const again = /** @type {HTMLInputElement} */ (document.getElementById(target.id));
     again?.focus();
     if (again?.type !== 'radio') again?.setSelectionRange(end, end);
   };

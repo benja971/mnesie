@@ -33,9 +33,11 @@ const FILES = [
   '/icons/mnesie.svg',
 ];
 
+const worker = /** @type {WorkerScope} */ (/** @type {unknown} */ (self));
+
 self.addEventListener('install', (event) => {
   const requests = FILES.map((file) => new Request(file, { cache: 'reload' }));
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(requests)).then(() => worker.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -43,7 +45,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((names) => Promise.all(names.filter((name) => name !== VERSION).map((name) => caches.delete(name))))
-      .then(() => self.clients.claim()),
+      .then(() => worker.clients.claim()),
   );
 });
 
@@ -53,7 +55,7 @@ const receiveShare = async (event) => {
     const form = await event.request.formData();
     const text = ['text', 'url', 'title'].map((name) => form.get(name)).filter(Boolean).join('\n');
     const id = await share(text);
-    await self.registration.sync?.register('outbox').catch(() => {});
+    await worker.registration.sync?.register('outbox').catch(() => {});
     event.waitUntil(flush().catch(() => {}));
     return Response.redirect(`/#/partage/${id}`, 303);
   } catch (error) {

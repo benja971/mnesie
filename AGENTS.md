@@ -20,7 +20,7 @@ pas à chaque PR.
 ### CI/CD (`.github/workflows/ci.yml`)
 
 - **`check`** : sur chaque push/PR vers `main`/`develop`. `cargo fmt --check`, `cargo clippy
-  --all-targets -- -D warnings`, `cargo build`, `cargo test`. Doit passer avant tout merge.
+  --all-targets -- -D warnings`, `cargo build`, `cargo test`, et pour l'interface `tsc` et ses tests. Doit passer avant tout merge.
 - **`appimage`** puis **`appimage-test`** : construit l'AppImage avec Nix, puis l'essaie sans Nix
   sur Ubuntu et dans d'autres distributions en conteneur.
 - **`release`** : seulement sur un tag `v*` (ex. `v1.0.0`) qui passe les autres jobs. Joint

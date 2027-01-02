@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/assets" "$work/java" "$work/classes" "$work/dex"
 cp -r "$root/packages/interface" "$work/assets/app"
-rm -r "$work/assets/app/test" "$work/assets/app/sw.js"
+rm -r "$work/assets/app/"{test,types,tsconfig.json,sw.js}
 
 flags=()
 if [[ "${2:-}" == --debug ]]; then flags+=(--debug-mode); fi
