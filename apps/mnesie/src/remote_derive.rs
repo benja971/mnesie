@@ -4,19 +4,17 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Config, RemoteDeriveConfig};
 use crate::confine::{self, Network};
+use crate::inference::{Attempt, Content, Part, Question, Schema, TRUNCATED, answer, complete};
 use crate::local_derive::{self, Cli, Input};
 use crate::{detail_derive, frames, profile_derive};
 
@@ -28,7 +26,7 @@ const TILES_PER_MOSAIC: usize = 4;
 const MAX_TEXT_CHARS: usize = 200_000;
 /// Arrête une énumération sans fin, sans priver une longue liste de ses derniers outils.
 const MAX_TOOLS: usize = 40;
-pub const MAX_TOKENS: u32 = 2_500;
+pub const MAX_TOKENS: usize = 2_500;
 /// Ce qu'une Source demande : un souvenir se contente de la Fiche courte, les autres
 /// natures ont une partie détaillée.
 const NATURES: [&str; 5] = [KEEPSAKE, "conseils", "tutoriel", "catalogue", "explication"];
@@ -105,22 +103,6 @@ struct Description {
     nature: String,
     #[serde(default)]
     son: String,
-}
-
-#[derive(Deserialize)]
-struct ChatResponse {
-    choices: Vec<ChatChoice>,
-}
-
-#[derive(Deserialize)]
-struct ChatChoice {
-    finish_reason: Option<String>,
-    message: ChatMessage,
-}
-
-#[derive(Deserialize)]
-struct ChatMessage {
-    content: Option<String>,
 }
 
 pub fn run(arguments: Vec<OsString>) -> Result<()> {
@@ -295,23 +277,16 @@ fn describe(
     images: &[&Input],
     scratch: &Path,
 ) -> Result<Description> {
-    let mut content = vec![json!({"type": "text", "text": prompt})];
-    content.extend(image_parts(images, scratch)?);
+    let mut parts = vec![Part::Text(prompt.to_string())];
+    parts.extend(image_parts(images, scratch)?);
     let text = json!({"type": "string"});
     // Une borne dans le schéma arrête une énumération sans fin, qu'une consigne laisse passer.
     let list =
         |limit: usize| json!({"type": "array", "items": {"type": "string"}, "maxItems": limit});
-    let body = json!({
-        "model": config.model,
-        "temperature": 0,
-        "max_tokens": MAX_TOKENS,
-        "messages": [{"role": "user", "content": content}],
-        // Extension vLLM : coupe le raisonnement, inutile pour cette sortie courte.
-        "chat_template_kwargs": {"enable_thinking": false},
-        "response_format": {"type": "json_schema", "json_schema": {
-            "name": "description",
-            "strict": true,
-            "schema": {
+    let question = Question {
+        schema: Some(Schema {
+            name: "description",
+            shape: json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["titre", "theme", "resume", "points_cles", "outils", "visuel", "termes_fr", "termes_en", "type", "son"],
@@ -322,10 +297,11 @@ fn describe(
                     "type": {"type": "string", "enum": NATURES},
                     "son": {"type": "string", "enum": VOICES.map(|(name, _)| name)},
                 },
-            },
-        }},
-    });
-    let answer = complete_text(config, &body, scratch)?;
+            }),
+        }),
+        ..Question::new(Content::Parts(parts), MAX_TOKENS)
+    };
+    let answer = complete_text(config, &question, scratch)?;
     let mut description: Description =
         serde_json::from_str(&answer).context("parsing remote model description")?;
     let mut summary = description.resume.clone();
@@ -347,19 +323,20 @@ fn describe(
     Ok(description)
 }
 
-/// Température d'une seconde demande : à zéro, le modèle referait la même erreur.
-const RETRY_TEMPERATURE: f64 = 0.3;
-
 /// Une phrase refaite est courte. Au-delà de quelques-unes, les lettres étrangères sont
 /// seulement retirées.
-const MAX_REPAIRED_TEXT: u32 = 1_000;
+const MAX_REPAIRED_TEXT: usize = 1_000;
 const MAX_REPAIRS: usize = 5;
 
 /// Rend une réponse écrite par le modèle. Une réponse coupée ou sans fin est redemandée une
 /// fois, et la première est gardée si la suivante ne vaut pas mieux. Un mot qui change
 /// d'alphabet est corrigé dans sa seule phrase : dans une réponse entière, le modèle le refait.
-pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
-    let whole = whole_answer(config, body, scratch)?;
+pub fn complete_text(
+    config: &RemoteDeriveConfig,
+    question: &Question,
+    scratch: &Path,
+) -> Result<String> {
+    let whole = whole_answer(config, question, scratch)?;
     let Ok(mut value) = serde_json::from_str::<Value>(&whole) else {
         return Ok(whole);
     };
@@ -377,8 +354,12 @@ pub fn complete_text(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) 
     Ok(value.to_string())
 }
 
-fn whole_answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
-    let first = answer(config, body, scratch)?;
+fn whole_answer(
+    config: &RemoteDeriveConfig,
+    question: &Question,
+    scratch: &Path,
+) -> Result<String> {
+    let first = answer(config, question, scratch)?;
     let hint = match first.as_deref().map(cut_text) {
         Some(None) => return first.context(TRUNCATED),
         Some(Some(cut)) => format!(
@@ -386,18 +367,9 @@ fn whole_answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Re
         ),
         None => "Ta réponse précédente ne finissait jamais. Réécris-la, plus courte, et ferme chaque texte.".to_string(),
     };
-    let mut retry = body.clone();
-    if let Some(fields) = retry.as_object_mut() {
-        fields.insert("temperature".to_string(), json!(RETRY_TEMPERATURE));
-    }
-    match retry.pointer_mut("/messages/0/content") {
-        Some(Value::String(prompt)) => {
-            prompt.push_str("\n\n");
-            prompt.push_str(&hint);
-        }
-        Some(Value::Array(parts)) => parts.push(json!({"type": "text", "text": hint})),
-        _ => {}
-    }
+    let mut retry = question.clone();
+    retry.attempt = Attempt::Again;
+    retry.content.push_text(hint);
     let second = answer(config, &retry, scratch).ok().flatten();
     second
         .filter(|second| first.is_none() || cut_text(second).is_none())
@@ -407,16 +379,16 @@ fn whole_answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Re
 
 /// La phrase corrigée par le modèle, sauf s'il échoue ou répond autre chose qu'elle.
 fn repair(config: &RemoteDeriveConfig, text: &str, scratch: &Path) -> Option<String> {
-    let body = json!({
-        "model": config.model,
-        "temperature": 0,
-        "max_tokens": MAX_REPAIRED_TEXT,
-        "messages": [{"role": "user", "content": format!(
+    let question = Question::new(
+        Content::Text(format!(
             "Dans ce texte français, un mot contient par erreur des lettres d'un autre alphabet. Remplace ce mot par le mot français qui convient et ne change rien d'autre. Réponds seulement avec le texte corrigé.\n\n{text}"
-        )}],
-        "chat_template_kwargs": {"enable_thinking": false},
-    });
-    let repaired = complete(config, &body, scratch).ok()?.trim().to_string();
+        )),
+        MAX_REPAIRED_TEXT,
+    );
+    let repaired = complete(config, &question, scratch)
+        .ok()?
+        .trim()
+        .to_string();
     let (before, after) = (text.chars().count(), repaired.chars().count());
     let is_same_text = after.saturating_mul(4) >= before.saturating_mul(3)
         && after
@@ -503,36 +475,14 @@ fn is_latin(letter: char) -> bool {
     letter.is_alphabetic() && letter < '\u{250}'
 }
 
-const TRUNCATED: &str = "remote model output was truncated at its token limit";
-
-/// Envoie une demande au modèle et rend sa réponse entière.
-pub fn complete(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<String> {
-    answer(config, body, scratch)?.context(TRUNCATED)
-}
-
-/// `None` si le modèle s'est arrêté à sa limite de jetons.
-fn answer(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Option<String>> {
-    let response: ChatResponse = serde_json::from_slice(&post(config, body, scratch)?)
-        .context("parsing remote model response")?;
-    let choice = response
-        .choices
-        .into_iter()
-        .next()
-        .context("remote model returned no choice")?;
-    let is_whole = choice.finish_reason.as_deref() != Some("length");
-    Ok(is_whole.then(|| choice.message.content.unwrap_or_default()))
-}
-
-/// Les images préparées, dans la forme attendue par l'API.
-pub fn image_parts(images: &[&Input], scratch: &Path) -> Result<Vec<Value>> {
+/// Les images préparées pour une demande.
+pub fn image_parts(images: &[&Input], scratch: &Path) -> Result<Vec<Part>> {
     request_images(images, scratch)?
         .iter()
         .map(|path| {
-            let bytes = fs::read(path).context("reading prepared image")?;
-            Ok(json!({
-                "type": "image_url",
-                "image_url": {"url": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))},
-            }))
+            Ok(Part::Jpeg(
+                fs::read(path).context("reading prepared image")?,
+            ))
         })
         .collect()
 }
@@ -581,75 +531,6 @@ fn request_images(images: &[&Input], scratch: &Path) -> Result<Vec<PathBuf>> {
         prepared.push(output);
     }
     Ok(prepared)
-}
-
-/// Appelle l'API avec `curl`. La clé passe par stdin : elle n'apparaît ni dans
-/// les arguments du processus, ni dans un fichier, ni dans une erreur.
-fn post(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Vec<u8>> {
-    if !config.base_url.starts_with("https://") {
-        bail!("remote_derive.base_url must use https");
-    }
-    let key = fs::read_to_string(&config.api_key_file).with_context(|| {
-        format!(
-            "reading remote Derive API key {}",
-            config.api_key_file.display()
-        )
-    })?;
-    let key = key.trim();
-    if key.is_empty()
-        || !key
-            .chars()
-            .all(|character| character.is_ascii_graphic() && !matches!(character, '"' | '\\'))
-    {
-        bail!("remote Derive API key file does not contain a single valid key");
-    }
-    let body_path = scratch.join("body.json");
-    fs::write(
-        &body_path,
-        serde_json::to_vec(body).context("serializing remote Derive request")?,
-    )
-    .context("writing remote Derive request")?;
-    let response_path = scratch.join("response.json");
-    let mut child = Command::new("curl")
-        // `-q` d'abord : ignore un ~/.curlrc qui changerait la destination.
-        .args(["-q", "--silent", "--show-error", "--fail-with-body"])
-        .args(["--proto", "=https", "--connect-timeout", "20"])
-        .args(["--max-time", "180", "--retry", "1"])
-        .args(["--header", "Content-Type: application/json"])
-        .arg("--data-binary")
-        .arg(format!("@{}", body_path.display()))
-        .arg("--output")
-        .arg(&response_path)
-        .args(["--config", "-"])
-        .arg(format!(
-            "{}/chat/completions",
-            config.base_url.trim_end_matches('/')
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("launching curl")?;
-    child
-        .stdin
-        .take()
-        .context("opening curl configuration input")?
-        .write_all(format!("header = \"Authorization: Bearer {key}\"\n").as_bytes())
-        .context("sending curl configuration")?;
-    let result = child.wait_with_output().context("waiting for curl")?;
-    let response = fs::read(&response_path).unwrap_or_default();
-    if !result.status.success() {
-        let detail = String::from_utf8_lossy(&response)
-            .chars()
-            .take(500)
-            .collect::<String>()
-            .replace(key, "[clé masquée]");
-        bail!(
-            "remote model call failed: {} {detail}",
-            String::from_utf8_lossy(&result.stderr).trim()
-        );
-    }
-    Ok(response)
 }
 
 pub fn mark_visual_coverage(coverage: &mut [Value], sent: &[&Input]) {
