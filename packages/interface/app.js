@@ -2,277 +2,33 @@ import { SEND_STATES } from './adder.js';
 import { aiInvitation, missingDescription } from './ai-page.js';
 import { detailBlock } from './detail.js';
 import { listenToDrops } from './drop.js';
-import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
-import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
-import { h, icon, keys, progress, tip } from './dom.js';
-import { addedBy, isAgentNote, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
+import { isMenuOpen, leaveMenu, openMenu, toast } from './actions.js';
+import { closePack, isPackOpen, pack } from './pictures.js';
+import { h, icon, keys, progress } from './dom.js';
+import { addedBy, isAgentNote, ORIGINS, author, headings, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
+import { closeEntry, closeSearch, glide, isMoving, openEntry, openSearch, rearrange, settle, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { versionsBlock } from './reread.js';
-import { buildIndex, excerpt, search } from './search.js';
-import { marked, openSeek, reason, seekBox } from './seek.js';
-import { compact, DEVICE, setSource, source, setDrawing, saveView, seeking, setSeeking, ui } from './app-state.js';
+import { compact, DEVICE, setSource, source, setDrawing, saveView, seeking, ui } from './app-state.js';
 import { day, dayGroup } from './dates.js';
 import { phones } from './devices.js';
 import { offerApp, pairScreen } from './pairing.js';
-import { empty, entryLink, LOADING, openLabel, panel, themeTag, thumbnail } from './parts.js';
+import { empty, entryLink, LOADING, openLabel, panel, themeTag, thumbnail, showPressedChip, strip } from './parts.js';
 import { sessionsScreen, settingsScreen } from './settings.js';
 import { failed, helpers, inProgress, knownAi, laptopStatus, liveSessions, modelNotice, sendSummary } from './status.js';
 import { refreshTidy } from './tidy.js';
 import { adding, dropFiles, showAdder } from './sends.js';
 import { keepShare, shareSheet } from './share-sheet.js';
+import { ADDERS, byAdder, capital, FILTERS, knownThemes, offersAdders, usefulFilters, VIEWS, visibleEntries } from './filters.js';
+import { aloneFinder, finder, forgetResults, openedFromHome, openFinder, refreshResults, setOpenedFromHome, startTyping } from './finder.js';
+import { keepNotes, noteField } from './notes.js';
+import { act, ACTIONS, actionsFor, clearPicks, currentSubject, itemClass, mainButton, menuItems, moreButton, pickBar, quick, showSheet, subjectOf, togglePick } from './quick-actions.js';
+import { isInLibrary, route } from './route.js';
+import { view, viewing } from './viewer.js';
 
-const VIEWS = {
-  Dashboard: 'Dashboards',
-  Liste: 'Listes et tableaux',
-  Interface: 'Interfaces',
-  "Design avec l'IA": "Design avec l'IA",
-  'Conseil SaaS': 'Conseils SaaS',
-  'Agents et outils IA': 'Agents et outils IA',
-  'Outils et open source': 'Outils et open source',
-};
-const FILTERS = {
-  Vidéos: isVideo,
-  Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
-  'Pages web': (entry) => kindOf(entry) === 'page',
-  Profils: (entry) => kindOf(entry) === 'profile',
-  Documents: (entry) => ['pdf', 'text'].includes(kindOf(entry)),
-  'Avec une note': (entry) => Boolean(entry.note),
-  'Sans description': (entry) => !entry.described && !isAgentNote(entry),
-};
-// Un assistant signe ce qu'il ajoute. Ce que la personne a partagé aussi est à elle.
-const ADDERS = {
-  Moi: (entry) => !entry.added_by,
-  'Un assistant': (entry) => Boolean(entry.added_by),
-};
-const drafts = new Map();
-let index;
-let indexed;
 let pending = false;
-let refreshResults = null;
-// La fiche dont l'image ou la vidéo est ouverte en grand.
-let viewing = null;
-// La recherche ouverte depuis la bibliothèque s'y referme.
-let openedFromHome = false;
-
-const route = () => {
-  const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
-  return { name: name || 'bibliotheque', id: decodeURIComponent(rest.join('/')) };
-};
-
-/* Actions rapides */
-
-// Une action qui ne vaut pas pour un sujet n'est pas montrée. 
-const linkOf = ({ entry }) => webLink(entry.url);
-const ACTIONS = [
-  { id: 'claude', key: 'C', icon: 'claude', label: 'Copier pour Claude', fits: ({ entry }) => entry },
-  // Le téléphone et le site n'ont que des miniatures.
-  { id: 'pictures', key: 'J', icon: 'image', label: 'Choisir les images à joindre', fits: ({ entry }) => entry?.has_thumbnail && source.pictures },
-  { id: 'image', key: 'I', icon: 'image', label: "Copier l'image", fits: ({ entry }) => entry?.has_thumbnail && source.state.kind === 'laptop' },
-  { id: 'link', key: 'L', icon: 'link', label: 'Copier le lien', fits: linkOf },
-  { id: 'open', key: 'O', icon: 'external', label: "Voir l'original", fits: linkOf },
-  { id: 'note', key: 'N', icon: 'note', label: 'Noter', fits: ({ entry }) => entry },
-  { id: 'pick', key: 'X', icon: 'pick', label: 'Choisir plusieurs', fits: ({ entry }) => entry },
-  // Le PC garde la bibliothèque : lui seul en retire une fiche. Sans touche, pour ne pas le faire par erreur.
-  { id: 'remove', icon: 'remove', label: 'Supprimer', fits: ({ entry }) => entry && !viewing && source.remove },
-];
-const BY_TOUCH = ['claude', 'link', 'open'];
-const actionsFor = (subject) =>
-  ACTIONS.filter(({ fits }) => fits(subject)).map((action) => (action.id === 'pick' && ui.picked.has(subject.entry.id) ? { ...action, label: 'Ne plus choisir' } : action));
-
-const subjectOf = (node) => {
-  const id = node?.closest('[data-entry]')?.dataset.entry;
-  const entry = id && source.state.entries.find((candidate) => candidate.id === id);
-  return entry ? { entry } : null;
-};
-// Ce que vise une touche : la ligne choisie, sinon la fiche affichée.
-const currentSubject = () => (viewing ? { entry: viewing } : (subjectOf(document.activeElement) ?? subjectOf(document.querySelector('.shell:not(.leaving) .card'))));
-
-const itemClass = (entry) => `item ${ui.picked.has(entry.id) ? 'picked' : ''}`;
-const roundButtons = (subject, ids) =>
-  ids
-    .map((id) => ACTIONS.find((action) => action.id === id))
-    .filter(({ fits }) => fits(subject))
-    .map(({ id, key, icon: picture, label }) => h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': id, 'aria-label': label }, icon(picture, 14), tip(label, key)));
-const moreButton = (props) => h('button', { class: 'round act', type: 'button', 'data-act': 'more', 'aria-label': 'Toutes les actions', 'aria-haspopup': 'menu', ...props }, icon('more', 14), tip('Toutes les actions'));
-const quick = (subject, ids) =>
-  h(
-    'span',
-    { class: 'quick only-pc' },
-    roundButtons(subject, ids),
-    moreButton({ tabindex: -1 }),
-  );
-const mainButton = () => h('button', { class: 'pill primary main', type: 'button', 'data-act': 'claude' }, icon('claude', 14), 'Copier pour Claude', keys('C'));
-
-const noteOf = (entry) => drafts.get(entry.id) ?? entry.note;
-const pickedEntries = () => [...ui.picked].map((id) => source.state.entries.find((entry) => entry.id === id)).filter(Boolean);
-
-const pickBar = () => {
-  const entries = pickedEntries();
-  if (!entries.length) return null;
-  return h(
-    'div',
-    { class: 'many', role: 'group', 'aria-label': 'Fiches choisies' },
-    h('span', { class: 'pile' }, entries.slice(-4).map((entry) => h('span', { 'data-id': `pile-${entry.id}` }, thumbnail(entry, 12)))),
-    h('strong', { role: 'status' }, plural(entries.length, 'fiche')),
-    mainButton(),
-    entries.some((entry) => webLink(entry.url)) && h('button', { class: 'round act', type: 'button', 'data-act': 'link', 'aria-label': 'Copier les liens' }, icon('link', 14), tip('Copier les liens', 'L')),
-    h('button', { class: 'round act', type: 'button', 'data-act': 'clear', 'aria-label': 'Ne plus rien choisir' }, icon('cross', 14), tip('Ne plus rien choisir', 'Échap')),
-  );
-};
-// Le choix change sans redessiner l'écran : la liste garde sa place et ses mouvements.
-const showPicks = () => {
-  for (const node of document.querySelectorAll('.item[data-entry]')) node.classList.toggle('picked', ui.picked.has(node.dataset.entry));
-  const before = document.querySelector('.many');
-  const known = new Set([...(before?.querySelectorAll('.pile > span') ?? [])].map((node) => node.dataset.id));
-  const bar = pickBar();
-  if (bar && before) {
-    bar.classList.add('still');
-    for (const node of bar.querySelectorAll('.pile > span')) node.classList.toggle('new', !known.has(node.dataset.id));
-  }
-  if (before && bar) before.replaceWith(bar);
-  else if (bar) document.querySelector('.shell:not(.leaving) main')?.append(bar);
-  else if (before) {
-    before.classList.remove('many');
-    before.classList.add('many-going');
-    sink(before);
-  }
-  return bar;
-};
-const togglePick = (entry) => {
-  const from = document.querySelector(`.item[data-entry="${CSS.escape(entry.id)}"] img.thumb`)?.getBoundingClientRect();
-  const added = !ui.picked.delete(entry.id);
-  if (added) ui.picked.add(entry.id);
-  const first = !document.querySelector('.many');
-  const bar = showPicks();
-  if (!added || !from || !bar) return;
-  // L'image rejoint la pile, mesurée à sa place définitive.
-  bar.classList.add('still');
-  const target = bar.querySelector(`[data-id="${CSS.escape(`pile-${entry.id}`)}"] img.thumb`);
-  if (target) source.thumbnail(entry).then(() => {
-    fly(from, target, document.body);
-    if (first) bar.classList.remove('still');
-  });
-};
-const clearPicks = () => {
-  ui.picked.clear();
-  showPicks();
-};
-
-const say = async (copying, text) => {
-  // Android 13 montre lui-même ce qui vient d'être copié.
-  if (!(await copying)) toast(text);
-};
-const visit = (address) => h('a', { href: address, target: '_blank', rel: 'noreferrer' }).click();
-const writeNote = (entry) => {
-  showCard(entry);
-  document.getElementById('note')?.focus();
-};
-
-const copyPictured = async (entries, copied) => {
-  let count = 0;
-  /** @type {Error | null} */
-  let failure = null;
-  const prepare = async () => {
-    // Des images illisibles ne retiennent pas le texte.
-    const lists = await attached(source, entries).catch((error) => {
-      failure = error;
-      return [];
-    });
-    const pictured = entries.map((entry, position) => ({ ...entry, pictures: lists[position] }));
-    const images = lists.flat().map(({ path }) => path);
-    count = images.length;
-    return { text: brief(pictured), attached: brief(pictured, false), images };
-  };
-  await copyWithPictures(prepare());
-  sendPack();
-  if (failure) toast(`${copied} sans image : ${failure.message}`, { failed: true });
-  else toast(count ? `${copied} avec ${plural(count, 'image')}` : `${copied} pour Claude`);
-};
-
-const choosePictures = async (entry, byKey) => {
-  showCard(entry);
-  // Une fiche tout juste montrée lit d'abord ses images.
-  await attached(source, [entry]);
-  /** @type {Element & { toggle?: (byKey: boolean) => void }} */ (document.querySelector('.shell:not(.leaving) .card .pack'))?.toggle?.(byKey);
-};
-
-const showCard = (entry) => {
-  if (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(entry.id)}"]`)) return;
-  location.hash = entryLink(entry);
-  showRoute();
-};
-
-const putBack = async (entry) => {
-  try {
-    await source.restore(entry);
-    toast('Fiche remise');
-  } catch (error) {
-    toast(`Pas remise : ${error.message}`, { failed: true });
-  }
-};
-
-const removeEntry = async (entry) => {
-  try {
-    await source.remove(entry);
-  } catch (error) {
-    toast(`Pas supprimée : ${error.message}`, { failed: true });
-    return;
-  }
-  ui.picked.delete(entry.id);
-  showPicks();
-  if (compact.matches && route().name === 'reel') location.hash = '#/bibliotheque';
-  toast('Fiche supprimée', { undo: () => putBack(entry) });
-};
-
-/**
- * Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait.
- * @param {string} id
- * @param {any} subject
- * @param {{ button?: HTMLElement, from?: Element, all?: boolean, byKey?: boolean }} [options]
- */
-const act = async (id, subject, { button, from, all = false, byKey = false } = {}) => {
-  const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
-  try {
-    if (id === 'claude') {
-      const noted = entries.map((entry) => ({ ...entry, note: noteOf(entry) }));
-      const copied = entries.length > 1 ? `${entries.length} fiches copiées` : 'Fiche copiée';
-      if (source.pictures) await copyPictured(noted, copied);
-      else await say(copyText(brief(noted)), `${copied} pour Claude`);
-    } else if (id === 'link') {
-      const links = entries.length ? entries.map(({ url }) => webLink(url)).filter(Boolean) : [linkOf(subject)];
-      await say(copyText(links.join('\n')), links.length > 1 ? `${links.length} liens copiés` : 'Lien copié');
-    } else if (id === 'image') {
-      const [entry] = entries;
-      const shown = viewing && /** @type {HTMLImageElement | HTMLVideoElement} */ (document.querySelector('.viewer :is(video, img)'));
-      const original = source.media(entry).find(({ mime }) => mime.startsWith('image/'))?.url;
-      await copyImage(shown ? (shown.tagName === 'VIDEO' ? shown : shown.src) : (original ?? (await source.thumbnail(entry))));
-      toast('Image copiée', { image: await source.thumbnail(entry), from });
-    } else if (id === 'open') visit(linkOf(subject));
-    else if (id === 'note') writeNote(entries[0]);
-    else if (id === 'pictures') choosePictures(entries[0], byKey);
-    else if (id === 'pick') togglePick(entries[0]);
-    else if (id === 'remove') await removeEntry(entries[0]);
-    else if (id === 'clear') clearPicks();
-    if (['claude', 'link', 'image'].includes(id)) tick(button);
-    return true;
-  } catch (error) {
-    toast(id === 'image' ? `Image pas copiée : ${error.message}` : 'Copie refusée. Clique dans la page, puis réessaie.', { failed: true });
-    return false;
-  }
-};
-
-const menuItems = (subject, node) =>
-  actionsFor(subject).map((action) => ({ label: action.label, picture: action.icon, key: action.key, run: () => act(action.id, subject, { from: node?.querySelector('img.thumb') }) }));
-const showSheet = (subject) =>
-  openSheet(
-    actionsFor(subject)
-      .filter(({ id }) => BY_TOUCH.includes(id))
-      .map((action) => ({ label: action.label, picture: action.icon, main: action.id === 'claude', run: () => act(action.id, subject) })),
-    [thumbnail(subject.entry), h('strong', {}, subject.entry.title)],
-  );
 
 /* Navigation */
 
@@ -290,8 +46,6 @@ const refine = (change) => {
   move?.(() => pending && !isBusy() && render());
 };
 
-// Sur le PC, une fiche ouverte reste à côté de la liste.
-const isInLibrary = () => route().name === 'bibliotheque' || (!compact.matches && route().name === 'reel');
 const showTheme = (theme) => {
   const change = { theme: ui.theme === theme ? null : theme };
   if (isInLibrary()) refine(change);
@@ -310,8 +64,6 @@ const showAll = (event) => {
   event.preventDefault();
   if (ui.theme || ui.filter || ui.adder) refine(change);
 };
-
-const knownThemes = () => Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
 
 // La fenêtre de l'app reçoit Ctrl N, qu'un navigateur garde pour lui.
 const inWindow = () => 'window' in document.documentElement.dataset;
@@ -379,56 +131,7 @@ const emptyLibrary = () => {
   );
 };
 
-// Des puces sur une seule ligne, qui défile. Un fondu et, à la souris, une flèche montrent la suite.
-const strip = (name, attributes, chips) => {
-  const row = h('div', { class: 'chips', 'data-strip': name, ...attributes }, chips);
-  const arrow = (step, picture) =>
-    h('button', { class: `round ${picture}`, type: 'button', tabindex: -1, 'aria-hidden': 'true', onclick: () => row.scrollBy({ left: step * row.clientWidth * 0.7, behavior: wantsMotion() ? 'smooth' : 'auto' }) }, icon(picture, 13));
-  const frame = h('div', { class: 'strip' }, row, arrow(-1, 'back'), arrow(1, 'forward'));
-  const rest = () => row.scrollWidth - row.clientWidth - row.scrollLeft;
-  const mark = () => {
-    frame.classList.toggle('before', row.scrollLeft > 1);
-    frame.classList.toggle('after', rest() > 1);
-  };
-  row.addEventListener('scroll', mark);
-  row.addEventListener('wheel', (event) => {
-    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    // Au bout de la ligne, la molette fait de nouveau défiler la page.
-    if (event.deltaY > 0 ? rest() <= 1 : row.scrollLeft <= 0) return;
-    event.preventDefault();
-    row.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
-  });
-  row.addEventListener('keydown', (event) => {
-    const next = { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[event.key];
-    const chip = next && document.activeElement[next];
-    if (!chip?.matches('button')) return;
-    event.preventDefault();
-    chip.focus();
-  });
-  const resized = new ResizeObserver(mark);
-  [row, ...row.children].forEach((node) => resized.observe(node));
-  return frame;
-};
-
-const showPressedChip = (behavior, within = document) => {
-  for (const row of within.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
-    const chip = /** @type {HTMLElement} */ (row.querySelector('[aria-pressed="true"]'));
-    if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
-  }
-};
-
 /* Bibliothèque */
-
-const capital = (text) => text[0].toUpperCase() + text.slice(1);
-const byAdder = () => `ajouté par ${ui.adder.toLowerCase()}`;
-const isByChosen = (entry) => !ui.adder || ADDERS[ui.adder](entry);
-// Sans rien d'un assistant, il n'y a rien à trier.
-const offersAdders = () => Boolean(ui.adder) || source.state.entries.some(ADDERS['Un assistant']);
-
-const visibleEntries = () =>
-  source.state.entries.filter(
-    (entry) => (!ui.theme || entry.theme === ui.theme) && (!ui.filter || FILTERS[ui.filter](entry)) && isByChosen(entry),
-  );
 
 const row = (entry, current) =>
   h(
@@ -463,8 +166,6 @@ const tile = (entry, current) =>
     ),
     quick({ entry }, ['image', 'claude']),
   );
-
-const usefulFilters = () => Object.keys(FILTERS).filter((name) => ui.filter === name || source.state.entries.some(FILTERS[name]));
 
 // Sur le PC, les filtres sont la ligne du haut.
 const kinds = () => {
@@ -600,78 +301,6 @@ const screenText = (entry) =>
   // La partie détaillée a déjà une meilleure lecture des mêmes images.
   !entry.detail?.screens.length &&
   folded(ORIGINS.screen, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.', entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n'));
-
-const saveNote = async (id) => {
-  const note = drafts.get(id);
-  await source.annotate({ id }, { note });
-  if (drafts.get(id) === note) drafts.delete(id);
-};
-
-const saveNotes = () => Promise.allSettled([...drafts.keys()].map(saveNote));
-
-// Une note en cours de frappe part avant que la page s'efface. La fenêtre du PC attend `saveNotes`.
-const keepNotes = () => {
-  globalThis.saveNotes = saveNotes;
-  const keep = () => {
-    saveNotes();
-    keepShare();
-  };
-  window.addEventListener('pagehide', keep);
-  document.addEventListener('visibilitychange', () => document.hidden && keep());
-};
-
-// Ce que la personne a dit, avant le nettoyage de sa note.
-const dictated = (entry) => {
-  const { state, original } = entry.dictation ?? {};
-  if (state === 'waiting') return h('p', { class: 'muted' }, 'Ta dictée sera nettoyée par ton PC.');
-  if (state !== 'tidied' || original === entry.note) return null;
-  const restore = async () => {
-    button.disabled = true;
-    // Ouvert, ce bloc retiendrait la mise à jour de la fiche.
-    button.closest('details').open = false;
-    try {
-      drafts.delete(entry.id);
-      await source.annotate(entry, { note: original });
-      toast('Ton texte est remis');
-    } catch (error) {
-      button.disabled = false;
-      toast(`Pas remis : ${error.message}`, { failed: true });
-    }
-  };
-  const button = h('button', { class: 'pill', type: 'button', onclick: restore }, 'Remettre ce texte');
-  return h('details', { class: 'dictated' }, h('summary', {}, 'Nettoyée. Voir ma dictée'), h('p', {}, original), button);
-};
-
-const noteField = (entry) => {
-  const saved = h('span', { class: 'saved', role: 'status' });
-  const field = h('textarea', {
-    class: 'field',
-    id: 'note',
-    rows: 2,
-    maxlength: 2000,
-    placeholder: 'Pourquoi tu le gardes ?',
-    value: drafts.get(entry.id) ?? entry.note ?? '',
-  });
-  let timer;
-  const save = async () => {
-    clearTimeout(timer);
-    if (!drafts.has(entry.id)) return;
-    try {
-      await saveNote(entry.id);
-      saved.textContent = 'Enregistré';
-    } catch (error) {
-      saved.textContent = `Pas enregistré : ${error.message}`;
-    }
-  };
-  field.addEventListener('input', () => {
-    drafts.set(entry.id, field.value);
-    saved.textContent = '';
-    clearTimeout(timer);
-    timer = setTimeout(save, 800);
-  });
-  field.addEventListener('blur', save);
-  return h('section', { class: 'block' }, h('label', { for: 'note' }, 'Ma note'), field, dictated(entry), saved);
-};
 
 const themeField = (entry) => {
   const select = h(
@@ -835,260 +464,6 @@ const detail = (id) => {
   );
 };
 
-const view = (entry, media) => {
-  let position = 0;
-  const stage = h('div', {});
-  const show = (step) => {
-    position = (position + step + media.length) % media.length;
-    const { mime, url } = media[position];
-    stage.replaceChildren(
-      mime.startsWith('video/')
-        ? // Le format d'un reel, le temps de connaître celui de la vidéo : l'image ne saute pas.
-          h('video', { src: url, controls: true, autoplay: true, playsinline: true, onloadedmetadata: (event) => event.target.classList.add('ready') })
-        : h('img', { src: url, alt: `${entry.title}, média ${position + 1} sur ${media.length}` }),
-    );
-  };
-  const step = (label, picture, name, by) =>
-    media.length > 1 && h('button', { class: `round step ${name}`, type: 'button', 'aria-label': label, onclick: () => show(by) }, icon(picture));
-  const dialog = h(
-    'dialog',
-    { class: 'viewer', 'aria-label': entry.title },
-    stage,
-    step('Média précédent', 'back', 'previous', -1),
-    step('Média suivant', 'forward', 'next', 1),
-    source.state.kind === 'laptop' && h('button', { class: 'round grab', type: 'button', 'data-act': 'image', 'aria-label': "Copier l'image" }, icon('image'), tip("Copier l'image", 'I')),
-    h('button', { class: 'round', type: 'button', 'aria-label': 'Fermer', onclick: () => dialog.close() }, icon('cross')),
-  );
-  dialog.addEventListener('click', (event) => event.target === dialog && dialog.close());
-  dialog.addEventListener('keydown', (event) => {
-    if (event.target.tagName === 'VIDEO') return;
-    if (event.key === 'ArrowLeft') show(-1);
-    if (event.key === 'ArrowRight') show(1);
-  });
-  const cover = /** @type {HTMLImageElement} */ (document.querySelector(`.shell:not(.leaving) [data-entry="${CSS.escape(entry.id)}"] .cover img.thumb`));
-  dialog.addEventListener('close', () => {
-    viewing = null;
-    dialog.querySelector('video')?.pause();
-    shrink(dialog, cover);
-  });
-  viewing = entry;
-  document.body.append(dialog);
-  show(0);
-  dialog.showModal();
-  const image = stage.querySelector('img');
-  if (image) {
-    // Sa taille n'est connue qu'une fois lue.
-    dialog.style.opacity = 0;
-    image.decode().catch(() => {}).then(() => {
-      dialog.style.opacity = '';
-      if (dialog.open) enlarge(dialog, cover);
-    });
-  } else {
-    const video = stage.querySelector('video');
-    if (cover?.src) video.poster = cover.src;
-    enlarge(dialog, cover);
-  }
-};
-
-/* Recherche */
-
-const MAX_FOUND = 20;
-const MAX_LATEST = 8;
-// La recherche garde le choix fait dans la bibliothèque, et le montre pour qu'on puisse le retirer.
-const found = (query) => search(currentIndex(), query, MAX_FOUND, isByChosen);
-const latest = () => source.state.entries.filter(isByChosen).slice(0, MAX_LATEST);
-const adderChip = (removed) => {
-  if (!ui.adder) return null;
-  const label = capital(byAdder());
-  const chip = h('button', { class: 'pill on only-added', type: 'button', 'aria-label': `Retirer le filtre : ${label}`, onclick: () => ((ui.adder = null), chip.remove(), removed()) }, label, icon('cross', 12));
-  return chip;
-};
-
-const currentIndex = () => {
-  if (indexed !== source.state.entries) {
-    indexed = source.state.entries;
-    index = buildIndex(indexed);
-  }
-  return index;
-};
-
-const suggestions = () => {
-  const counts = new Map();
-  for (const entry of source.state.entries) {
-    for (const term of new Set(entry.search_terms.map((value) => value.toLowerCase()))) {
-      if (term.includes(' ') && term.length < 28) counts.set(term, (counts.get(term) ?? 0) + 1);
-    }
-  }
-  return [...counts].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([term]) => term);
-};
-
-// Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
-// demande sert si le champ n'était pas encore prêt à la première.
-const startTyping = (input) => {
-  input.focus({ preventScroll: true });
-  input.select();
-  if (!android) return;
-  android.showKeyboard();
-  setTimeout(() => document.activeElement === input && android.showKeyboard(), 120);
-};
-
-const closeFinder = (event) => {
-  if (!openedFromHome) return;
-  event.preventDefault();
-  history.back();
-};
-
-const finder = () => {
-  const results = h('div', { class: 'results' });
-  const count = h('p', { class: 'sr', role: 'status' });
-  const show = () => {
-    const asked = ui.query.trim();
-    const shown = asked ? found(asked) : latest().map((entry) => ({ entry }));
-    count.textContent = asked ? plural(shown.length, 'résultat') : '';
-    tries.hidden = Boolean(asked);
-    results.replaceChildren(
-      ...(!asked && shown.length ? [h('h2', {}, 'Dernières fiches')] : []),
-      ...shown.map(({ entry, match, why }) =>
-        h(
-          'a',
-          { class: 'result', href: entryLink(entry), 'data-entry': entry.id, draggable: 'false' },
-          thumbnail(entry),
-          h(
-            'span',
-            {},
-            h('strong', {}, entry.title),
-            match && h('span', { class: 'extract' }, marked(excerpt(match.text, ui.query), ui.query)),
-            h('span', { class: match ? 'why' : 'meta' }, match ? reason({ match, why }) : joined(themeTag(entry), length(entry.duration_secs) || author(entry), day.format(entry.added_at * 1000))),
-          ),
-        ),
-      ),
-    );
-    if (!ui.query.trim() && source.state.loaded && !source.state.entries.length) results.append(h('p', {}, "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici."));
-    else if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
-    else if (ui.query.trim() && !shown.length) {
-      results.append(h('p', {}, "Rien trouvé. Essaie un détail vu à l'écran, un mot lu ou entendu."));
-    }
-  };
-  const input = h('input', {
-    id: 'query',
-    type: 'search',
-    autocomplete: 'off',
-    enterkeyhint: 'search',
-    placeholder: 'Décris ce dont tu te souviens',
-    value: ui.query,
-    oninput: () => {
-      ui.query = input.value;
-      show();
-    },
-    onkeydown: (event) => {
-      if (event.key === 'Enter') input.blur();
-    },
-  });
-  const terms = suggestions();
-  const tries = h(
-    'div',
-    { class: 'suggested' },
-    terms.length > 0 &&
-      strip(
-        'suggestions',
-        {},
-        terms.map((term) =>
-          h(
-            'button',
-            {
-              class: 'pill',
-              type: 'button',
-              onclick: () => {
-                ui.query = term;
-                input.value = term;
-                show();
-              },
-            },
-            term,
-          ),
-        ),
-      ),
-  );
-  show();
-  refreshResults = show;
-  // Le champ reste en bas, à sa place dans la bibliothèque, et toujours au-dessus du clavier.
-  return h(
-    'div',
-    { class: 'panel finding' },
-    h('div', { class: 'scroll', 'data-scroll': 'search' }, count, adderChip(() => (show(), input.focus({ preventScroll: true }))), results),
-    tries,
-    h('div', { class: 'ask' }, icon('search', 19), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
-  );
-};
-
-/* Recherche du PC */
-
-const seekTools = () => ({
-  find: found,
-  latest,
-  chip: () =>
-    adderChip(() => {
-      // Ailleurs que dans la bibliothèque, rien ne change dessous : un formulaire garde son texte.
-      if (isInLibrary()) render();
-      seeking?.begin();
-      seeking?.refresh();
-    }),
-  suggestions: () => suggestions().slice(0, 3),
-  loading: () => (source.state.loaded ? null : LOADING),
-  empty: () => "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici.",
-  thumbnail,
-  noteOf,
-  // Les images se choisissent dans la fiche. Une action sans touche se fait aussi là-bas.
-  actions: (entry) => actionsFor({ entry }).filter(({ id, key }) => key && id !== 'pictures'),
-  picks: () => pickedEntries().length,
-  isPicked: (entry) => ui.picked.has(entry.id),
-});
-
-const openFinder = () => {
-  adding?.close();
-  if (compact.matches) {
-    location.hash = '#/recherche';
-    showRoute();
-    return;
-  }
-  if (seeking) return;
-  /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
-  const closed = (query) => {
-    ui.query = query;
-    setSeeking(null);
-  };
-  const open = async (entry, preview) => {
-    const start = preview.querySelector('.picture img')?.getBoundingClientRect();
-    seeking?.close();
-    location.hash = entryLink(entry);
-    showRoute();
-    // L'image de l'aperçu rejoint la fiche, une fois son adresse connue.
-    await source.thumbnail(entry);
-    const cover = document.querySelector('.card .cover img.thumb');
-    if (start && cover) fly(start, cover);
-  };
-  const run = (id, entry, options) => {
-    if (id === 'note') seeking?.close(true);
-    return act(id, { entry }, { ...options, all: true });
-  };
-  setSeeking(openSeek({ ...seekTools(), open, run }, ui.query, closed));
-};
-
-// La recherche seule, dans la petite fenêtre qu'un raccourci du bureau ouvre. Sans cette
-// fenêtre, dans un navigateur, elle reste une page.
-const smallWindow = () => globalThis.webkit?.messageHandlers?.mnesie;
-const aloneFinder = () => {
-  const goTo = (address) => (smallWindow() ? smallWindow().postMessage(address) : (location.hash = address));
-  const leave = () => {
-    ui.picked.clear();
-    // Sans adresse à montrer, la fenêtre s'efface.
-    smallWindow()?.postMessage('');
-  };
-  const run = (id, entry, options) => (id === 'note' ? goTo(`#/noter/${entry.id}`) : act(id, { entry }, { ...options, all: true }));
-  setSeeking(seekBox({ ...seekTools(), open: (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true }));
-  return seeking.box;
-};
-
 /* Affichage */
 
 const SCREENS = {
@@ -1169,7 +544,7 @@ const render = () => {
   const leaving = document.querySelector('.shell:not(.leaving)');
   const move = motionTo(screen, leaving, id);
   settle();
-  refreshResults = null;
+  forgetResults();
   leaveMenu();
   closePack();
   // Une fiche rouverte repart du haut ; les listes gardent leur place.
@@ -1189,7 +564,7 @@ const render = () => {
   if (key !== shown) {
     shell.querySelector('.item > [aria-current]')?.scrollIntoView({ block: 'nearest' });
     if (screen === 'recherche') {
-      openedFromHome = move === openSearch || (openedFromHome && shown.startsWith('reel/'));
+      setOpenedFromHome(move === openSearch || (openedFromHome && shown.startsWith('reel/')));
       // Au retour d'une fiche, le clavier cacherait les résultats.
       if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(shell.querySelector('#query'));
     }

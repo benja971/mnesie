@@ -101,6 +101,8 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Le choix du Relais | `src/agent/account.rs`, `src/relay.rs`, `packages/interface/relay-page.js` |
 | Le nom et les dates des Appareils reliés | `src/agent/devices.rs`, `src/relay.rs`, `packages/interface/devices.js` |
 | Ce que voit un appareil pas encore relié | `packages/interface/pairing.js` |
+| La recherche dans l'interface | `packages/interface/finder.js`, `packages/interface/seek.js` pour la boîte du PC |
+| Une action rapide sur une fiche | `packages/interface/quick-actions.js` |
 | L'ajout d'un lien ou d'un fichier | `packages/interface/sends.js`, `packages/interface/adder.js`, et `packages/interface/share-sheet.js` après un partage |
 | Une page des Paramètres | `packages/interface/settings.js`, puis le module de la page |
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js`, `packages/interface/types/messages.d.ts` |
