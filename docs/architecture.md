@@ -54,6 +54,7 @@ réglages décrits dans `src/config.rs`.
 | Un écran ou un raccourci | `packages/interface/app.js`, puis le module du même nom que l'écran |
 | Ce qui est tiré d'un reel | `src/agent/social_capture.rs`, `src/frames.rs`, `src/transcribe.rs` |
 | Ce que le modèle écrit dans une fiche | `src/remote_derive.rs`, `src/detail_derive.rs` |
+| L'appel au modèle distant | `src/inference.rs` |
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |

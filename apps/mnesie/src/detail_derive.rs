@@ -14,14 +14,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
+use crate::inference::{Attempt, Part, Question, Schema, complete};
 use crate::local_derive::{self, Input, Request};
-use crate::remote_derive::{
-    MAX_REQUEST_IMAGES, complete, complete_text, image_parts, render_texts,
-};
+use crate::remote_derive::{MAX_REQUEST_IMAGES, complete_text, image_parts, render_texts};
 
 pub const RECIPE: &str = "detail";
 const WRITING: &str = "detail";
-const MAX_TOKENS: u32 = 8_000;
+const MAX_TOKENS: usize = 8_000;
 const MAX_SECTIONS: usize = 12;
 const MAX_ITEMS: usize = 40;
 /// Une longue vidéo garde plus d'images qu'un reel : le détail les lit toutes.
@@ -139,9 +138,9 @@ fn write(
     let text = json!({"type": "string"});
     let answer = ask(
         config,
-        &json!(prompt),
+        vec![Part::Text(prompt)],
         WRITING,
-        &object(&json!({
+        object(&json!({
             "sections": {"type": "array", "maxItems": MAX_SECTIONS, "items": object(&json!({
                 "nom": text,
                 "points": {"type": "array", "maxItems": MAX_ITEMS, "items": object(&json!({
@@ -214,17 +213,17 @@ fn read_batch(
     scratch: &Path,
 ) -> Result<Vec<Reading>> {
     fs::create_dir(scratch).context("creating image reading directory")?;
-    let mut content = vec![json!({"type": "text", "text": READING})];
+    let mut parts = vec![Part::Text(READING.to_string())];
     for ((number, image), part) in (first..).zip(images).zip(image_parts(images, scratch)?) {
-        content.push(json!({"type": "text", "text": view_name(number, image)}));
-        content.push(part);
+        parts.push(Part::Text(view_name(number, image)));
+        parts.push(part);
     }
     let text = json!({"type": "string"});
     let answer = ask(
         config,
-        &json!(content),
+        parts,
         "readings",
-        &object(&json!({
+        object(&json!({
             "vues": {
                 "type": "array", "minItems": images.len(), "maxItems": images.len(),
                 "items": object(&json!({"montre": text, "texte": text})),
@@ -243,26 +242,23 @@ fn read_batch(
 
 fn ask(
     config: &RemoteDeriveConfig,
-    content: &Value,
-    name: &str,
-    schema: &Value,
+    parts: Vec<Part>,
+    name: &'static str,
+    shape: Value,
     scratch: &Path,
 ) -> Result<String> {
-    let body = json!({
-        "model": config.model,
-        "temperature": 0,
-        "max_tokens": MAX_TOKENS,
-        "messages": [{"role": "user", "content": content}],
-        "chat_template_kwargs": {"enable_thinking": false},
-        "response_format": {"type": "json_schema", "json_schema": {
-            "name": name, "strict": true, "schema": schema,
-        }},
-    });
+    let question = Question {
+        instructions: None,
+        parts,
+        schema: Some(Schema { name, shape }),
+        max_tokens: MAX_TOKENS,
+        attempt: Attempt::First,
+    };
     // Un texte recopié d'une image peut mêler les alphabets : seule la rédaction est vérifiée.
     if name == WRITING {
-        complete_text(config, &body, scratch)
+        complete_text(config, &question, scratch)
     } else {
-        complete(config, &body, scratch)
+        complete(config, &question, scratch)
     }
 }
 

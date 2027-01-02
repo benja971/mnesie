@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
+use crate::inference::{Attempt, Part, Question, Schema};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_TOKENS, THEMES, complete_text, image_parts, mark_visual_coverage};
 
@@ -128,21 +129,17 @@ fn describe(
     covers: &[&Input],
     scratch: &Path,
 ) -> Result<Description> {
-    let mut content = vec![json!({"type": "text", "text": prompt})];
-    content.extend(image_parts(covers, scratch)?);
+    let mut parts = vec![Part::Text(prompt.to_string())];
+    parts.extend(image_parts(covers, scratch)?);
     let text = json!({"type": "string"});
     let list =
         |limit: usize| json!({"type": "array", "items": {"type": "string"}, "maxItems": limit});
-    let body = json!({
-        "model": config.model,
-        "temperature": 0,
-        "max_tokens": MAX_TOKENS,
-        "messages": [{"role": "user", "content": content}],
-        "chat_template_kwargs": {"enable_thinking": false},
-        "response_format": {"type": "json_schema", "json_schema": {
-            "name": "profile",
-            "strict": true,
-            "schema": {
+    let question = Question {
+        instructions: None,
+        parts,
+        schema: Some(Schema {
+            name: "profile",
+            shape: json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["titre", "theme", "resume", "sujets", "style", "termes_fr", "termes_en"],
@@ -151,11 +148,14 @@ fn describe(
                     "resume": text, "sujets": list(8), "style": text,
                     "termes_fr": list(14), "termes_en": list(14),
                 },
-            },
-        }},
-    });
-    let description: Description = serde_json::from_str(&complete_text(config, &body, scratch)?)
-        .context("parsing remote model profile")?;
+            }),
+        }),
+        max_tokens: MAX_TOKENS,
+        attempt: Attempt::First,
+    };
+    let description: Description =
+        serde_json::from_str(&complete_text(config, &question, scratch)?)
+            .context("parsing remote model profile")?;
     if description.resume.trim().is_empty() || description.titre.trim().is_empty() {
         bail!("remote model returned an empty profile");
     }
