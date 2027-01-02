@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { isCaretVisible, outOfReach } from './android.mjs';
 import { REELS, drawScreens } from './demo.mjs';
 import { startRelay } from './relay.mjs';
 
@@ -277,6 +278,38 @@ try {
   await until('le clavier est ouvert', () => page.evaluate((before) => innerHeight < before - 100, height));
   await page.getByRole('button', { name: 'Terminé' }).click({ trial: true });
   await screenshot('5-clavier');
+
+  step('une longue note défile, clavier ouvert, sur tous les écrans');
+  const field = page.getByRole('textbox');
+  let written = 'Montrer des produits comme celui-ci. '.repeat(30).trim();
+  await field.fill(written);
+  const isKeyboardOpen = () => /mInputShown=true/.test(shell('dumpsys input_method'));
+  const layouts = {
+    portrait: [],
+    'grand-texte': ['settings put system font_scale 1.5'],
+    'petit-ecran': ['wm size 720x1280', 'wm density 320'],
+    paysage: ['wm size reset', 'wm density reset', 'settings put system font_scale 1.0', 'settings put system accelerometer_rotation 0', 'settings put system user_rotation 1'],
+  };
+  for (const [name, commands] of Object.entries(layouts)) {
+    commands.forEach(shell);
+    await pause(2_000);
+    if (!isKeyboardOpen()) {
+      await field.evaluate((node) => node.scrollIntoView({ block: 'nearest' }));
+      await tap(field);
+      await until(`le clavier est ouvert, ${name}`, isKeyboardOpen);
+      await pause(1_000);
+    }
+    shell('input keyevent KEYCODE_MOVE_END');
+    shell('input text x');
+    written += 'x';
+    await until(`la frappe arrive, ${name}`, async () => (await field.inputValue()) === written);
+    await screenshot(`14-note-longue-${name}`);
+    assert.ok(await isCaretVisible(field), `le curseur est visible, ${name}`);
+    assert.deepEqual(await outOfReach(page), [], name);
+  }
+  shell('settings put system user_rotation 0');
+  await pause(2_000);
+  assert.equal(await field.inputValue(), written, 'la rotation garde la note');
   await page.getByRole('textbox').fill('Pour ma page de tarifs');
   await page.getByRole('button', { name: 'Terminé' }).click();
   await until('Mnésie passe derrière', () => !isInFront());
@@ -295,6 +328,13 @@ try {
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
   const second = await relay.next();
   assert.equal(second.text, `${LINK}deux`);
+
+  step('une note en cours part quand on quitte l’app sans « Terminé »');
+  page = await openPage();
+  await page.getByRole('textbox').fill('Gardée sans Terminé');
+  shell('input keyevent HOME');
+  const unfinished = await relay.next();
+  assert.deepEqual([unfinished.type, unfinished.share_id, unfinished.note], ['annotate', second.id, 'Gardée sans Terminé']);
 
   step('la fiche arrive app fermée, téléphone en veille profonde');
   const received = (what) => until(what, () => relay.waiting('tablette') === 0);

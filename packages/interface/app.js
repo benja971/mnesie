@@ -2177,7 +2177,8 @@ const start = async () => {
   listenToFiles();
   listenToKeys();
   followKeyboard();
-  compact.addEventListener('change', render);
+  // Tourner le téléphone ne redessine pas la feuille de partage : la note en cours serait perdue.
+  compact.addEventListener('change', () => !document.querySelector('.sheet') && render());
   // La petite fenêtre de recherche garde sa page entre deux ouvertures.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !document.querySelector('.alone')) return;

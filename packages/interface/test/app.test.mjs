@@ -15,7 +15,7 @@ import { brief, noise } from '../entry.js';
 import { describeDevice } from '../phone.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
-import { installAndroid, receiveShare } from './android.mjs';
+import { installAndroid, isCaretVisible, outOfReach, receiveShare } from './android.mjs';
 import { startCodeRelay, startRelay } from './relay.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -1697,6 +1697,43 @@ test('un post YouTube déjà gardé est reconnu, quelle que soit la forme de son
     assert.equal(await page.locator('.sheet a').getAttribute('href'), `#/reel/${id}`);
     assert.match(brief([entry]), /Post YouTube de @doom-movies-01/);
     assert.match(brief([{ ...entry, media: [{ mime: 'video/mp4' }] }]), /Vidéo YouTube de @doom-movies-01/);
+    assert.deepEqual(page.problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test('la feuille de partage : tout reste atteignable clavier ouvert, et la note tapée survit à une rotation', async (t) => {
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const relay = await startRelay();
+  t.after(relay.down);
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    await installAndroid(context);
+    const page = await openPage(context, relay.origin);
+    await page.getByLabel('Ou colle le lien').fill(await relay.pair('s22'));
+    await page.getByRole('button', { name: 'Relier' }).click();
+    await page.getByText('En attente de ton PC').waitFor();
+    for (const entry of entries) await relay.send('s22', { type: 'record', record_id: entry.id, updated_at: new Date().toISOString(), record: entry });
+    await page.waitForFunction((count) => document.querySelectorAll('.row').length === count, entries.length);
+    await receiveShare(page, 'longue-note', 'https://www.instagram.com/reel/LONGUE/');
+    const field = page.getByRole('textbox');
+    await field.waitFor();
+    await page.locator('.sheet').evaluate((sheet) => Promise.all(sheet.getAnimations().map(({ finished }) => finished)));
+
+    const long = 'Présenter des produits comme Kodo, par exemple. '.repeat(30).trim();
+    await field.fill(long);
+    const sizes = { 'clavier ouvert': [412, 507], 'petit écran, clavier ouvert': [320, 260], paysage: [915, 412], 'paysage, clavier ouvert': [915, 170], 'clavier fermé': [412, 839] };
+    for (const [name, [width, height]] of Object.entries(sizes)) {
+      await page.setViewportSize({ width, height });
+      await field.press('End');
+      await page.keyboard.insertText(' suite');
+      assert.ok(await isCaretVisible(field), `${name} : le curseur est visible pendant la frappe`);
+      await shot(page, `partage-${width}x${height}`);
+      assert.deepEqual(await outOfReach(page), [], name);
+    }
+    assert.equal(await field.inputValue(), long + ' suite'.repeat(Object.keys(sizes).length), 'la rotation garde la note tapée');
     assert.deepEqual(page.problems, []);
   } finally {
     await context.close();
