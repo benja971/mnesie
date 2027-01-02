@@ -24,3 +24,5 @@ La note part aussi sans « Terminé » : app quittée, geste retour, autre parta
 Le modèle distant reçoit un nouveau contenu, plus personnel qu'un post. Une note dictée qui complète une note écrite part avec elle.
 
 Sans `[remote_derive]` dans la configuration, l'interrupteur n'a pas d'effet : le téléphone ne sait pas si son PC a un modèle.
+
+Le texte de l'interrupteur nomme Qwen chez Weaverize, le modèle du PC de Benjamin. Le téléphone ne connaît pas le réglage de son PC : ce texte est à revoir avant de donner l'app à quelqu'un qui a un autre modèle.

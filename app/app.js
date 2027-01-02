@@ -1273,7 +1273,7 @@ const tidySetting = () => {
   return h(
     'div',
     { class: 'setting' },
-    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, 'Ta note part vers le modèle distant qui décrit tes fiches. Il enlève les hésitations. Ce que tu as dit reste gardé.')),
+    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, 'Ta note part chez Qwen, chez Weaverize, qui enlève les hésitations. Ce que tu as dit reste gardé.')),
     toggle,
   );
 };
