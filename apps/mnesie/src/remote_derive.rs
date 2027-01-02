@@ -614,7 +614,8 @@ fn post(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Vec
         // `-q` d'abord : ignore un ~/.curlrc qui changerait la destination.
         .args(["-q", "--silent", "--show-error", "--fail-with-body"])
         .args(["--proto", "=https", "--connect-timeout", "20"])
-        .args(["--max-time", "180", "--retry", "1"])
+        // Une réponse perdue peut déjà être facturée. Les reprises du lot relèvent de l’ADR 0016.
+        .args(["--max-time", "180"])
         .args(["--header", "Content-Type: application/json"])
         .arg("--data-binary")
         .arg(format!("@{}", body_path.display()))

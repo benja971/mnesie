@@ -4516,6 +4516,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
     assert!(read("curl-stdin").contains("Authorization: Bearer clef-de-test"));
     assert!(!read("curl-arguments").contains("clef-de-test"));
     assert!(read("curl-arguments").contains("https://llm.example/v1/chat/completions"));
+    assert!(!read("curl-arguments").lines().any(|arg| arg == "--retry"));
     assert!(read("curl-body").contains("Une preuve locale."));
 
     let capture_dir = env.xdg_data.join("mnesie/v2/captures").join(&capture_id);
