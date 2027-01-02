@@ -263,7 +263,14 @@ mod tests {
         gio::File::for_path(path)
     }
 
+    /// `JavaScriptCore` plante parfois quand deux fils le démarrent en même temps. L'app n'en a
+    /// qu'un : ces vérifications partagent donc un seul test.
     #[test]
+    fn files_go_to_the_page_and_back() {
+        a_file_name_cannot_leave_the_message();
+        only_the_files_the_page_asks_for_are_kept();
+    }
+
     fn a_file_name_cannot_leave_the_message() {
         let name = "'}));alert(1);<b>\"é.pdf";
         let files = [Dropped::new(at(&format!("/tmp/{name}")))];
@@ -277,7 +284,6 @@ mod tests {
         assert!(content.contains("\"step\":\"over\""), "{content}");
     }
 
-    #[test]
     fn only_the_files_the_page_asks_for_are_kept() {
         let context = Context::new();
         for (asked, expected) in [
