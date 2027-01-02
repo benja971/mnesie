@@ -2,7 +2,7 @@
 import { flush, share } from './phone.js';
 
 // Empreinte des fichiers de l'app, tenue par `node packages/interface/version.mjs`.
-const VERSION = '0d90b8e60a0ec1f6';
+const VERSION = 'cee809c1ebf35b31';
 const FILES = [
   '/',
   '/app.css',
@@ -10,6 +10,7 @@ const FILES = [
   '/dom.js',
   '/entry.js',
   '/actions.js',
+  '/assistants.js',
   '/detail.js',
   '/reread.js',
   '/pictures.js',

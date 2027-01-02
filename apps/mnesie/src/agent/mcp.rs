@@ -3,6 +3,7 @@
 //! Capture, et un retrait attend l'accord de la personne.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -11,8 +12,9 @@ use rmcp::handler::server::common::FromContextPart;
 use rmcp::handler::server::tool::{InputResponses, ToolCallContext};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResponse, CallToolResult, ContentBlock, ElicitRequest, ElicitRequestParams,
-    ElicitResult, ElicitationAction, ElicitationSchema, ErrorData, Implementation, InputRequest,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, DiscoverResult,
+    ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema,
+    ErrorData, Implementation, InitializeRequestParams, InitializeResult, InputRequest,
     InputRequiredResult, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::schemars::{self, JsonSchema};
@@ -20,10 +22,12 @@ use rmcp::service::RequestContext;
 use rmcp::{Json, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::signal::unix::{SignalKind, signal};
 
 use super::additions::{self, Saved};
 use super::entries::{Change, Wording};
 use super::library::{self, Edited, Pictures, Record, SearchRequest, SearchResults, TextContent};
+use super::sessions::{Action, Event, Journal};
 use super::{agent_error, structured_error};
 use crate::remote_derive::THEMES;
 
@@ -189,7 +193,38 @@ fn themes_or_none() -> Vec<&'static str> {
     THEMES.into_iter().chain([""]).collect()
 }
 
-struct KnowledgeServer;
+#[derive(Default)]
+struct KnowledgeServer {
+    journal: Arc<Mutex<Journal>>,
+}
+
+impl KnowledgeServer {
+    /// Un journal n'empêche jamais de répondre.
+    fn journal(&self) -> MutexGuard<'_, Journal> {
+        self.journal.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn touched(&self, capture_id: &str, action: Action) {
+        match library::entry_id_of(capture_id) {
+            Ok(entry_id) => self.journal().note(Event::Touched { entry_id, action }),
+            Err(error) => eprintln!("session pas notée : {error:#}"),
+        }
+    }
+
+    fn added(&self, saved: Result<Saved>) -> Result<Json<Saved>, String> {
+        if let Ok(Saved {
+            added_entry: Some(entry_id),
+            ..
+        }) = &saved
+        {
+            self.journal().note(Event::Touched {
+                entry_id: entry_id.clone(),
+                action: Action::Added,
+            });
+        }
+        answer(saved)
+    }
+}
 
 #[tool_router]
 impl KnowledgeServer {
@@ -204,6 +239,7 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn search(
+        &self,
         Parameters(parameters): Parameters<SearchParameters>,
     ) -> Result<Json<SearchResults>, String> {
         let limit = parameters.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
@@ -222,7 +258,7 @@ impl KnowledgeServer {
                 format!("limit must not exceed {most}"),
             )));
         }
-        answer(library::search(&SearchRequest {
+        let request = SearchRequest {
             query: parameters.query,
             theme: parameters.theme,
             account: parameters.account,
@@ -231,7 +267,12 @@ impl KnowledgeServer {
             added_until: parameters.added_until,
             offset: parameters.offset.unwrap_or(0),
             limit,
-        }))
+        };
+        let found = library::search(&request);
+        if found.is_ok() {
+            self.journal().note(Event::Searched(searched(&request)));
+        }
+        answer(found)
     }
 
     /// Read the record of one saved post: author, date, summary, key points, tools, description
@@ -242,12 +283,14 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn get_record(
+        &self,
         Parameters(parameters): Parameters<RecordParameters>,
     ) -> Result<Json<Record>, String> {
-        answer(library::record(
-            &parameters.capture_id,
-            parameters.with_screens,
-        ))
+        let record = library::record(&parameters.capture_id, parameters.with_screens);
+        if record.is_ok() {
+            self.touched(&parameters.capture_id, Action::Read);
+        }
+        answer(record)
     }
 
     /// Read a full text of one saved post: its caption, its transcription or the on-screen text
@@ -258,14 +301,19 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn read_text(
+        &self,
         Parameters(parameters): Parameters<TextParameters>,
     ) -> Result<Json<TextContent>, String> {
-        answer(library::read_text(
-            parameters.capture_id,
+        let text = library::read_text(
+            parameters.capture_id.clone(),
             parameters.artifact_id,
             parameters.offset.unwrap_or(0),
             READ_LENGTH,
-        ))
+        );
+        if text.is_ok() {
+            self.touched(&parameters.capture_id, Action::Read);
+        }
+        answer(text)
     }
 
     /// See the images of one saved post: its photos, or distinct frames of its video, most
@@ -278,6 +326,7 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn view_images(
+        &self,
         Parameters(parameters): Parameters<ImageParameters>,
     ) -> Result<CallToolResult, String> {
         let ImageParameters {
@@ -296,6 +345,9 @@ impl KnowledgeServer {
         } else {
             library::named_pictures(&capture_id, &artifact_ids)
         };
+        if pictures.is_ok() {
+            self.touched(&capture_id, Action::Read);
+        }
         pictures
             .map(|pictures| CallToolResult::success(shown(pictures)))
             .map_err(|error| explained(&error))
@@ -313,11 +365,12 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn save_note(
+        &self,
         Parameters(parameters): Parameters<NoteParameters>,
         ClientName(agent): ClientName,
     ) -> Result<Json<Saved>, String> {
         let NoteParameters { title, text, theme } = parameters;
-        answer(additions::save_note(agent, &title, &text, theme))
+        self.added(additions::save_note(agent, &title, &text, theme))
     }
 
     /// Save a link for the user: an Instagram post or profile, a `LinkedIn` post, a `YouTube`
@@ -331,10 +384,11 @@ impl KnowledgeServer {
         open_world_hint = true
     ))]
     fn save_link(
+        &self,
         Parameters(parameters): Parameters<LinkParameters>,
         ClientName(agent): ClientName,
     ) -> Result<Json<Saved>, String> {
-        answer(additions::save_link(agent, &parameters.url))
+        self.added(additions::save_link(agent, &parameters.url))
     }
 
     /// Change a record at the user's request: its title, its theme, the user's note about it, or
@@ -348,6 +402,7 @@ impl KnowledgeServer {
         open_world_hint = false
     ))]
     fn edit_record(
+        &self,
         Parameters(parameters): Parameters<EditParameters>,
     ) -> Result<Json<Edited>, String> {
         let change = Change {
@@ -356,11 +411,11 @@ impl KnowledgeServer {
             note: parameters.note.as_deref(),
             wording: Wording::Written,
         };
-        answer(library::edit(
-            &parameters.capture_id,
-            &change,
-            parameters.text.as_deref(),
-        ))
+        let edited = library::edit(&parameters.capture_id, &change, parameters.text.as_deref());
+        if let Ok(edited) = &edited {
+            self.touched(&edited.capture_id, Action::Edited);
+        }
+        answer(edited)
     }
 
     /// Delete one record from the library. The user sees its title and confirms or refuses
@@ -469,17 +524,74 @@ impl FromContextPart<ToolCallContext<'_, KnowledgeServer>> for ClientName {
     fn from_context_part(
         context: &mut ToolCallContext<'_, KnowledgeServer>,
     ) -> Result<Self, ErrorData> {
-        Ok(Self(
-            context
-                .request_context
-                .client_info()
-                .map(|client| client.title.unwrap_or(client.name)),
-        ))
+        Ok(Self(context.request_context.client_info().map(shown_name)))
+    }
+}
+
+fn shown_name(client: Implementation) -> String {
+    client.title.unwrap_or(client.name)
+}
+
+/// Ce que la personne lira de cette recherche : les mots, sinon les filtres.
+fn searched(request: &SearchRequest) -> String {
+    let words = request.query.as_deref().map_or("", str::trim);
+    if !words.is_empty() {
+        return words.to_string();
+    }
+    let filters = [
+        &request.theme,
+        &request.account,
+        &request.tool,
+        &request.added_since,
+        &request.added_until,
+    ]
+    .into_iter()
+    .filter_map(Option::as_deref)
+    .collect::<Vec<_>>();
+    if filters.is_empty() {
+        "derniers ajouts".to_string()
+    } else {
+        filters.join(", ")
     }
 }
 
 #[tool_handler]
 impl ServerHandler for KnowledgeServer {
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        self.journal()
+            .open(Some(shown_name(request.client_info.clone())));
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
+    }
+
+    /// L'ouverture d'un client récent, qui n'appelle plus `initialize`.
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        self.journal().open(context.client_info().map(shown_name));
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        ))
+    }
+
+    /// Un client peut aussi commencer par un outil : il se présente à chaque demande.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        self.journal().open(context.client_info().map(shown_name));
+        Self::tool_router()
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("mnesie", env!("CARGO_PKG_VERSION")))
@@ -488,12 +600,19 @@ impl ServerHandler for KnowledgeServer {
 }
 
 pub(super) fn serve() -> Result<()> {
-    tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("starting MCP runtime")?
-        .block_on(async {
-            KnowledgeServer
+        .context("starting MCP runtime")?;
+    let journal = Arc::new(Mutex::new(Journal::default()));
+    let server = KnowledgeServer {
+        journal: Arc::clone(&journal),
+    };
+    let outcome = runtime.block_on(async {
+        let mut terminated = signal(SignalKind::terminate()).context("watching SIGTERM")?;
+        let mut interrupted = signal(SignalKind::interrupt()).context("watching SIGINT")?;
+        let conversation = async {
+            server
                 .serve(rmcp::transport::stdio())
                 .await
                 .context("starting MCP server")?
@@ -501,7 +620,21 @@ pub(super) fn serve() -> Result<()> {
                 .await
                 .context("running MCP server")?;
             Ok(())
-        })
+        };
+        // Un client arrête souvent son serveur par un signal : la session a aussi une fin.
+        tokio::select! {
+            outcome = conversation => outcome,
+            _ = terminated.recv() => Ok(()),
+            _ = interrupted.recv() => Ok(()),
+        }
+    });
+    journal
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .close();
+    // La lecture de l'entrée standard ne s'interrompt pas : l'attendre bloquerait l'arrêt.
+    runtime.shutdown_background();
+    outcome
 }
 
 fn answer<T>(result: Result<T>) -> Result<Json<T>, String> {

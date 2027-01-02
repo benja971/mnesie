@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
+import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { brief, noise } from '../entry.js';
 import { open, seal } from '../relay.js';
@@ -289,6 +291,181 @@ test('Mnésie s’ouvre avec la session, au choix', async () => {
     child.kill();
     await context.close();
   }
+});
+
+/** `mnesie mcp`, comme Claude Code le lance pour chaque session. */
+const openSession = (name, project) => {
+  const child = spawn(MNESIE, ['mcp'], { env: { ...env(name), CLAUDE_PROJECT_DIR: project }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const say = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const ask = async (method, params) => {
+    say({ id: 1, method, params });
+    return JSON.parse((await answers.next()).value).result;
+  };
+  return {
+    start: async () => {
+      await ask('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', title: 'Claude Code', version: '1' } });
+      say({ method: 'notifications/initialized' });
+    },
+    call: (tool, parameters) => ask('tools/call', { name: tool, arguments: parameters }),
+    close: async () => {
+      child.stdin.end();
+      if (child.exitCode === null) await once(child, 'exit');
+    },
+  };
+};
+
+test('le PC : brancher Claude Code, suivre ses sessions, le débrancher', async () => {
+  const [name, bin, own] = ['assistants', 'assistants-bin', 'assistants-home'];
+  [name, bin, own].forEach((folder) => mkdirSync(join(home, folder)));
+  writeLibrary(join(home, name), images);
+  mnesie(name, 'knowledge', 'index', 'rebuild');
+  const config = join(home, own, '.claude.json');
+  const script = `#!/bin/sh
+[ -e "$HOME/broken" ] && { echo "disque plein" >&2; exit 1; }
+case "$2" in
+  add) echo '{"mcpServers":{"mnesie":{"command":"mnesie","args":["mcp"]}}}' > "$HOME/.claude.json" ;;
+  remove) echo '{"mcpServers":{}}' > "$HOME/.claude.json" ;;
+esac
+`;
+  writeFileSync(join(home, bin, 'claude'), script, { mode: 0o755 });
+  const child = spawn(MNESIE, ['serve', '--port', String(PORT + 11)], { env: { ...env(name), HOME: join(home, own), PATH: `${join(home, bin)}:/usr/bin:/bin` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready) => child.stdout.once('data', ready));
+  const context = await browser.newContext({ viewport: { width: 1240, height: 860 } });
+  const session = openSession(name, '/projets/boutique');
+  const empty = openSession(name, '/projets/site-perso');
+  try {
+    const page = await openPage(context, `http://localhost:${PORT + 11}`);
+    await page.getByRole('link', { name: 'Paramètres' }).click();
+    const pages = page.getByRole('navigation', { name: 'Pages des paramètres' });
+    await pages.getByRole('link', { name: 'Assistants' }).click();
+    await page.getByRole('heading', { name: 'Partage ta mémoire avec ton assistant' }).waitFor();
+    const row = page.locator('.who li', { hasText: 'Claude Code' });
+    assert.match(await row.first().innerText(), /Installé sur ce PC/);
+    assert.match(await page.locator('.who li', { hasText: 'Codex' }).first().innerText(), /Pas installé sur ce PC/);
+    assert.equal(await page.getByRole('link', { name: 'Sessions' }).count(), 0, 'rien à suivre tant que rien n’est branché');
+    await shot(page, 'pc-assistants-vide');
+
+    // Un échec se lit, et le bouton revient.
+    writeFileSync(join(home, own, 'broken'), '');
+    await page.getByRole('button', { name: 'Connecter', exact: true }).click();
+    await page.getByText('disque plein. Essaie avec la commande, plus bas.').waitFor();
+    rmSync(join(home, own, 'broken'));
+    await page.getByRole('button', { name: 'Connecter', exact: true }).click();
+    await page.getByRole('heading', { name: 'Tes assistants' }).waitFor();
+    assert.match(readFileSync(config, 'utf8'), /"mnesie"/);
+    await page.getByRole('link', { name: 'Voir les sessions' }).click();
+    await page.getByText('Retrouve dans Mnésie').waitFor();
+
+    // La session arrive sans rien toucher, avec ce qu'elle cherche, lit et ajoute.
+    await session.start();
+    await empty.start();
+    const { structuredContent: found } = await session.call('search', { query: 'courbe violette' });
+    await session.call('get_record', { capture_id: found.results[0].capture_id });
+    await session.call('save_note', { title: 'Un seul chiffre, 48 px', text: 'Le chiffre du mois est seul en haut.', theme: 'Dashboard' });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const line = page.locator('.session', { hasText: 'boutique' });
+    await line.getByText('1 recherche, 1 fiche lue').waitFor();
+    assert.match(await line.innerText(), /Claude Code · depuis \d\d:\d\d/);
+    assert.match(await page.locator('.session', { hasText: 'site-perso' }).innerText(), /Rien demandé pour l'instant/);
+    await line.getByText('1 ajout').click();
+    await line.getByText('« courbe violette »').or(line.locator('q', { hasText: 'courbe violette' })).first().waitFor();
+    await shot(page, 'pc-sessions');
+    // Une mise à jour reçue garde la session dépliée.
+    await session.call('search', { query: 'kanban' });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await line.getByText('2 recherches, 1 fiche lue').waitFor();
+    assert.equal(await line.getAttribute('open'), '');
+    await line.getByRole('link', { name: /Un seul chiffre, 48 px/ }).click();
+    await page.getByText('Le chiffre du mois est seul en haut.').first().waitFor();
+
+    await session.close();
+    await empty.close();
+    await page.goto(`http://localhost:${PORT + 11}/#/parametres/assistants`);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText(/Dernière session : aujourd'hui/).waitFor();
+    await shot(page, 'pc-assistants');
+    await row.getByRole('button', { name: 'Déconnecter' }).click();
+    assert.match(readFileSync(config, 'utf8'), /"mnesie"/, 'un premier appui demande seulement à confirmer');
+    // Une session qui s'ouvre entre les deux appuis ne remet pas le premier à zéro.
+    const late = openSession(name, '/projets/tard');
+    await late.start();
+    const received = page.waitForResponse((response) => response.url().endsWith('/api/assistants'));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await received;
+    await page.waitForTimeout(300);
+    await row.getByRole('button', { name: 'Confirmer' }).click();
+    await page.getByText('garde l\'accès jusqu\'à sa fermeture').waitFor();
+    await late.close();
+    await page.getByRole('button', { name: 'Connecter', exact: true }).waitFor();
+    assert.doesNotMatch(readFileSync(config, 'utf8'), /"mnesie"/);
+    await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+    // L'historique reste, sans la session qui n'a rien demandé.
+    await page.locator('.session').waitFor();
+    assert.equal(await page.locator('.session').count(), 1);
+
+    // Une fenêtre étroite : une liste de pages, puis la page choisie.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`http://localhost:${PORT + 11}/#/parametres`);
+    await shot(page, 'pc-etroit-parametres');
+    await pages.getByRole('link', { name: /Assistants/ }).click();
+    await page.getByRole('heading', { name: 'Retour Assistants' }).waitFor();
+    await page.locator('.session').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    assert.deepEqual(page.problems.filter((problem) => !problem.includes('400')), []);
+  } finally {
+    await session.close();
+    await empty.close();
+    child.kill();
+    await context.close();
+  }
+});
+
+test('le téléphone : les réglages, la dictée et les sessions reçues du PC', async (t) => {
+  const relay = await startRelay();
+  const context = await browser.newContext({ ...devices['Pixel 7'] });
+  t.after(async () => {
+    await context.close();
+    await relay.down();
+  });
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const page = await openPage(context, await relay.pair('phone-1'));
+  await page.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
+  const date = () => new Date().toISOString();
+  const seconds = Math.floor(Date.now() / 1000);
+  await relay.send('phone-1', { type: 'record', record_id: entries[0].id, updated_at: date(), record: entries[0] });
+  await page.locator('.row').first().waitFor();
+
+  await page.getByRole('link', { name: 'Paramètres' }).click();
+  const tidy = page.getByRole('switch', { name: 'Nettoyer ma dictée' });
+  await tidy.click();
+  await page.getByRole('link', { name: /Assistants.*Aucun connecté/s }).click();
+  await page.getByText('Ça se branche sur ton PC').waitFor();
+  await page.getByRole('link', { name: 'Retour' }).click();
+  assert.equal(await tidy.getAttribute('aria-checked'), 'true', 'le choix est retenu');
+
+  const session = { id: 's1', assistant: 'Claude Code', folder: 'boutique', started_at: seconds - 7_200, seen_at: seconds - 7_000, ended_at: null, searches: ['un seul chiffre'], records: [{ entry_id: entries[0].id, action: 'read' }, { entry_id: 'f'.repeat(32), action: 'added' }] };
+  const known = [{ id: 'claude', name: 'Claude Code', is_installed: true, is_connected: true }];
+  await relay.send('phone-1', { type: 'assistants', known, sessions: [session], updated_at: date() });
+  await page.getByText('Claude Code · 1 session en cours').waitFor();
+  await shot(page, 'telephone-parametres');
+  await page.getByRole('link', { name: /Assistants/ }).click();
+  await page.getByText('En ce moment').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Déconnecter' }).count(), 0, 'un téléphone ne branche rien');
+  await page.locator('.session summary').click();
+  await page.locator('.session a', { hasText: entries[0].title }).waitFor();
+  await page.getByText('1 fiche absente de la bibliothèque.').waitFor();
+  await shot(page, 'telephone-assistants');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), await page.evaluate(() => innerWidth));
+  assert.deepEqual(page.problems, []);
+});
+
+test('le téléphone : un PC éteint ne laisse pas une session en cours', async () => {
+  const { assistantsFrom } = await import('../phone.js');
+  const session = { ended_at: null, seen_at: 42 };
+  const read = (ago) => assistantsFrom({ known: [], sessions: [session], updated_at: new Date(Date.now() - ago).toISOString() }).sessions[0].ended_at;
+  assert.equal(read(59 * 60_000), null);
+  assert.equal(read(61 * 60_000), 42);
 });
 
 test('le PC : bibliothèque, recherche, grille, vues, ajout et note', async () => {

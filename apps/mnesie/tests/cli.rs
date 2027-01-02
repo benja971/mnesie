@@ -7570,6 +7570,9 @@ impl RunningServe {
                 .env("XDG_CONFIG_HOME", &env.xdg_config)
                 .env("XDG_CACHE_HOME", &env.xdg_cache)
                 .env("XDG_DATA_HOME", &env.xdg_data)
+                .env("HOME", &env.work_dir)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("CODEX_HOME")
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .expect("démarrage du service"),
@@ -9617,4 +9620,340 @@ fn a_page_is_read_again_from_the_phone() {
         last_status(&received)["error"],
         "Seule une page web peut être relue."
     );
+}
+
+/// Un assistant qui parle à `mnesie mcp`, comme Claude Code le fait pour chaque session.
+struct AssistantSession {
+    process: RunningService,
+    input: Option<std::process::ChildStdin>,
+    answers: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl AssistantSession {
+    fn open(env: &TestEnv, project: &Path) -> Self {
+        let mut session = Self::launch(env, project);
+        session.ask(
+            &json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "1"},
+            }}),
+        );
+        session.say(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        session
+    }
+
+    fn launch(env: &TestEnv, project: &Path) -> Self {
+        let mut process = RunningService(
+            std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+                .arg("mcp")
+                .env("PATH", &env.bin_dir)
+                .env("XDG_CONFIG_HOME", &env.xdg_config)
+                .env("XDG_CACHE_HOME", &env.xdg_cache)
+                .env("XDG_DATA_HOME", &env.xdg_data)
+                .env("CLAUDE_PROJECT_DIR", project)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("démarrage du serveur MCP"),
+        );
+        Self {
+            input: process.0.stdin.take(),
+            answers: std::io::BufReader::new(process.0.stdout.take().expect("sortie MCP")),
+            process,
+        }
+    }
+
+    fn say(&mut self, message: &Value) {
+        use std::io::Write;
+        writeln!(self.input.as_mut().expect("entrée MCP"), "{message}").expect("message MCP");
+    }
+
+    fn ask(&mut self, message: &Value) -> Value {
+        use std::io::BufRead;
+        self.say(message);
+        let mut line = String::new();
+        self.answers.read_line(&mut line).expect("réponse MCP");
+        serde_json::from_str(&line).expect("réponse MCP JSON")
+    }
+
+    fn call(&mut self, tool: &str, arguments: &Value) -> Value {
+        let answer = self.ask(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": tool, "arguments": arguments,
+            }}),
+        );
+        answer["result"].clone()
+    }
+
+    /// Ferme la conversation comme le fait le client.
+    fn close(mut self) {
+        drop(self.input.take());
+        assert!(self.process.0.wait().expect("fin du serveur").success());
+    }
+
+    fn signal(mut self, signal: nix::sys::signal::Signal) {
+        let pid = i32::try_from(self.process.0.id()).expect("numéro du processus");
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal).expect("signal");
+        let _ = self.process.0.wait();
+    }
+}
+
+fn sessions(serve: &RunningServe) -> Vec<Value> {
+    serve.request("/api/assistants", &[])["assistants"]["sessions"]
+        .as_array()
+        .expect("sessions")
+        .clone()
+}
+
+#[test]
+fn a_session_shows_what_the_assistant_did_while_it_is_open_and_after() {
+    let env = TestEnv::new("sessions");
+    let known = call_mcp(
+        &env,
+        &[(
+            "save_note",
+            json!({"title": "Garage", "text": "Le pot bleu."}),
+        )],
+    );
+    let capture_id = &known[1]["structuredContent"]["capture_id"];
+    let serve = RunningServe::start(&env);
+    let entry = serve.request("/api/library", &[])["entries"][0]["id"].clone();
+
+    let mut session = AssistantSession::open(&env, Path::new("/home/moi/boutique"));
+    let shown = sessions(&serve);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[1]["assistant"], "test", "la plus récente est en tête");
+    assert_eq!(shown[0]["assistant"], "Claude Code");
+    assert_eq!(shown[0]["folder"], "boutique");
+    assert_eq!(shown[0]["ended_at"], Value::Null);
+    assert_eq!(shown[0]["searches"], json!([]));
+
+    session.call("search", &json!({"query": "pot bleu"}));
+    session.call("search", &json!({"query": "pot bleu"}));
+    session.call(
+        "search",
+        &json!({"theme": "Dashboard", "account": "studio"}),
+    );
+    session.call("get_record", &json!({"capture_id": capture_id}));
+    session.call("get_record", &json!({"capture_id": "absente"}));
+    session.call(
+        "edit_record",
+        &json!({"capture_id": capture_id, "note": "à relire"}),
+    );
+    session.call("get_record", &json!({"capture_id": capture_id}));
+    let saved = session.call(
+        "save_note",
+        &json!({"title": "Clé", "text": "Sous le pot."}),
+    );
+    assert_eq!(saved["structuredContent"]["state"], "saved", "{saved}");
+
+    let shown = sessions(&serve);
+    assert_eq!(
+        shown[0]["searches"],
+        json!(["pot bleu", "Dashboard, studio"])
+    );
+    let note = serve.request("/api/library", &[])["entries"]
+        .as_array()
+        .expect("Entrées")
+        .iter()
+        .find(|entry| entry["added_by"] == "Claude Code")
+        .expect("note ajoutée")["id"]
+        .clone();
+    assert_eq!(
+        shown[0]["records"],
+        json!([
+            {"entry_id": entry, "action": "edited"},
+            {"entry_id": note, "action": "added"},
+        ])
+    );
+
+    session.close();
+    let shown = sessions(&serve);
+    assert!(shown[0]["ended_at"].is_u64(), "{shown:?}");
+    assert_eq!(shown[0]["records"].as_array().map(Vec::len), Some(2));
+}
+
+/// Message relevé chez Claude Code 2.1.358 : le protocole de 2026 n'a plus d'`initialize`.
+#[test]
+fn a_session_opens_when_the_client_discovers_the_server() {
+    let env = TestEnv::new("sessions-discover");
+    let serve = RunningServe::start(&env);
+    let mut session = AssistantSession::launch(&env, Path::new("/home/moi/boutique"));
+    session.ask(&json!({"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.358"},
+        "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}},
+    }}}));
+    let shown = sessions(&serve);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0]["assistant"], "Claude Code");
+    assert_eq!(shown[0]["ended_at"], Value::Null);
+}
+
+#[test]
+fn a_session_ends_even_when_its_process_is_stopped() {
+    use nix::sys::signal::Signal;
+
+    let env = TestEnv::new("sessions-stopped");
+    let serve = RunningServe::start(&env);
+    for (signal, query) in [
+        (Signal::SIGTERM, "un"),
+        (Signal::SIGINT, "deux"),
+        (Signal::SIGKILL, "trois"),
+    ] {
+        let mut session = AssistantSession::open(&env, Path::new("/home/moi/boutique"));
+        session.call("search", &json!({"query": query}));
+        session.signal(signal);
+    }
+    let shown = sessions(&serve);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(
+        shown.iter().all(|session| session["ended_at"].is_u64()),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_session_that_asked_for_nothing_is_forgotten_once_closed() {
+    use nix::sys::signal::Signal;
+
+    let env = TestEnv::new("sessions-empty");
+    let serve = RunningServe::start(&env);
+    AssistantSession::open(&env, Path::new("/home/moi/boutique")).close();
+    AssistantSession::open(&env, Path::new("/home/moi/boutique")).signal(Signal::SIGKILL);
+    assert_eq!(sessions(&serve), Vec::<Value>::new());
+}
+
+#[test]
+fn the_latest_hundred_sessions_are_kept_and_a_damaged_one_is_skipped() {
+    let env = TestEnv::new("sessions-kept");
+    let directory = env.xdg_data.join("mnesie/v2/sessions");
+    fs::create_dir_all(&directory).expect("dossier des sessions");
+    for rank in 0..=100 {
+        let session = json!({
+            "id": format!("s{rank}"), "assistant": "Codex", "folder": null, "started_at": rank,
+            "seen_at": rank, "ended_at": rank, "searches": ["garage"], "records": [],
+        });
+        fs::write(directory.join(format!("s{rank}.json")), session.to_string()).expect("session");
+    }
+    fs::write(directory.join("abimee.json"), "{").expect("session abîmée");
+    let serve = RunningServe::start(&env);
+    assert_eq!(sessions(&serve).len(), 101);
+
+    AssistantSession::open(&env, Path::new("/home/moi/boutique")).close();
+    let kept = sessions(&serve);
+    assert_eq!(kept.len(), 100);
+    assert_eq!(kept[99]["id"], "s1", "la plus ancienne est oubliée");
+}
+
+#[test]
+fn a_phone_receives_the_sessions_of_the_assistants() {
+    let env = TestEnv::new("sessions-phone");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    sync_once(&env);
+    assert!(of_type(&phone.receive(), "assistants").is_empty());
+
+    let mut session = AssistantSession::open(&env, Path::new("/home/moi/boutique"));
+    session.call("search", &json!({"query": "pot bleu"}));
+    sync_once(&env);
+    let received = phone.receive();
+    let message = of_type(&received, "assistants")[0];
+    assert_eq!(message["sessions"][0]["folder"], "boutique");
+    assert_eq!(message["sessions"][0]["searches"], json!(["pot bleu"]));
+    assert!(message["updated_at"].is_string());
+
+    // Rien de neuf : rien ne repart.
+    sync_once(&env);
+    assert!(phone.receive().is_empty());
+}
+
+/// Un client MCP qui, comme les vrais, range ses serveurs dans son fichier de configuration.
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+[ -e "$HOME/broken" ] && { echo "Failed to write config" >&2; exit 1; }
+case "$1 $2" in
+  "mcp add") shift 2; [ "$1 $2 $3 $4 $6" = "--scope user mnesie -- mcp" ] || exit 2
+    echo '{"projects":{},"mcpServers":{"mnesie":{"type":"stdio","command":"'"$5"'","args":["mcp"]}}}' > "$HOME/.claude.json" ;;
+  "mcp remove") [ "$*" = "mcp remove --scope user mnesie" ] || exit 2
+    echo '{"projects":{},"mcpServers":{}}' > "$HOME/.claude.json" ;;
+esac
+"#;
+
+const FAKE_CODEX: &str = r#"#!/bin/sh
+case "$1 $2" in
+  "mcp add") [ "$3 $4 $6" = "mnesie -- mcp" ] || exit 2
+    printf '[mcp_servers.mnesie]\ncommand = "%s"\nargs = ["mcp"]\n' "$5" > "$HOME/.codex/config.toml" ;;
+  "mcp remove") [ "$3" = mnesie ] || exit 2
+    echo 'model = "gpt"' > "$HOME/.codex/config.toml" ;;
+esac
+"#;
+
+#[test]
+fn an_assistant_is_connected_then_disconnected_from_the_app() {
+    let env = TestEnv::new("assistants");
+    let home = env.work_dir.clone();
+    fs::create_dir_all(home.join(".codex")).expect("dossier de Codex");
+    let serve = RunningServe::start(&env);
+    let known = || serve.request("/api/assistants", &[])["assistants"]["known"].clone();
+    let state = |installed: bool, connected: bool| {
+        json!([
+            {"id": "claude", "name": "Claude Code", "is_installed": installed, "is_connected": connected},
+            {"id": "codex", "name": "Codex", "is_installed": installed, "is_connected": connected},
+        ])
+    };
+    assert_eq!(known(), state(false, false));
+    let refused = serve.request("/api/assistants/claude", &["-X", "PUT"]);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .expect("refus")
+            .contains("Claude Code"),
+        "{refused}"
+    );
+
+    for (name, script) in [("claude", FAKE_CLAUDE), ("codex", FAKE_CODEX)] {
+        env.install_binary(name, script);
+    }
+    assert_eq!(known(), state(true, false));
+    for id in ["claude", "codex"] {
+        assert_eq!(
+            serve.request(&format!("/api/assistants/{id}"), &["-X", "PUT"]),
+            Value::Null
+        );
+    }
+    assert_eq!(known(), state(true, true));
+    for id in ["claude", "codex"] {
+        assert_eq!(
+            serve.request(&format!("/api/assistants/{id}"), &["-X", "DELETE"]),
+            Value::Null
+        );
+    }
+    assert_eq!(known(), state(true, false));
+
+    // Une configuration illisible n'est jamais remplacée, et n'empêche pas de lire le reste.
+    fs::write(home.join(".claude.json"), "{").expect("configuration abîmée");
+    fs::write(home.join(".codex/config.toml"), "[").expect("configuration abîmée");
+    assert_eq!(known(), state(true, false));
+    for id in ["claude", "codex"] {
+        let refused = serve.request(&format!("/api/assistants/{id}"), &["-X", "PUT"]);
+        assert!(refused["error"].is_object(), "{refused}");
+    }
+    assert_eq!(
+        fs::read_to_string(home.join(".claude.json")).expect("configuration"),
+        "{"
+    );
+    fs::remove_file(home.join(".claude.json")).expect("configuration retirée");
+
+    fs::write(home.join("broken"), "").expect("panne");
+    let failed = serve.request("/api/assistants/claude", &["-X", "PUT"]);
+    assert!(
+        failed["error"]["message"]
+            .as_str()
+            .expect("échec")
+            .contains("Failed to write config"),
+        "{failed}"
+    );
+    let unknown = serve.request("/api/assistants/autre", &["-X", "PUT"]);
+    assert!(unknown["error"].is_object(), "{unknown}");
 }

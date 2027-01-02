@@ -39,7 +39,7 @@ export const openLaptop = () => {
   let timer;
   let readAt = 0;
   const seen = {};
-  const state = { kind: 'laptop', entries: [], themes: [], sends: [], details: [], setup: null, online: true, loaded: false };
+  const state = { kind: 'laptop', entries: [], themes: [], sends: [], details: [], setup: null, assistants: { known: [], sessions: [] }, online: true, loaded: false };
 
   // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.
   const read = async (path) => {
@@ -74,7 +74,8 @@ export const openLaptop = () => {
       const sendsMoved = await read('/api/sends');
       const libraryMoved = libraryFirst || (sendsMoved && !wanted && (await readLibrary()));
       const setupMoved = await read('/api/setup');
-      moved = sendsMoved || libraryMoved || setupMoved || !state.online || !state.loaded;
+      const assistantsMoved = await read('/api/assistants');
+      moved = sendsMoved || libraryMoved || setupMoved || assistantsMoved || !state.online || !state.loaded;
       state.online = true;
       state.loaded = true;
       state.failure = null;
@@ -163,6 +164,14 @@ export const openLaptop = () => {
     /** Ouvre, ou non, la fenêtre à chaque ouverture de session. */
     openWithSession: async (wanted) => {
       await write('PUT', '/api/startup', { opens_with_session: wanted });
+      await refresh();
+    },
+    connectAssistant: async (id) => {
+      await alter(`/api/assistants/${id}`, { method: 'PUT' });
+      await refresh();
+    },
+    disconnectAssistant: async (id) => {
+      await alter(`/api/assistants/${id}`, { method: 'DELETE' });
       await refresh();
     },
     revoke: async (name) => {

@@ -28,8 +28,8 @@ use super::descriptions::Descriptions;
 use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
-    autostart, background, dropped_files, entries, key_images, pairing, print_json, removals,
-    sends, sha256_bytes, transcriptions,
+    assistants, autostart, background, dropped_files, entries, key_images, pairing, print_json,
+    removals, sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 use crate::relay;
@@ -70,6 +70,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         "/actions.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../../../packages/interface/actions.js"),
+    ),
+    (
+        "/assistants.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/assistants.js"),
     ),
     (
         "/detail.js",
@@ -303,6 +308,11 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .route("/api/sends/{job_id}/{position}", delete(forget_send))
         .route("/api/setup", get(read_setup))
         .route("/api/startup", put(change_startup))
+        .route("/api/assistants", get(read_assistants))
+        .route(
+            "/api/assistants/{id}",
+            put(connect_assistant).delete(disconnect_assistant),
+        )
         .route("/api/devices", post(invite))
         .route("/api/devices/{name}", delete(revoke))
         .with_state(download)
@@ -503,6 +513,26 @@ struct Startup {
 
 async fn change_startup(Json(startup): Json<Startup>) -> ApiResult {
     blocking(move || autostart::open_window(startup.opens_with_session)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Les Agents à brancher, et leurs sessions.
+async fn read_assistants(headers: HeaderMap) -> ApiResult {
+    let content = blocking(|| {
+        serde_json::to_vec(&json!({"assistants": assistants::overview()?}))
+            .context("serializing the assistants")
+    })
+    .await?;
+    Ok(cached(&headers, "application/json", content))
+}
+
+async fn connect_assistant(Path(id): Path<String>) -> ApiResult {
+    blocking(move || assistants::connect(&id)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn disconnect_assistant(Path(id): Path<String>) -> ApiResult {
+    blocking(move || assistants::disconnect(&id)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
