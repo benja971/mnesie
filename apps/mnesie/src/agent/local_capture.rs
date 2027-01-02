@@ -10,6 +10,7 @@ use super::documents::{
     capture_local_document, enrich_image_ocr, is_document_source,
     record_image_ocr_cancellation_failure,
 };
+use super::jobs::read_job;
 use super::media::{capture_local_media, is_media_source, mime_for_source};
 use super::model::{
     Job, JobOperation, Locator, MANIFEST_FORMAT_VERSION, Manifest, Proof, RemoteProvenance,
@@ -17,7 +18,7 @@ use super::model::{
 };
 use super::publication::{self, Acquisition, AcquisitionResult, PreparedCapture, Publication};
 use super::storage::{copy_file_limited, now_secs, sha256_file_limited};
-use super::{admission, read_job, reextract, social_capture, web_capture};
+use super::{admission, reextract, social_capture, web_capture};
 use crate::resource::ResourceBudget;
 
 pub(super) fn publish_capture(job: &Job) -> Result<Publication> {
