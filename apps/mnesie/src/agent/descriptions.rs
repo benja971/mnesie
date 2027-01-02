@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::sync::OnceLock;
+use std::thread::{self, Thread};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use fs2::FileExt;
@@ -31,6 +33,29 @@ const RECHECK_SECS: u64 = 60;
 
 /// Entre deux essais d'une IA que seule la personne peut débloquer.
 const BLOCKED_DELAY_SECS: u64 = 3_600;
+
+/// Entre deux passages de l'app.
+const RESUME_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Le fil de l'app qui reprend les descriptions.
+static RESUMING: OnceLock<Thread> = OnceLock::new();
+
+/// Reprend les descriptions tant que l'app tourne : un PC sans Relais n'a pas de `sync`.
+pub(super) fn keep_up() {
+    RESUMING.get_or_init(thread::current);
+    let mut descriptions = Descriptions::default();
+    loop {
+        descriptions.resume();
+        thread::park_timeout(RESUME_INTERVAL);
+    }
+}
+
+/// Avance le prochain passage : la personne regarde l'écran, elle n'attend pas 30 secondes.
+pub(super) fn resume_now() {
+    if let Some(thread) = RESUMING.get() {
+        thread.unpark();
+    }
+}
 
 /// Les Captures que la personne a demandé de décrire, et quand.
 type Wanted = HashMap<String, u64>;

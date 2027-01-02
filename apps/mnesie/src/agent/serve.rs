@@ -6,7 +6,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -24,17 +23,15 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::services::ServeFile;
 
-use super::descriptions::Descriptions;
 use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
-    account, assistants, autostart, background, devices, dropped_files, entries, key_images,
-    own_ai, pairing, print_json, removals, sends, sha256_bytes, transcriptions,
+    account, assistants, autostart, background, descriptions, devices, dropped_files, entries,
+    key_images, own_ai, pairing, print_json, removals, sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 
 const DEFAULT_PORT: u16 = 8420;
-const RESUME_INTERVAL: Duration = Duration::from_secs(30);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -269,14 +266,7 @@ async fn serve(port: u16) -> Result<()> {
     print_json(&Listening {
         url: format!("http://localhost:{}", address.port()),
     })?;
-    // Un PC sans Relais n'a pas de `sync` pour reprendre les descriptions.
-    std::thread::spawn(|| {
-        let mut descriptions = Descriptions::default();
-        loop {
-            descriptions.resume();
-            std::thread::sleep(RESUME_INTERVAL);
-        }
-    });
+    std::thread::spawn(descriptions::keep_up);
     let download = Arc::new(Download::default());
     let watched = Arc::clone(&download);
     std::thread::spawn(move || transcriptions::keep_up(&watched));

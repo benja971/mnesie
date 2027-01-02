@@ -150,6 +150,7 @@ pub(super) fn check(request: Request) -> Result<Trial> {
     });
     if outcome.is_ok() && is_current {
         ai::mark_proven()?;
+        descriptions::resume_now();
     }
     Ok(match outcome {
         Ok(()) => Trial::Works {
@@ -169,7 +170,9 @@ pub(super) fn connect(request: Request) -> Result<()> {
     let has_failed_trial = request.has_failed_trial;
     let mut ai = request.into_ai(current.as_ref())?;
     ai.is_hosted = ai.service == AiService::Ollama && inference::is_relayed(&ai.model);
-    ai::connect(&ai, current.as_ref(), has_failed_trial)
+    ai::connect(&ai, current.as_ref(), has_failed_trial)?;
+    descriptions::resume_now();
+    Ok(())
 }
 
 pub(super) fn send_documents(documents: &DocumentsChoice) -> Result<()> {
@@ -186,7 +189,9 @@ pub(super) fn describe(asked: ToDescribe) -> Result<()> {
     if current()?.is_none() {
         bail!("aucune IA n'est branchée");
     }
-    descriptions::want(asked.capture_ids)
+    descriptions::want(asked.capture_ids)?;
+    descriptions::resume_now();
+    Ok(())
 }
 
 pub(super) fn unplug() -> Result<()> {
@@ -196,7 +201,9 @@ pub(super) fn unplug() -> Result<()> {
 }
 
 pub(super) fn restore() -> Result<()> {
-    ai::restore(current()?.as_ref())
+    ai::restore(current()?.as_ref())?;
+    descriptions::resume_now();
+    Ok(())
 }
 
 pub(super) fn local_models() -> Result<LocalModels> {

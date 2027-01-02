@@ -11194,6 +11194,14 @@ fn a_card_already_kept_is_described_on_request_once_the_ai_is_fixed() {
     assert_eq!(state(), "not_asked");
 
     ask("/api/ai/describe", &json!({"capture_ids": [capture_id]}));
+    let started = Instant::now();
+    while asked() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "la demande part sans attendre le prochain passage"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let until = |wanted: &dyn Fn() -> bool| {
         let started = Instant::now();
         while !wanted() {
