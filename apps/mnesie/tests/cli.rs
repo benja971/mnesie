@@ -4880,7 +4880,15 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     configure_remote_derive(&env, "0", &remote_response_of("stop", "conseils"));
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
-    assert_eq!(jobs(&env), 1);
+    // Le Job du détail n'est créé qu'une fois la Fiche publiée et son Job terminé.
+    let started = Instant::now();
+    while jobs(&env) == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "aucun détail demandé"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     let env = TestEnv::new("ai-ollama-detail");
     configure_ai(
@@ -4890,6 +4898,7 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     );
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
+    std::thread::sleep(Duration::from_secs(1));
     assert_eq!(jobs(&env), 0);
 }
 
