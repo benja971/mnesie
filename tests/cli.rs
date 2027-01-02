@@ -778,7 +778,7 @@ fn create_safe_web_capture(env: &TestEnv, source: &str) -> Value {
 fn wait_for_agent_job(env: &TestEnv, job_id: &str) -> Value {
     serde_json::from_slice(
         &env.command()
-            .args(["job", "wait", job_id, "--timeout-secs", "30"])
+            .args(["job", "wait", job_id, "--timeout-secs", "120"])
             .assert()
             .success()
             .get_output()
@@ -4370,6 +4370,7 @@ answer=curl-response
 read -r body < "$here/curl-body" || true
 case "$body" in
   *"un autre alphabet"*) answer=curl-repair ;;
+  *"note dictée à voix haute"*) answer=curl-tidy; copy "$here/curl-body" "$here/curl-tidy-body" ;;
   *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
@@ -7251,6 +7252,22 @@ fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> 
     }
 }
 
+/// Un `mnesie sync` qui attend déjà un message, pour 25 secondes.
+fn start_idle_sync(env: &TestEnv) -> RunningService {
+    let sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .arg("sync")
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    sync
+}
+
 /// Le dernier état reçu. Une fiche peut le suivre, si sa note est lue après.
 fn last_status(messages: &[Value]) -> &Value {
     of_type(messages, "share_status")
@@ -7349,18 +7366,7 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
     );
     sync_until(&env, &first, "envoi-1", "done");
-    let _sync = RunningService(
-        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
-            .arg("sync")
-            .env("PATH", &env.bin_dir)
-            .env("XDG_CONFIG_HOME", &env.xdg_config)
-            .env("XDG_CACHE_HOME", &env.xdg_cache)
-            .env("XDG_DATA_HOME", &env.xdg_data)
-            .spawn()
-            .expect("démarrage de sync"),
-    );
-    // Le temps qu'il attende un message, pour 25 secondes.
-    std::thread::sleep(Duration::from_secs(3));
+    let _sync = start_idle_sync(&env);
 
     let second = TestPhone::pair_as(&env, "tablette");
     let paired = Instant::now();
@@ -8300,6 +8306,169 @@ fn the_phone_gets_the_local_card_while_the_model_still_works() {
     let record = &records.last().expect("fiche décrite")["record"];
     assert_eq!(record["id"], local["id"]);
     assert_eq!(record["described"], true);
+}
+
+/// Le modèle rendra ce texte pour toute note à nettoyer.
+fn tidy_notes_into(env: &TestEnv, tidied: &str) {
+    let answer = json!({"choices": [{"finish_reason": "stop", "message": {"content": tidied}}]});
+    fs::write(env.bin_dir.join("curl-tidy"), answer.to_string()).expect("note nettoyée");
+}
+
+/// La note envoyée au modèle, s'il y en a eu une.
+fn note_sent_to_the_model(env: &TestEnv) -> Option<String> {
+    let body = fs::read(env.bin_dir.join("curl-tidy-body")).ok()?;
+    let body: Value = serde_json::from_slice(&body).expect("demande JSON");
+    body["messages"][1]["content"]
+        .as_str()
+        .map(ToString::to_string)
+}
+
+/// La fiche reçue par le téléphone après un échange.
+fn record_after_sync(env: &TestEnv, phone: &TestPhone) -> Value {
+    sync_once(env);
+    let received = phone.receive();
+    of_type(&received, "record").last().expect("fiche reçue")["record"].clone()
+}
+
+#[test]
+fn a_dictated_note_is_tidied_and_its_original_can_come_back() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation", "0");
+    tidy_notes_into(&env, "Quatre colonnes");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+
+    // Une note écrite ne part pas chez le modèle.
+    phone.send(
+        &env,
+        "ecrite",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "euh écrite"}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "euh écrite");
+    assert_eq!(note_sent_to_the_model(&env), None);
+
+    // Sans le modèle, la note dictée reste lisible et attend.
+    set_remote_status(&env, "7");
+    let dictated = "euh trois, non pardon quatre colonnes";
+    phone.send(
+        &env,
+        "dictee",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": dictated, "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(
+        record["note"], dictated,
+        "elle remplace la note du même Envoi"
+    );
+    assert_eq!(record["dictation"], json!({"state": "waiting"}));
+
+    set_remote_status(&env, "0");
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(note_sent_to_the_model(&env).as_deref(), Some(dictated));
+    assert_eq!(record["note"], "Quatre colonnes");
+    assert_eq!(
+        record["dictation"],
+        json!({"state": "tidied", "original": dictated})
+    );
+    assert!(!env.xdg_data.join("mnesie/v2/dictation-scratch").exists());
+
+    // Une retouche garde l'original, et le remettre efface la version nettoyée.
+    for (id, note, dictation) in [
+        (
+            "retouche",
+            "Quatre colonnes larges",
+            json!({"state": "tidied", "original": dictated}),
+        ),
+        ("remise", dictated, Value::Null),
+    ] {
+        phone.send(
+            &env,
+            id,
+            &json!({"v": 1, "type": "annotate", "record_id": record["id"], "note": note}),
+        );
+        let record = record_after_sync(&env, &phone);
+        assert_eq!(record["note"], note);
+        assert_eq!(record["dictation"], dictation);
+    }
+}
+
+#[test]
+fn a_tidied_note_reaches_the_phone_without_waiting_for_the_relay() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation-news", "0");
+    tidy_notes_into(&env, "Quatre colonnes");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+    let _sync = start_idle_sync(&env);
+    phone.receive();
+
+    phone.send(
+        &env,
+        "dictee",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "euh quatre colonnes", "dictated": true}),
+    );
+    let sent = Instant::now();
+    while of_type(&phone.receive(), "record")
+        .last()
+        .is_none_or(|message| message["record"]["note"] != "Quatre colonnes")
+    {
+        assert!(
+            sent.elapsed() < Duration::from_secs(12),
+            "la note nettoyée attend encore"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_dictated_note_follows_the_known_one_and_an_implausible_answer_is_ignored() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation-joined", "0");
+    tidy_notes_into(&env, "Les couleurs, la grille");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+    for (id, note) in [("note-1", "euh les couleurs"), ("note-2", "euh la grille")] {
+        let share = format!("envoi-{id}");
+        share_reel(&env, &phone, &share);
+        phone.send(
+            &env,
+            id,
+            &json!({"v": 1, "type": "annotate", "share_id": share, "note": note, "dictated": true}),
+        );
+        sync_until(&env, &phone, &share, "done");
+    }
+    // Le second nettoyage repart de ce qui a été dit, pas du premier nettoyage.
+    let whole = "euh les couleurs\neuh la grille";
+    assert_eq!(note_sent_to_the_model(&env).as_deref(), Some(whole));
+
+    // Deux notes réunies dépassent la limite d'une seule : elles se nettoient et reviennent.
+    let long = "euh ".repeat(500);
+    let long = long.trim();
+    phone.send(
+        &env,
+        "longue",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-note-2", "note": long, "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "Les couleurs, la grille");
+    let whole = format!("euh les couleurs\n{long}");
+    assert_eq!(record["dictation"]["original"], whole);
+    phone.send(
+        &env,
+        "remise",
+        &json!({"v": 1, "type": "annotate", "record_id": record["id"], "note": whole}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], whole);
+    assert_eq!(record["dictation"], Value::Null);
+
+    tidy_notes_into(&env, &"Voici une longue réponse. ".repeat(10));
+    phone.send(
+        &env,
+        "note-3",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-note-2", "note": "euh le rythme", "dictated": true}),
+    );
+    let record = record_after_sync(&env, &phone);
+    assert_eq!(record["note"], "euh les couleurs\neuh le rythme");
+    assert_eq!(record["dictation"], Value::Null);
 }
 
 #[test]

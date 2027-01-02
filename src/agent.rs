@@ -43,6 +43,7 @@ mod autostart;
 mod background;
 mod derive;
 mod descriptions;
+mod dictations;
 mod dropped_files;
 mod entries;
 mod error;
