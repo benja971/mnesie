@@ -7710,6 +7710,10 @@ struct RunningServe {
 
 impl RunningServe {
     fn start(env: &TestEnv) -> Self {
+        Self::launch(env, &[])
+    }
+
+    fn launch(env: &TestEnv, variables: &[(&str, &Path)]) -> Self {
         use std::io::{BufRead, BufReader};
 
         let mut service = RunningService(
@@ -7720,8 +7724,10 @@ impl RunningServe {
                 .env("XDG_CACHE_HOME", &env.xdg_cache)
                 .env("XDG_DATA_HOME", &env.xdg_data)
                 .env("HOME", &env.work_dir)
+                .env("XDG_STATE_HOME", env.work_dir.join("state"))
                 .env_remove("CLAUDE_CONFIG_DIR")
                 .env_remove("CODEX_HOME")
+                .envs(variables.iter().copied())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .expect("démarrage du service"),
@@ -9206,6 +9212,83 @@ fn a_background_sync_started_during_an_uninstall_stops() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Un PC avec l'`AppImage`, une bibliothèque et un appareil relié, sans rien au démarrage.
+struct RestoredPc {
+    env: TestEnv,
+    _relay: RunningRelay,
+    appimage: PathBuf,
+    synced: PathBuf,
+    startup: PathBuf,
+}
+
+impl RestoredPc {
+    fn new(label: &str) -> Self {
+        let env = instagram_env(label);
+        env.write_config(&env.work_dir.join("unused"));
+        let relay = start_relay(&env);
+        TestPhone::pair(&env);
+        let synced = env.work_dir.join("synced");
+        write_executable(
+            &env.work_dir,
+            "mnesie.AppImage",
+            &format!("#!/bin/sh\necho \"$@\" > '{}'\n", synced.display()),
+        );
+        Self {
+            appimage: env.work_dir.join("mnesie.AppImage"),
+            startup: env
+                .xdg_config
+                .join("autostart/dev.niddam.mnesie.sync.desktop"),
+            env,
+            _relay: relay,
+            synced,
+        }
+    }
+
+    /// Ouvre l'app jusqu'au lancement de la synchronisation, puis la ferme.
+    fn open_app(&self) {
+        let _serve = RunningServe::launch(&self.env, &[("APPIMAGE", &self.appimage)]);
+        assert!(
+            wait_for_file(&self.synced, Duration::from_secs(10)),
+            "la synchronisation n'a pas démarré"
+        );
+        fs::remove_file(&self.synced).expect("remise à zéro");
+    }
+}
+
+#[test]
+fn a_restored_library_syncs_again_at_every_session() {
+    let pc = RestoredPc::new("startup-restored");
+    pc.open_app();
+    let entry = fs::read_to_string(&pc.startup).expect("entrée de démarrage");
+    let command = format!("Exec=\"{}\" sync --background", pc.appimage.display());
+    assert!(entry.lines().any(|line| line == command), "{entry}");
+}
+
+#[test]
+fn a_startup_removed_on_purpose_stays_removed() {
+    let pc = RestoredPc::new("startup-removed");
+    pc.open_app();
+    fs::remove_file(&pc.startup).expect("retrait de l'entrée");
+    pc.open_app();
+    assert!(!pc.startup.exists(), "l'entrée retirée est revenue");
+}
+
+#[test]
+fn a_startup_from_an_earlier_version_keeps_its_choice() {
+    let pc = RestoredPc::new("startup-disabled");
+    let disabled = "[Desktop Entry]\nHidden=true\n";
+    fs::create_dir_all(pc.startup.parent().expect("dossier autostart")).expect("dossier autostart");
+    fs::write(&pc.startup, disabled).expect("entrée coupée par le bureau");
+    pc.open_app();
+    assert_eq!(
+        fs::read_to_string(&pc.startup).expect("entrée de démarrage"),
+        disabled
+    );
+    fs::remove_file(&pc.startup).expect("retrait de l'entrée");
+    pc.open_app();
+    assert!(!pc.startup.exists(), "l'entrée retirée est revenue");
 }
 
 /// Une bibliothèque qu'un Agent remplit, et une page qui la lit comme l'app.

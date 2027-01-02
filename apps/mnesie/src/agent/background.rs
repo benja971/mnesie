@@ -23,17 +23,49 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// Lance la synchronisation maintenant, puis à chaque ouverture de session.
 pub(super) fn enable() -> Result<()> {
     if appimage().is_some() {
-        autostart::write(
-            SYNC,
-            &format!(
-                "[Desktop Entry]\nType=Application\nName=Mnésie, synchronisation\n\
-                 Comment=Envoie les fiches aux appareils reliés\nIcon=dev.niddam.mnesie\n\
-                 Exec=\"{}\" sync --background\n",
-                command()?.display()
-            ),
-        )?;
+        start_with_session()?;
     }
     start()
+}
+
+fn start_with_session() -> Result<()> {
+    remember_session_start()?;
+    autostart::write(
+        SYNC,
+        &format!(
+            "[Desktop Entry]\nType=Application\nName=Mnésie, synchronisation\n\
+             Comment=Envoie les fiches aux appareils reliés\nIcon=dev.niddam.mnesie\n\
+             Exec=\"{}\" sync --background\n",
+            command()?.display()
+        ),
+    )
+}
+
+/// Une bibliothèque restaurée arrive avec ses appareils, sans l'entrée de démarrage. Si ce PC
+/// en a déjà eu une, son absence est un choix.
+fn restore_session_start() -> Result<()> {
+    if relay::phones()?.is_empty() || session_start_marker()?.exists() {
+        return Ok(());
+    }
+    if autostart::exists(SYNC)? {
+        return remember_session_start();
+    }
+    start_with_session()
+}
+
+fn remember_session_start() -> Result<()> {
+    let marker = session_start_marker()?;
+    fs::create_dir_all(marker.parent().context("resolving state directory")?)
+        .context("creating state directory")?;
+    fs::write(&marker, "").with_context(|| format!("writing {}", marker.display()))
+}
+
+/// Hors de la bibliothèque : une sauvegarde ne doit pas l'emporter sur un autre PC.
+/// `packaging/appimage/AppRun` l'efface à la désinstallation.
+fn session_start_marker() -> Result<PathBuf> {
+    Ok(dirs::state_dir()
+        .context("resolving state directory")?
+        .join("mnesie/sync-autostart"))
 }
 
 /// La synchronisation en cours s'arrête seule, sans appareil et ses Envois finis.
@@ -45,6 +77,9 @@ pub(super) fn disable() -> Result<()> {
 pub(super) fn keep_syncing() {
     if appimage().is_none() {
         return;
+    }
+    if let Err(error) = restore_session_start() {
+        eprintln!("synchronisation à l'ouverture de session : {error:#}");
     }
     loop {
         let result =

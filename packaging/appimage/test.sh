@@ -250,10 +250,24 @@ first=$(mounts)
 "$appimage" --install
 until_ok "l'ancienne synchronisation tourne encore" updated
 
+step "La synchronisation au démarrage suit la bibliothèque, pas contre l'avis de la personne"
+marker=$HOME/.local/state/mnesie/sync-autostart
+unlink "$autostart"
+open_window "$command"
+sleep 3
+close_window
+[[ ! -e $autostart ]] || fail "une entrée retirée exprès est revenue"
+# Un autre PC reçoit la bibliothèque, sans ce dossier.
+unlink "$marker"
+open_window "$command"
+until_ok "rien ne relancera la synchronisation après une restauration" test -s "$autostart"
+close_window
+
 step "Désinstallation"
 "$command" --uninstall
 [[ ! -e $with_session ]] || fail "la fenêtre s'ouvrirait avec la session"
 [[ ! -e $autostart ]] || fail "la synchronisation se relancerait à l'ouverture de session"
+[[ ! -e $marker ]] || fail "une réinstallation croirait l'entrée retirée exprès"
 until_ok "la synchronisation tourne encore" not syncing
 if [[ -e $command ]]; then fail "la commande est encore là"; fi
 [[ -d $HOME/.local/share/mnesie ]] || fail "la bibliothèque a disparu"
