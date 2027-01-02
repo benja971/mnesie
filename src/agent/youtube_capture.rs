@@ -1,4 +1,5 @@
-//! Capture d'une vidéo `YouTube` : ses métadonnées, sa vidéo et ses paroles.
+//! Capture d'un lien `YouTube`. Un post est dans [`youtube_post`]. Une vidéo
+//! donne ses métadonnées, son image et ses paroles.
 //!
 //! Les paroles viennent des sous-titres dans la langue d'origine. Sans eux, la
 //! transcription locale prend le relais, comme pour toute autre vidéo.
@@ -20,7 +21,7 @@ use super::social_capture::{enrich_video_extractions, proof, success};
 use super::{
     AcquisitionResult, Extraction, Job, Locator, Manifest, PreparedCapture, Proof, Provider,
     ProviderDependency, RemoteMediaProvenance, RemoteProvenance, SourceIdentity, now_secs,
-    read_job, sha256_file,
+    read_job, sha256_file, youtube_post,
 };
 use crate::resource::ResourceBudget;
 
@@ -36,18 +37,57 @@ const PARAGRAPH_MS: u64 = 20_000;
 const VIDEO: &str = "proofs/media-0.mp4";
 const TRANSCRIPTION: &str = "extractions/media-0/transcription.txt";
 
-/// Identifiant de la vidéo que désigne un lien. `None` pour une chaîne, une
-/// playlist ou un autre site.
-pub(super) fn video_id(link: &str) -> Option<String> {
-    let url = Url::parse(link).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
+/// Ce que désigne un lien `YouTube`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Video(String),
+    Post(String),
+}
+
+impl Target {
+    /// `None` pour une chaîne, une playlist ou un autre site.
+    pub(super) fn of(link: &str) -> Option<Self> {
+        let url = web_url(link)?;
+        video_id(&url).map(Self::Video).or_else(|| {
+            let segments = url.path_segments()?.collect::<Vec<_>>();
+            is_youtube(url.host_str()?)
+                .then(|| youtube_post::id_in(&segments))?
+                .map(Self::Post)
+        })
     }
+
+    /// Adresse unique, quelle que soit la forme du lien partagé.
+    pub(super) fn url(&self) -> String {
+        match self {
+            Self::Video(id) => watch_url(id),
+            Self::Post(id) => youtube_post::url(id),
+        }
+    }
+
+    pub(super) fn into_id(self) -> String {
+        match self {
+            Self::Video(id) | Self::Post(id) => id,
+        }
+    }
+}
+
+fn web_url(link: &str) -> Option<Url> {
+    Url::parse(link)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn is_youtube(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host == "youtube.com" || host.ends_with(".youtube.com")
+}
+
+fn video_id(url: &Url) -> Option<String> {
     let host = url.host_str()?.trim_end_matches('.');
     let mut segments = url.path_segments()?;
     let id = if matches!(host, "youtu.be" | "www.youtu.be") {
         segments.next()?.to_string()
-    } else if host == "youtube.com" || host.ends_with(".youtube.com") {
+    } else if is_youtube(host) {
         match segments.next()? {
             "watch" => url.query_pairs().find(|(name, _)| name == "v")?.1.into(),
             "shorts" | "live" | "embed" => segments.next()?.to_string(),
@@ -63,7 +103,6 @@ pub(super) fn video_id(link: &str) -> Option<String> {
     is_id.then_some(id)
 }
 
-/// Adresse unique d'une vidéo, quelle que soit la forme du lien partagé.
 pub(super) fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={id}")
 }
@@ -171,14 +210,14 @@ impl Video {
             Some("is_live" | "is_upcoming" | "post_live")
         ) {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
                 "Ce direct n'est pas encore disponible en entier. Repartage-le une fois terminé.",
             ));
         }
         let secs = self.duration.unwrap_or_default();
         if secs > MAX_SECS {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
                 "Cette vidéo dure plus de 3 heures : elle est trop longue pour Mnésie.",
             ));
         }
@@ -272,17 +311,17 @@ fn refusal(detail: &str) -> anyhow::Error {
         .trim();
     if says(&["not a bot", "HTTP Error 429"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             "YouTube refuse de répondre pour l'instant, sans doute après trop de demandes.",
         )
     } else if says(&["confirm your age", "members-only", "Join this channel"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "YouTube réserve cette vidéo aux personnes connectées.",
         )
     } else if says(&["live event will begin", "Premieres in"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             "Cette vidéo n'a pas encore commencé. Repartage-la une fois terminée.",
         )
     } else if says(&[
@@ -293,12 +332,12 @@ fn refusal(detail: &str) -> anyhow::Error {
         "has been removed",
     ]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "Cette vidéo est privée, supprimée ou bloquée dans ton pays.",
         )
     } else {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             format!(
                 "La vidéo n'a pas pu être lue sur YouTube. Si ça continue, mets Mnésie à jour. ({last})"
             ),
@@ -387,7 +426,7 @@ impl Download<'_> {
         succeeded(&output.context("no YouTube format to try")?)?;
         if !path.is_file() {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
                 "Cette vidéo est trop lourde pour Mnésie.",
             ));
         }
@@ -418,13 +457,25 @@ impl Download<'_> {
 
 pub(super) fn acquire(
     job: &Job,
-    id: &str,
+    target: &Target,
     capture: &StagedCapture,
     source_hash: &str,
 ) -> Result<AcquisitionResult<PreparedCapture>> {
     if !super::policy_allows(&job.policy, PROVIDER) {
         bail!("Provider `{PROVIDER}` is not allowed by Policy");
     }
+    match target {
+        Target::Video(id) => acquire_video(job, id, capture, source_hash),
+        Target::Post(id) => youtube_post::acquire(job, id, capture, source_hash),
+    }
+}
+
+fn acquire_video(
+    job: &Job,
+    id: &str,
+    capture: &StagedCapture,
+    source_hash: &str,
+) -> Result<AcquisitionResult<PreparedCapture>> {
     let staging = capture.staging();
     let is_cancelled = || Ok(read_job(&job.id)?.state == "cancelled");
     let limits = &job.policy.snapshot.limits;
@@ -468,7 +519,7 @@ pub(super) fn acquire(
     });
     if speech.is_none() && video.duration.unwrap_or_default() > MAX_SILENT_SECS {
         return Err(coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "Cette vidéo n'a pas de sous-titres et dure plus de 40 minutes : elle est trop longue à transcrire.",
         ));
     }
@@ -594,7 +645,7 @@ fn add_speech(manifest: &mut Manifest, staging: &Path, speech: &str) -> Result<(
     Ok(())
 }
 
-fn text_extraction(
+pub(super) fn text_extraction(
     staging: &Path,
     artifact_id: &str,
     path: &str,
@@ -625,7 +676,7 @@ fn text_extraction(
 mod tests {
     use serde_json::json;
 
-    use super::{Subtitles, Video, clock, refusal, speech, video_id};
+    use super::{Subtitles, Target, Video, clock, refusal, speech};
     use crate::agent::error::{AgentErrorCode, CodedError};
 
     const ID: &str = "7gT8VyDOW-I";
@@ -644,7 +695,11 @@ mod tests {
             "https://www.youtube.com/shorts/7gT8VyDOW-I",
             "https://www.youtube.com/live/7gT8VyDOW-I?feature=share",
         ] {
-            assert_eq!(video_id(link).as_deref(), Some(ID), "{link}");
+            assert_eq!(
+                Target::of(link),
+                Some(Target::Video(ID.to_string())),
+                "{link}"
+            );
         }
         for link in [
             "https://www.youtube.com/@jonas",
@@ -655,7 +710,7 @@ mod tests {
             "https://notyoutube.com/watch?v=7gT8VyDOW-I",
             "ftp://youtu.be/7gT8VyDOW-I",
         ] {
-            assert_eq!(video_id(link), None, "{link}");
+            assert_eq!(Target::of(link), None, "{link}");
         }
     }
 
@@ -753,20 +808,20 @@ mod tests {
                 .map(|error| error.code)
         };
         for (detail, expected) in [
-            ("ERROR: Private video", AgentErrorCode::YoutubeVideoRefused),
+            ("ERROR: Private video", AgentErrorCode::YoutubeRefused),
             (
                 "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable",
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
             ),
             (
                 "ERROR: Sign in to confirm your age",
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
             ),
             (
                 "ERROR: Sign in to confirm you're not a bot",
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
             ),
-            ("ERROR: timed out", AgentErrorCode::YoutubeVideoNotReady),
+            ("ERROR: timed out", AgentErrorCode::YoutubeNotReady),
         ] {
             assert_eq!(code(detail), Some(expected), "{detail}");
         }

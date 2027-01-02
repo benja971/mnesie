@@ -9,11 +9,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::error::{AgentErrorCode, coded_error};
-use super::social_capture::{acquisition_deadline, extension, proof, success};
+use super::social_capture::{Images, acquire_images, acquisition_deadline, proof, success};
 use super::{
     AcquisitionResult, Extraction, Job, Locator, Manifest, PreparedCapture, Provider,
-    ProviderDependency, RemoteMediaProvenance, RemoteProvenance, SourceIdentity, now_secs,
-    read_job, sha256_file,
+    ProviderDependency, RemoteProvenance, SourceIdentity, now_secs, read_job, sha256_file,
 };
 
 /// Identifiant de l'image du compte, qui sert de miniature.
@@ -358,54 +357,17 @@ pub(super) fn acquire(
         .iter()
         .enumerate()
         .filter_map(|(rank, post)| Some((cover_id(rank), post.cover_url.as_deref()?)));
-    let mut capabilities = vec![
-        success("metadata", provider.clone()),
-        success("caption", provider.clone()),
-    ];
-    let mut artifacts = Vec::new();
-    let mut media = Vec::new();
-    let mut partial = false;
-    let mut remaining = limits.download_byte_limit.saturating_sub(page.size_bytes);
-    for (order, (id, image)) in (0..).zip(picture.into_iter().chain(covers)) {
-        let acquired = crate::web::acquire_binary(
-            image,
-            &staging.join(format!("{id}-acquisition")),
-            deadline,
-            limits.disk_byte_limit,
-            remaining,
-            is_cancelled,
-        );
-        if is_cancelled()? {
-            return Ok(AcquisitionResult::Cancelled);
-        }
-        let acquired = match acquired {
-            Ok(acquired) if acquired.mime.starts_with("image/") => acquired,
-            other => {
-                partial = true;
-                let error = other.map_or_else(
-                    |error| error,
-                    |found| anyhow::anyhow!("expected an image, received {}", found.mime),
-                );
-                capabilities.push(super::failed_capability(&id, provider.clone(), &error));
-                continue;
-            }
-        };
-        remaining = remaining.saturating_sub(acquired.size_bytes);
-        let relative = format!("proofs/{id}.{}", extension(&acquired.mime));
-        fs::copy(&acquired.path, staging.join(&relative))
-            .context("materializing Instagram profile image")?;
-        artifacts.push(proof(staging, &id, &relative, &acquired.mime, Some(order))?);
-        capabilities.push(success(&id, provider.clone()));
-        media.push(RemoteMediaProvenance {
-            order,
-            requested_url: acquired.requested_url,
-            final_url: acquired.final_url,
-            mime: acquired.mime,
-            sha256: acquired.sha256,
-            size_bytes: acquired.size_bytes,
-            redirect_chain: acquired.redirect_chain,
-        });
-    }
+    let byte_limit = limits.download_byte_limit.saturating_sub(page.size_bytes);
+    let addresses = picture.into_iter().chain(covers);
+    let Some(images) = acquire_images(job, staging, &provider, addresses, byte_limit)? else {
+        return Ok(AcquisitionResult::Cancelled);
+    };
+    let Images {
+        artifacts,
+        capabilities,
+        media,
+        is_partial,
+    } = images;
     let manifest = Manifest {
         format_version: 1,
         capture_id: capture.capture_id().to_string(),
@@ -418,7 +380,11 @@ pub(super) fn acquire(
         published_at: now_secs(),
         proof: metadata_proof.clone(),
         extractions,
-        capabilities,
+        capabilities: ["metadata", "caption"]
+            .map(|name| success(name, provider.clone()))
+            .into_iter()
+            .chain(capabilities)
+            .collect(),
         artifacts,
         discoveries: Vec::new(),
         remote_provenance: Some(RemoteProvenance {
@@ -438,7 +404,7 @@ pub(super) fn acquire(
         }),
     };
     Ok(AcquisitionResult::Ready(PreparedCapture::new(
-        manifest, partial,
+        manifest, is_partial,
     )))
 }
 
