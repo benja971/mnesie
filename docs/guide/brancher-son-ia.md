@@ -15,7 +15,14 @@ Ouvre **Paramètres**, puis **IA**, et choisis :
 Un abonnement ChatGPT ou Claude ne donne pas de clé.
 
 **Tester** envoie une image de Mnésie, et rien de toi. Si ça ne marche pas, la page dit pourquoi.
-**Brancher** s'applique aux prochains contenus : tes fiches déjà décrites ne sont pas refaites.
+**Brancher** s'applique aux prochains contenus : tes fiches déjà décrites ne sont
+pas refaites. Celles qui attendaient encore leur description partent chez cette IA.
+
+Les fiches gardées avant d'avoir une IA se décrivent à la demande, depuis la page IA ou la fiche. Elles
+passent une par une.
+
+Si ta clé expire ou si ton crédit s'épuise, rien n'est perdu : les fiches attendent, et la bibliothèque
+te le dit. **Essayer de nouveau**, dans la page IA, donne la raison et relance les descriptions. **Débrancher** annule les descriptions que tu avais demandées toi-même.
 
 ## Ce qui part
 
