@@ -80,6 +80,7 @@ recherche de Claude Code et celle du terminal répondent `index_unavailable`.
     capture-keys/      verrous, sans contenu, comme les fichiers .lock
     capture-ledgers/
     cursors/           pages suivantes des recherches du terminal
+    descriptions-wanted.json   les fiches que tu as demandé à l'IA de décrire
 ```
 
 Une Entrée est ce que l'app appelle une fiche : une source, avec sa dernière Fiche et tes corrections.

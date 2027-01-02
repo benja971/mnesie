@@ -12,7 +12,7 @@ appareil s'allume. Aucun contenu ne part chez une IA tant que tu n'en branches p
 | **Ton téléphone**, ta tablette ou ton navigateur | Les fiches, leurs textes, tes notes, les miniatures, et ce que tes assistants ont cherché et lu. Ni les vidéos, ni les fichiers d'origine | si tu le relies |
 | **Le relais** | Ton adresse IP, un identifiant par appareil, la date et la taille des messages. Jamais un lien, un titre ou une fiche | si tu relies un appareil |
 | **Les sites d'origine** | Une visite depuis l'adresse de ton PC, sans ton compte ni tes cookies. Une page web charge aussi ce qu'elle demande à d'autres sites | quand toi ou ton assistant gardez un lien, ou quand tu relis une page |
-| **L'IA que tu branches** | La légende, les paroles, le texte et jusqu'à 40 images de chaque post, vidéo ou page. Tes notes dictées, si tu demandes à les nettoyer. Le texte de tes PDF et documents, si tu le permets. Jamais la vidéo, ni un fichier | si tu en branches une |
+| **L'IA que tu branches** | La légende, les paroles, le texte et jusqu'à 40 images de chaque post, vidéo ou page. Tes notes dictées, si tu demandes à les nettoyer. Le texte de tes PDF et documents, si tu le permets. Jamais la vidéo, ni un fichier | si tu en branches une. Ce que tu gardais avant ne part que si tu le demandes, sauf les fiches qui attendaient encore leur description |
 | **Ton assistant**, comme Claude Code | Ce qu'il cherche et lit dans ta bibliothèque, notes comprises. Son fournisseur le reçoit aussi | si tu l'ajoutes |
 | **Hugging Face** | Un téléchargement, celui du modèle de transcription | une fois |
 
