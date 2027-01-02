@@ -1,6 +1,7 @@
 // Page IA des Paramètres : brancher l'IA de son choix, l'essayer, et voir ce qui part chez elle.
 import { copyText, toast } from './actions.js';
 import { h, icon } from './dom.js';
+import { isAgentNote, plural, whyUndescribed } from './entry.js';
 
 const SERVICES = {
   openai: {
@@ -27,6 +28,8 @@ const SERVICES = {
 const ADVISED_LOCAL = 'qwen3-vl:8b';
 const OTHER = 'other';
 
+// Dernier essai de l'IA branchée, quand ses descriptions attendent.
+let checkup = null;
 // Ce que la personne remplit. `null` : aucun service n'est ouvert.
 let draft = null;
 let isChanging = false;
@@ -53,6 +56,7 @@ const causes = (who, service) => ({
   ai_too_slow: ['Trop lent', "La réponse n'est pas arrivée à temps. Essaie un modèle plus petit."],
   ai_address_refused: ['Adresse non protégée', 'Sur Internet, une adresse doit commencer par https://. Sans le « s », elle n\'est permise que chez toi.'],
 });
+const explain = ({ cause, detail }, service) => causes(serviceName(service), service)[cause] ?? ["L'essai a échoué", `Réessaie dans un moment, ou vérifie le service. Détail : ${detail}`];
 // Brancher quand même n'aurait aucun sens : aucune demande ne partirait.
 const HOPELESS = ['ai_key_missing', 'ai_address_refused'];
 
@@ -71,7 +75,7 @@ const leaves = (ai, pc, control) =>
   );
 
 /** Ce que dit un téléphone : l'IA se règle sur le PC. */
-export const aiOnPhone = (ai) => {
+export const aiOnPhone = (ai, source) => {
   if (!ai) {
     return h('div', { class: 'settings assistants ai' }, h('section', {}, h('h2', {}, ai === null ? 'Aucune IA branchée' : 'Ton IA'), h('p', {}, 'Une IA se branche sur ton PC, dans les Paramètres de Mnésie.')));
   }
@@ -80,8 +84,64 @@ export const aiOnPhone = (ai) => {
     { class: 'settings assistants ai' },
     h('section', {}, h('h2', {}, `${named(ai)} décrit tes fiches`), h('p', {}, ai.is_on_this_pc ? staysHere(ai, 'ton PC') : `Ce que tu partages part chez ${named(ai)}, depuis ton PC.`), ai.model && h('p', { class: 'muted' }, `Modèle : ${modelName(ai)}`)),
     h('section', {}, h('h3', {}, "Ce qu'elle lit"), leaves(ai, 'ton PC')),
+    undescribed(source, 'blocked').length > 0 && h('p', { class: 'outcome bad', role: 'status' }, icon('cross'), h('span', {}, h('strong', {}, `${BLOCKED}. `), `${waitingFor(undescribed(source, 'blocked').length)}. Ouvre cette page sur ton PC pour savoir pourquoi.`)),
     h('p', { class: 'muted' }, 'Pour en changer, passe par le PC.'),
   );
+};
+
+const BLOCKED = 'Ton IA ne répond plus';
+const waitingFor = (count) => `${plural(count, 'fiche')} ${count > 1 ? 'attendent leur' : 'attend sa'} description`;
+const undescribed = (source, ...reasons) => source.state.entries.filter((entry) => !entry.described && !isAgentNote(entry) && reasons.includes(entry.undescribed));
+/** Les fiches que la personne peut faire décrire. Un document gardé ici n'en est pas. */
+const missing = (source) => {
+  const ai = source.state.setup?.ai?.current;
+  return ai && source.describe ? undescribed(source, 'failed', 'not_asked').filter((entry) => entry.capture_id && (entry.url || ai.sends_documents)) : [];
+};
+
+const DISMISSED_KEY = 'mnesie-ai-invitation';
+let isDismissed = false;
+try {
+  isDismissed = localStorage.getItem(DISMISSED_KEY) === 'closed';
+} catch {
+  // Sans mémoire, l'invitation revient à l'ouverture suivante.
+}
+const nudge = (title, text, ...more) =>
+  h('div', { class: 'nudge' }, h('a', { href: '#/parametres/ia' }, icon('claude', 17), h('span', { class: 'grow' }, h('strong', {}, title), h('small', {}, text)), icon('forward', 13)), more);
+
+/** En tête de la bibliothèque : brancher une IA, ou débloquer la sienne. */
+export const aiInvitation = (source, ai, rerender) => {
+  const blocked = undescribed(source, 'blocked').length;
+  if (ai && blocked) return nudge(BLOCKED, waitingFor(blocked));
+  if (ai !== null || isDismissed || !source.state.entries.length) return null;
+  const dismiss = () => {
+    isDismissed = true;
+    try {
+      localStorage.setItem(DISMISSED_KEY, 'closed');
+    } catch {
+      // Le choix vaut alors jusqu'à la fermeture.
+    }
+    rerender();
+  };
+  return nudge('Brancher une IA', "Et retrouver ce qu'on voit à l'image", h('button', { class: 'round', type: 'button', 'aria-label': "Fermer l'invitation", onclick: dismiss }, icon('cross', 13)));
+};
+
+/** Dans une fiche sans description : pourquoi, et quoi faire. */
+export const missingDescription = (source, entry) => {
+  const act = () => {
+    if (entry.undescribed === 'no_model') return h('a', { class: 'by', href: '#/parametres/ia' }, 'Brancher une IA');
+    if (entry.undescribed === 'blocked') return h('a', { class: 'by', href: '#/parametres/ia' }, 'Voir pourquoi');
+    if (entry.undescribed === 'failed' && !source.describe) return entry.url && 'Pour réessayer, enregistre son lien à nouveau.';
+    if (!missing(source).some(({ id }) => id === entry.id)) return null;
+    const ask = ({ currentTarget: button }) => {
+      button.disabled = true;
+      source.describe([entry]).catch((error) => {
+        button.disabled = false;
+        toast(`Pas demandé : ${error.message}`, { failed: true });
+      });
+    };
+    return h('button', { class: 'by', type: 'button', onclick: ask }, `${entry.undescribed === 'failed' ? 'Réessayer' : 'La décrire'} avec ${named(source.state.setup.ai.current)}`);
+  };
+  return h('p', {}, whyUndescribed(entry), ' ', act());
 };
 
 export const aiAbout = (ai) => (ai ? named(ai) : ai === null ? 'Aucune branchée' : 'Ce qui décrit tes fiches');
@@ -154,6 +214,7 @@ export const aiPage = ({ source, rerender, update }) => {
     try {
       await source.connectAi({ ...wanted(), sends_documents: asked.documents, has_failed_trial: asked.trial?.state === 'fails' });
       draft = null;
+      checkup = null;
       isChanging = false;
       toast(`${serviceName(asked.service)} est branché`);
     } catch (error) {
@@ -245,7 +306,7 @@ export const aiPage = ({ source, rerender, update }) => {
     if (!trial) return null;
     if (trial.state === 'running') return h('p', { class: 'outcome', role: 'status' }, h('i', { class: 'pulse live' }), h('span', {}, "J'envoie une image de test, rien de toi.", draft.service === 'ollama' && ' Le premier essai charge le modèle : compte quelques minutes.'));
     if (trial.state === 'works') return h('p', { class: 'outcome good', role: 'status' }, icon('check'), h('span', {}, h('strong', {}, 'Ça marche.'), ` Image bien lue, réponse en ${trial.seconds < 2 ? 'une seconde' : `${trial.seconds} secondes`}.`));
-    const [title, text] = causes(serviceName(draft.service), draft.service)[trial.cause] ?? ["L'essai a échoué", `Réessaie dans un moment, ou vérifie le service. Détail : ${trial.detail}`];
+    const [title, text] = explain(trial, draft.service);
     return h('p', { class: 'outcome bad', role: 'alert' }, icon('cross'), h('span', {}, h('strong', {}, `${title}. `), text));
   };
   const ends = () => {
@@ -274,6 +335,48 @@ export const aiPage = ({ source, rerender, update }) => {
     private_file: "Ce PC n'a pas de trousseau : sa clé est dans un fichier que toi seul peux lire.",
     config_file: 'Sa clé est dans le fichier indiqué par config.toml.',
   };
+  const waiting = undescribed(source, 'waiting', 'blocked').length;
+  const retry = async () => {
+    checkup = { state: 'running' };
+    rerender();
+    const { service, base_url: address, model } = current;
+    checkup = await source.checkAi({ service, base_url: address, model }).catch((error) => ({ state: 'fails', detail: error.message }));
+    if (checkup.state === 'works') {
+      checkup = null;
+      toast('Ton IA répond. Les descriptions reprennent.');
+      await source.reload();
+    }
+    rerender();
+  };
+  const blockedNotice = () => {
+    const count = undescribed(source, 'blocked').length;
+    if (!count) {
+      checkup = null;
+      return null;
+    }
+    const isRunning = checkup?.state === 'running';
+    const [title, text] = checkup?.state === 'fails' ? explain(checkup, current.service) : [BLOCKED, `${waitingFor(count)}. Rien n'est perdu.`];
+    const again = pill(isRunning ? 'Essai en cours…' : 'Essayer de nouveau', retry);
+    again.disabled = isRunning;
+    return [h('p', { class: 'outcome bad', role: 'status' }, icon('cross'), h('span', {}, h('strong', {}, `${title}. `), text)), h('div', { class: 'ends' }, again)];
+  };
+  const offer = () => {
+    const entries = missing(source);
+    if (!entries.length) return null;
+    const isMany = entries.length > 1;
+    const where = current.is_on_this_pc ? staysHere(current, 'ce PC') : `${isMany ? 'Elles partiront' : 'Elle partira'} chez ${named(current)}${SERVICES[current.service].keys ? `, qui te facturera ${isMany ? 'leur' : 'sa'} description` : ''}.`;
+    const ask = async ({ currentTarget: button }) => {
+      button.disabled = true;
+      try {
+        await source.describe(entries);
+        toast(isMany ? 'Tes fiches seront décrites une par une' : 'Ta fiche va être décrite');
+      } catch (error) {
+        toast(`Pas demandé : ${error.message}`, { failed: true });
+      }
+      rerender();
+    };
+    return h('section', {}, h('h3', {}, `${plural(entries.length, 'fiche')} sans description`), h('p', {}, where), h('div', { class: 'ends' }, pill(isMany ? 'Les décrire' : 'La décrire', ask)));
+  };
   const connected = () => [
     h(
       'section',
@@ -285,10 +388,12 @@ export const aiPage = ({ source, rerender, update }) => {
         {},
         h('li', {}, h('span', { class: 'badge on' }, icon(SERVICES[current.service].picture, 17)), h('span', { class: 'grow' }, h('strong', {}, named(current)), h('span', { class: 'meta' }, `${modelName(current)} · ${current.is_on_this_pc ? 'sur ce PC' : current.host}`)), pill('Changer', () => { isChanging = true; open(current.service); }), pill('Débrancher', settle(source.unplugAi, 'IA débranchée'))),
       ),
+      blockedNotice(),
       current.has_failed_trial && h('p', { class: 'warned' }, icon('cross'), h('span', {}, "Son essai avait échoué : tes fiches resteront peut-être sans description. Passe par « Changer » pour l'essayer de nouveau.")),
       current.key && h('p', { class: 'muted' }, KEPT[current.key]),
     ),
     h('section', {}, h('h3', {}, current.is_on_this_pc ? "Ce qu'elle lit" : 'Ce qui part, et vers qui'), h('p', {}, current.is_on_this_pc ? staysHere(current, 'ce PC') : `Mnésie envoie ceci à ${named(current)}, et à personne d'autre.`), leaves(current, 'ce PC', switchFor('ai-documents', 'Envoyer tes PDF et documents', current.sends_documents, shareDocuments))),
+    offer(),
   ];
   const choosing = () => [
     h(
@@ -296,6 +401,7 @@ export const aiPage = ({ source, rerender, update }) => {
       { class: 'who' },
       h('h2', {}, current ? 'Changer d\'IA' : 'Branche ton IA'),
       h('p', {}, current ? `Celle d'aujourd'hui, ${named(current)}, sert jusqu'à ce que tu en branches une autre.` : 'Elle décrit ce que tu gardes, images comprises. Tu le retrouves ensuite avec tes mots.'),
+      current && waiting > 0 && h('p', { class: 'muted' }, `${plural(waiting, 'fiche')} en attente de description ${waiting > 1 ? 'partiront' : 'partira'} chez celle que tu branches.`),
       choices(),
       configured && h('p', { class: 'muted' }, `config.toml en règle une autre : ${named(configured)}. `, h('button', { class: 'by', type: 'button', onclick: settle(source.restoreAi, 'IA de config.toml reprise') }, 'La reprendre')),
       current && h('div', { class: 'ends' }, pill('Annuler', () => { isChanging = false; close(); })),

@@ -7,7 +7,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -26,18 +25,16 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::caller::Caller;
-use super::descriptions::Descriptions;
 use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
-    account, assistants, autostart, background, devices, dropped_files, entries, key_images,
-    own_ai, pairing, print_json, removals, sends, sha256_bytes, transcriptions,
+    account, assistants, autostart, background, descriptions, devices, dropped_files, entries,
+    key_images, own_ai, pairing, print_json, removals, sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 
 const DEFAULT_PORT: u16 = 8420;
 const OTHER_ACCOUNT: &str = "Mnésie ne répond qu'au compte Linux qui l'a lancée sur ce PC. Lance-la depuis ton compte, sur un autre port.";
-const RESUME_INTERVAL: Duration = Duration::from_secs(30);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -269,14 +266,7 @@ async fn serve(port: u16) -> Result<()> {
     print_json(&Listening {
         url: format!("http://localhost:{}", address.port()),
     })?;
-    // Un PC sans Relais n'a pas de `sync` pour reprendre les descriptions.
-    std::thread::spawn(|| {
-        let mut descriptions = Descriptions::default();
-        loop {
-            descriptions.resume();
-            std::thread::sleep(RESUME_INTERVAL);
-        }
-    });
+    std::thread::spawn(descriptions::keep_up);
     let download = Arc::new(Download::default());
     let watched = Arc::clone(&download);
     std::thread::spawn(move || transcriptions::keep_up(&watched));
@@ -341,6 +331,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Result<Router> {
         )
         .route("/api/relay", get(read_relay).put(change_relay))
         .route("/api/relay/check", post(check_relay))
+        .route("/api/ai/describe", post(describe_missing))
         .route("/api/ai/documents", put(send_documents))
         .route("/api/ai", put(connect_ai).delete(unplug_ai))
         .route("/api/ai/check", post(check_ai))
@@ -609,6 +600,11 @@ async fn connect_ai(Json(request): Json<own_ai::Request>) -> ApiResult {
 
 async fn send_documents(Json(documents): Json<own_ai::DocumentsChoice>) -> ApiResult {
     blocking(move || own_ai::send_documents(&documents)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn describe_missing(Json(asked): Json<own_ai::ToDescribe>) -> ApiResult {
+    blocking(move || own_ai::describe(asked)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

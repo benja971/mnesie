@@ -1,12 +1,12 @@
 import { SEND_STATES, day as fullDay, openAdder } from './adder.js';
-import { aiAbout, aiOnPhone, aiPage } from './ai-page.js';
+import { aiAbout, aiInvitation, aiOnPhone, aiPage, missingDescription } from './ai-page.js';
 import { assistantParts, isLive } from './assistants.js';
 import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink, whyUndescribed } from './entry.js';
+import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
@@ -668,6 +668,7 @@ const library = (selected) => {
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     modelNotice(),
+    aiInvitation(source, knownAi(), render),
     source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/parametres/appareils' }, icon('phone'), h('span', {}, 'Relier un appareil')),
     unreadable > 0 && h('p', { class: 'banner' }, h('span', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`)),
     summary && h('button', { class: 'banner only-phone', type: 'button', onclick: () => showAdder() }, inProgress().length ? progress(0.6) : h('i', { class: 'dot' }), h('span', { class: 'grow' }, summary), icon('forward', 13)),
@@ -922,7 +923,7 @@ const card = (entry) => {
     entry.visual && block(names.visual, h('p', {}, entry.visual)),
     profilePosts(entry),
     entry.tools && block('Outils cités', h('p', {}, entry.tools)),
-    !entry.described && !isAgentNote(entry) && block('Description', h('p', {}, whyUndescribed(entry))),
+    !entry.described && !isAgentNote(entry) && block('Description', missingDescription(source, entry)),
     transcript(entry),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
@@ -1655,7 +1656,7 @@ const settingsPages = () =>
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
     source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: () => (invitation = null) }) },
-    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi())) },
+    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi(), source)) },
     {
       id: 'assistants',
       name: 'Assistants',

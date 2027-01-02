@@ -813,6 +813,24 @@ fn wait_for_agent_job(env: &TestEnv, job_id: &str) -> Value {
     .expect("Job JSON valide")
 }
 
+/// Un Job est terminé un instant avant son Worker, qui demande encore la suite, comme le détail.
+fn wait_for_worker_exit(job_id: &str) {
+    let is_running = || {
+        fs::read_dir("/proc")
+            .expect("processus")
+            .filter_map(|process| fs::read_to_string(process.ok()?.path().join("cmdline")).ok())
+            .any(|command| command.contains(&format!("capture-worker\0--job-id\0{job_id}")))
+    };
+    let started = Instant::now();
+    while is_running() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "le Worker de {job_id} tourne encore"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn structured_derive_provider(output: &Value) -> String {
     format!(
         r#"#!/bin/sh
@@ -4409,6 +4427,7 @@ case "$body" in
   *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
+  *'"nombre"'*) if [ -e "$here/curl-trial" ]; then answer=curl-trial; fi ;;
 esac
 copy "$here/$answer" "$output"
 if [ -e "$here/curl-http-status" ]; then read -r http < "$here/curl-http-status" || true; printf '%s' "$http"; fi
@@ -4867,11 +4886,11 @@ fn an_ai_on_this_pc_answers_one_request_at_a_time() {
 
 #[test]
 fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
-    let jobs = |env: &TestEnv| {
-        fs::read_dir(env.xdg_data.join("mnesie/v2/jobs"))
-            .expect("Jobs")
-            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
-            .filter(|job| job.contains("\"kind\": \"detail\""))
+    let details = |env: &TestEnv, description: &Value| {
+        wait_for_worker_exit(description["job_id"].as_str().expect("Job"));
+        all_jobs(env)
+            .iter()
+            .filter(|(_, job)| job["operation"]["recipe"]["kind"] == "detail")
             .count()
     };
     let description = test_description().replace("souvenir", "conseils");
@@ -4880,15 +4899,7 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     configure_remote_derive(&env, "0", &remote_response_of("stop", "conseils"));
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
-    // Le Job du détail n'est créé qu'une fois la Fiche publiée et son Job terminé.
-    let started = Instant::now();
-    while jobs(&env) == 0 {
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "aucun détail demandé"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert_eq!(details(&env, &finished), 1);
 
     let env = TestEnv::new("ai-ollama-detail");
     configure_ai(
@@ -4898,8 +4909,7 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     );
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(jobs(&env), 0);
+    assert_eq!(details(&env, &finished), 0);
 }
 
 #[test]
@@ -11308,4 +11318,55 @@ printf '%s' "$answer"
     respond(&json!("illisible"), &json!([]));
     let found = page.serve.request("/api/ai/local-models", &[]);
     assert!(found["error"]["message"].is_string(), "{found}");
+}
+
+#[test]
+fn a_card_already_kept_is_described_on_request_once_the_ai_is_fixed() {
+    let (env, _relay, phone) = described_sync_env("describe-missing", "22");
+    fs::write(env.bin_dir.join("curl-http-status"), "401").expect("statut HTTP");
+    let capture_id = create_text_capture(&env);
+    let serve = RunningServe::start(&env);
+    let ask =
+        |path: &str, body: &Value| serve.request(path, &["-X", "POST", "-d", &body.to_string()]);
+    let invalid = ask("/api/ai/describe", &json!({"capture_ids": ["../x"]}));
+    assert!(invalid["error"]["message"].is_string(), "{invalid}");
+    let asked = || count_jobs(&env, "derive", Some("mnesie-remote-derive"));
+    let state = || serve.request("/api/library", &[])["entries"][0]["undescribed"].clone();
+    assert_eq!(state(), "not_asked");
+
+    ask("/api/ai/describe", &json!({"capture_ids": [capture_id]}));
+    let started = Instant::now();
+    while asked() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "la demande part sans attendre le prochain passage"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let until = |wanted: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !wanted() {
+            assert!(started.elapsed() < Duration::from_secs(30), "{}", state());
+            sync_once(&env);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    until(&|| state() == "blocked");
+    sync_once(&env);
+    assert_eq!(asked(), 1, "une IA bloquée n'est pas redemandée sans cesse");
+
+    fs::write(env.bin_dir.join("curl-status"), "0").expect("statut");
+    fs::remove_file(env.bin_dir.join("curl-http-status")).expect("statut HTTP");
+    let answer = model_answer("stop", &json!({"nombre": 47}));
+    fs::write(env.bin_dir.join("curl-trial"), answer).expect("réponse");
+    std::thread::sleep(Duration::from_secs(1));
+    let current = serve.request("/api/setup", &[])["setup"]["ai"]["current"].clone();
+    let trial = ask(
+        "/api/ai/check",
+        &json!({"service": current["service"], "base_url": current["base_url"], "model": current["model"]}),
+    );
+    assert_eq!(trial["state"], "works", "{trial}");
+    until(&|| state() == Value::Null);
+    assert_eq!(asked(), 2);
+    drop(phone);
 }

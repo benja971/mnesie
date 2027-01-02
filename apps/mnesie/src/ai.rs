@@ -6,12 +6,13 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentErrorCode, coded_error};
-use crate::config::{AiService, RemoteDeriveConfig};
+use crate::config::{AiService, RemoteDeriveConfig, config_file_path};
 use crate::relay::{read_private, write_private};
 
 const LABEL: &str = "Mnésie : clé de ton IA";
@@ -167,6 +168,31 @@ pub fn send_documents(sends_documents: bool) -> Result<()> {
         Some(Choice::Unplugged) => bail!("aucune IA n'est branchée"),
     };
     write_private(&choice_path()?, &Some(choice))
+}
+
+fn proven_path() -> Result<PathBuf> {
+    Ok(directory()?.join("ai-proven"))
+}
+
+/// L'IA branchée vient de réussir un essai : ce qui la bloquait est réglé.
+pub fn mark_proven() -> Result<()> {
+    let path = proven_path()?;
+    fs::write(&path, "").with_context(|| format!("writing {}", path.display()))
+}
+
+/// Dernière fois que la personne a changé quelque chose à son IA.
+pub fn changed_at() -> Result<SystemTime> {
+    let mut latest = SystemTime::UNIX_EPOCH;
+    for path in [choice_path()?, proven_path()?, config_file_path()?] {
+        match fs::metadata(&path).and_then(|metadata| metadata.modified()) {
+            Ok(modified) => latest = latest.max(modified),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("reading {}", path.display()));
+            }
+        }
+    }
+    Ok(latest)
 }
 
 pub fn has_failed_trial() -> Result<bool> {

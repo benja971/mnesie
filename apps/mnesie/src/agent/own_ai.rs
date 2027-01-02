@@ -3,10 +3,10 @@
 use std::fs;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::{CodedError, repository_dir};
+use super::{CodedError, descriptions, repository_dir};
 use crate::ai::{self, KeyPlace, KeySource, Secret};
 use crate::config::{AiService, Config, RemoteDeriveConfig};
 use crate::inference::{self, LocalModels};
@@ -133,14 +133,25 @@ fn current() -> Result<Option<RemoteDeriveConfig>> {
     Ok(Config::load()?.remote_derive)
 }
 
-/// Essaie cette IA avec une image de Mnésie. Rien n'est gardé.
+/// Essaie cette IA avec une image de Mnésie. Elle n'est pas branchée pour autant.
 pub(super) fn check(request: Request) -> Result<Trial> {
-    let ai = request.into_ai(current()?.as_ref())?;
+    let current = current()?;
+    let ai = request.into_ai(current.as_ref())?;
     let scratch = repository_dir()?.join(format!("ai-trial-{}", unique_id()));
     fs::create_dir_all(&scratch).context("creating the AI trial directory")?;
     let started = Instant::now();
     let outcome = inference::try_out(&ai, &scratch);
     fs::remove_dir_all(&scratch).context("removing the AI trial directory")?;
+    let is_current = current.is_some_and(|current| {
+        current.service == ai.service
+            && current.model == ai.model
+            && current.base_url() == ai.base_url()
+            && !matches!(ai.key, KeySource::Typed(_))
+    });
+    if outcome.is_ok() && is_current {
+        ai::mark_proven()?;
+        descriptions::resume_now();
+    }
     Ok(match outcome {
         Ok(()) => Trial::Works {
             seconds: started.elapsed().as_secs(),
@@ -159,20 +170,40 @@ pub(super) fn connect(request: Request) -> Result<()> {
     let has_failed_trial = request.has_failed_trial;
     let mut ai = request.into_ai(current.as_ref())?;
     ai.is_hosted = ai.service == AiService::Ollama && inference::is_relayed(&ai.model);
-    ai::connect(&ai, current.as_ref(), has_failed_trial)
+    ai::connect(&ai, current.as_ref(), has_failed_trial)?;
+    descriptions::resume_now();
+    Ok(())
 }
 
 pub(super) fn send_documents(documents: &DocumentsChoice) -> Result<()> {
     ai::send_documents(documents.sends_documents)
 }
 
+#[derive(Deserialize)]
+pub(super) struct ToDescribe {
+    capture_ids: Vec<String>,
+}
+
+/// Fait décrire des fiches déjà gardées, une par une.
+pub(super) fn describe(asked: ToDescribe) -> Result<()> {
+    if current()?.is_none() {
+        bail!("aucune IA n'est branchée");
+    }
+    descriptions::want(asked.capture_ids)?;
+    descriptions::resume_now();
+    Ok(())
+}
+
 pub(super) fn unplug() -> Result<()> {
     let is_configured = Config::load_file()?.remote_derive.is_some();
-    ai::unplug(current()?.as_ref(), is_configured)
+    ai::unplug(current()?.as_ref(), is_configured)?;
+    descriptions::forget_wanted()
 }
 
 pub(super) fn restore() -> Result<()> {
-    ai::restore(current()?.as_ref())
+    ai::restore(current()?.as_ref())?;
+    descriptions::resume_now();
+    Ok(())
 }
 
 pub(super) fn local_models() -> Result<LocalModels> {

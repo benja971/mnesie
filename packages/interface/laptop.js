@@ -1,5 +1,8 @@
 // Source de données du PC : le serveur local `mnesie serve`.
 const LIBRARY_DELAY = 60_000;
+// Après une demande de description, la personne en attend le résultat.
+const DESCRIBING_DELAY = 5_000;
+const DESCRIBING_WATCH = 600_000;
 const ACTIVE = new Set(['queued', 'capturing', 'describing']);
 
 const request = async (path, options) => {
@@ -38,6 +41,7 @@ export const openLaptop = () => {
   let changed = () => {};
   let timer;
   let readAt = 0;
+  let describedAt = 0;
   const seen = {};
   const state = { kind: 'laptop', entries: [], themes: [], sends: [], details: [], setup: null, assistants: { known: [], sessions: [] }, online: true, loaded: false };
 
@@ -63,13 +67,15 @@ export const openLaptop = () => {
 
   const isDownloading = () => state.setup?.model.state === 'downloading';
 
+  const isDescribing = () => Date.now() - describedAt < DESCRIBING_WATCH && state.entries.some(({ undescribed }) => undescribed === 'waiting');
+
   const refresh = async () => {
     clearTimeout(timer);
     let moved = false;
     try {
       // La bibliothèque est longue à lire : un Envoi qui avance l'annonce, sinon une
       // lecture par minute suffit.
-      const wanted = !state.loaded || Boolean(state.failure) || Date.now() - readAt > LIBRARY_DELAY;
+      const wanted = !state.loaded || Boolean(state.failure) || Date.now() - readAt > (isDescribing() ? DESCRIBING_DELAY : LIBRARY_DELAY);
       const libraryFirst = wanted && (await readLibrary());
       const sendsMoved = await read('/api/sends');
       const libraryMoved = libraryFirst || (sendsMoved && !wanted && (await readLibrary()));
@@ -86,7 +92,7 @@ export const openLaptop = () => {
     }
     if (moved) changed();
     const active = state.sends.some((send) => ACTIVE.has(send.state)) || state.details.some(({ error }) => !error);
-    timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() ? 2_000 : 10_000);
+    timer = setTimeout(refresh, document.hidden ? 60_000 : active || isDownloading() || isDescribing() ? 2_000 : 10_000);
   };
 
   // Seule la fenêtre du PC en reçoit : un navigateur n'a pas ce canal.
@@ -170,6 +176,15 @@ export const openLaptop = () => {
     checkAi: async (ai) => (await write('POST', '/api/ai/check', ai)).json(),
     connectAi: async (ai) => {
       await write('PUT', '/api/ai', ai);
+      // Une fiche sans description dit autre chose.
+      readAt = 0;
+      await refresh();
+    },
+    /** Fait décrire des fiches déjà gardées, une par une. */
+    describe: async (entries) => {
+      await write('POST', '/api/ai/describe', { capture_ids: entries.map(({ capture_id: id }) => id) });
+      describedAt = Date.now();
+      readAt = 0;
       await refresh();
     },
     /** Envoie, ou garde ici, les documents des prochains partages. */
@@ -179,11 +194,13 @@ export const openLaptop = () => {
     },
     unplugAi: async () => {
       await alter('/api/ai', { method: 'DELETE' });
+      readAt = 0;
       await refresh();
     },
     /** Reprend l'IA de config.toml. */
     restoreAi: async () => {
       await alter('/api/ai/restore', { method: 'POST' });
+      readAt = 0;
       await refresh();
     },
     invite: async () => {
