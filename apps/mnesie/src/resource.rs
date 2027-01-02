@@ -11,6 +11,8 @@ use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
+use crate::confine::{self, Confined, Network};
+
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_DIAGNOSTIC_BYTES: usize = 1024 * 1024;
 const MAX_DIAGNOSTIC_BYTES_U64: u64 = 1024 * 1024;
@@ -83,11 +85,20 @@ impl<'a> ResourceBudget<'a> {
 
     pub fn output(&self, command: &mut Command) -> Result<Output> {
         self.check()?;
-        command
-            .process_group(0)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().context("launching Provider")?;
+        let child = supervised(command).spawn().context("launching Provider")?;
+        self.wait(child)
+    }
+
+    /// Comme [`Self::output`], pour un outil qui lit un contenu reçu d'Internet : il n'écrit
+    /// que dans le dossier de la Capture.
+    pub fn confined_output(&self, command: &mut Command, network: Network) -> Result<Output> {
+        self.check()?;
+        let Confined { child, home: _home } =
+            confine::spawn(supervised(command), Some(self.root), network)?;
+        self.wait(child)
+    }
+
+    fn wait(&self, mut child: Child) -> Result<Output> {
         let stdout = child.stdout.take().context("capturing Provider stdout")?;
         let stderr = child.stderr.take().context("capturing Provider stderr")?;
         let stdout_reader = thread::spawn(move || read_pipe(stdout));
@@ -106,6 +117,13 @@ impl<'a> ResourceBudget<'a> {
             thread::sleep(POLL_INTERVAL);
         }
     }
+}
+
+fn supervised(command: &mut Command) -> &mut Command {
+    command
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
 }
 
 fn terminate_process_group(child: &mut Child) -> Result<ExitStatus> {

@@ -23,6 +23,7 @@ use super::{
     ProviderDependency, RemoteMediaProvenance, RemoteProvenance, SourceIdentity, now_secs,
     read_job, sha256_file, youtube_post,
 };
+use crate::confine::Network;
 use crate::resource::ResourceBudget;
 
 pub(super) const PROVIDER: &str = "youtube-provider";
@@ -370,7 +371,10 @@ impl Download<'_> {
     fn version(&self) -> Result<String> {
         let output = self
             .budget
-            .output(Command::new("yt-dlp").args(["--ignore-config", "--version"]))
+            .confined_output(
+                Command::new("yt-dlp").args(["--ignore-config", "--version"]),
+                Network::None,
+            )
             .context("launching yt-dlp --version")?;
         if !output.status.success() {
             bail!("yt-dlp --version failed");
@@ -386,11 +390,12 @@ impl Download<'_> {
         // Un fichier et non la sortie : la réponse de YouTube dépasse 1 Mio.
         let output = self
             .budget
-            .output(
+            .confined_output(
                 yt_dlp()
                     .args(["--skip-download", "--write-info-json", "-o"])
                     .arg(self.work.join("video"))
                     .arg(url),
+                Network::Web,
             )
             .context("launching yt-dlp YouTube metadata extraction")?;
         succeeded(&output)?;
@@ -404,7 +409,7 @@ impl Download<'_> {
         for formats in FORMATS {
             let attempt = self
                 .budget
-                .output(
+                .confined_output(
                     yt_dlp()
                         .arg("--load-info-json")
                         .arg(self.info_path())
@@ -415,6 +420,7 @@ impl Download<'_> {
                         .args(["--max-filesize", &download_limit.to_string()])
                         .arg("-o")
                         .arg(self.work.join("video.%(ext)s")),
+                    Network::Web,
                 )
                 .context("launching yt-dlp YouTube download")?;
             let is_done = attempt.status.success();
@@ -440,13 +446,14 @@ impl Download<'_> {
         };
         let output = self
             .budget
-            .output(
+            .confined_output(
                 yt_dlp()
                     .arg("--load-info-json")
                     .arg(self.info_path())
                     .args(["--skip-download", flag, "--sub-format", "json3"])
                     .args(["--sub-langs", language, "-o"])
                     .arg(self.work.join("speech")),
+                Network::Web,
             )
             .context("launching yt-dlp YouTube subtitles download")?;
         succeeded(&output)?;

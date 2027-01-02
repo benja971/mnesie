@@ -17,7 +17,7 @@
 - [Glossaire](../CONTEXT.md) : les mots du code. Une Capture, une Fiche et une Entrée ne sont pas la même chose
 - [Décisions](adr/) : pourquoi c'est fait ainsi, une page par choix
 - [App Android](../apps/android/README.md), [protocole du relais](../apps/relay/README.md), [site](../apps/site/host/README.md)
-- [Contrat des Providers](derive-provider.md), [règles d'accès au web](security/safe-web.md)
+- [Contrat des Providers](derive-provider.md), [règles d'accès au web](security/safe-web.md), [outils enfermés](security/outils-enfermes.md)
 
 ## Archives
 
