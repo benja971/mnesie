@@ -2,7 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -697,6 +698,71 @@ fn signups_and_unknown_tokens_are_limited_by_origin() {
     };
     assert!((0..200).any(|_| guess("198.51.100.1") == 429));
     assert_eq!(guess("198.51.100.2"), 401);
+}
+
+/// Une demande dont le corps s'arrête après son premier caractère.
+fn start(relay: &Relay, request: &str, token: &str) -> TcpStream {
+    let address = relay.url.strip_prefix("http://").expect("adresse");
+    let mut stream = TcpStream::connect(address).expect("connexion");
+    let request = format!(
+        "{request} HTTP/1.1\r\nHost: relais\r\nAuthorization: Bearer {token}\r\n\
+         X-Forwarded-For: 198.51.100.7\r\nContent-Type: application/json\r\n\
+         Content-Length: 2\r\n\r\n{{"
+    );
+    stream.write_all(request.as_bytes()).expect("envoi");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .expect("délai de lecture");
+    stream
+}
+
+fn start_signup(relay: &Relay) -> TcpStream {
+    start(relay, "POST /v1/accounts", &guest("inacheve"))
+}
+
+fn status(stream: &mut TcpStream) -> String {
+    let mut line = [0; 12];
+    stream.read_exact(&mut line).expect("réponse du relais");
+    String::from_utf8_lossy(&line).into_owned()
+}
+
+#[test]
+fn an_unfinished_request_ends_by_itself() {
+    let relay = Relay::open();
+    let mut pairing = start(&relay, "PUT /v1/devices/phone", LAPTOP);
+    assert_eq!(status(&mut start_signup(&relay)), "HTTP/1.1 408");
+    assert_eq!(status(&mut pairing), "HTTP/1.1 408");
+}
+
+#[test]
+fn a_closed_relay_answers_a_signup_without_reading_it() {
+    let relay = Relay::start();
+    // Le délai dépassé donnerait 408.
+    assert_eq!(status(&mut start_signup(&relay)), "HTTP/1.1 403");
+}
+
+#[test]
+fn unfinished_signups_have_a_bounded_number_of_places() {
+    const PLACES: usize = 64;
+    let relay = Relay::open();
+    let sign_up = |name| relay.call("POST", "/v1/accounts", &guest(name), b"{}").0;
+    let mut waiting = (1..PLACES)
+        .map(|_| start_signup(&relay))
+        .collect::<Vec<_>>();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(sign_up("alice"), 201);
+    waiting.push(start_signup(&relay));
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(sign_up("bob"), 429);
+    // Le propriétaire n'attend pas les inscriptions.
+    assert_eq!(relay.pair("phone", PHONE), 201);
+
+    for stream in &mut waiting {
+        assert_eq!(status(stream), "HTTP/1.1 408");
+    }
+    // Cette origine ne reprend pas les places qu'elle vient de rendre.
+    assert_eq!(status(&mut start_signup(&relay)), "HTTP/1.1 429");
+    assert_eq!(sign_up("bob"), 201);
 }
 
 #[test]

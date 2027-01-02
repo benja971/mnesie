@@ -33,6 +33,8 @@ const ALL_OPEN_REQUESTS: usize = 1_000;
 /// téléphone en échangent huit à la fois chacun.
 const TRANSFERS: usize = 16;
 const ALL_TRANSFERS: usize = 48;
+/// Inscriptions dont le corps n'est pas encore arrivé.
+const SIGNUP_PLACES: usize = 64;
 /// Un transfert attend sa place un moment, plutôt que d'être refusé.
 const TRANSFER_WAIT: Duration = Duration::from_secs(20);
 
@@ -179,6 +181,7 @@ pub struct Limits {
     pages: Buckets<Origin>,
     signups: Buckets<Origin>,
     all_signups: Buckets<()>,
+    signup_places: Arc<Semaphore>,
     requests: Buckets<String>,
     all_requests: Buckets<()>,
     all_writes: Buckets<()>,
@@ -195,6 +198,7 @@ impl Limits {
             pages: Buckets::new(PAGES),
             signups: Buckets::new(SIGNUPS),
             all_signups: Buckets::new(ALL_SIGNUPS),
+            signup_places: Arc::new(Semaphore::new(SIGNUP_PLACES)),
             requests: Buckets::new(REQUESTS),
             all_requests: Buckets::new(ALL_REQUESTS),
             all_writes: Buckets::new(ALL_WRITES),
@@ -221,6 +225,11 @@ impl Limits {
     pub fn signup(&self, origin: Origin) -> bool {
         let now = Instant::now();
         self.signups.take(origin, 1.0, now) && self.all_signups.take((), 1.0, now)
+    }
+
+    /// Une place pour recevoir une demande d'inscription, rendue avec cette valeur.
+    pub fn signup_place(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.signup_places).try_acquire_owned().ok()
     }
 
     /// Le Compte d'abord : un Compte bloqué n'use pas la réserve commune.

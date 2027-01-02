@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, timeout, timeout_at};
@@ -39,6 +40,7 @@ const ENVELOPE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// Une demande d'inscription ou d'appairage tient largement dedans.
 const REQUEST_MAX_BYTES: usize = 4 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// 32 octets au hasard, en base64url sans remplissage.
 const TOKEN_MIN_CHARS: usize = 43;
 
@@ -229,6 +231,12 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<ApiError> for Response {
+    fn from(error: ApiError) -> Self {
+        error.into_response()
+    }
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         Self::Internal(error)
@@ -354,6 +362,21 @@ impl FromRequest<Relay> for Upload {
     }
 }
 
+/// Le corps JSON d'une petite demande, reçu en entier dans un délai court.
+struct Brief<T>(T);
+
+impl<T: DeserializeOwned> FromRequest<Relay> for Brief<T> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, relay: &Relay) -> Result<Self, Response> {
+        timeout(REQUEST_TIMEOUT, Json::from_request(request, relay))
+            .await
+            .map_err(|_| ApiError::TooSlow.into_response())?
+            .map(|Json(content)| Self(content))
+            .map_err(IntoResponse::into_response)
+    }
+}
+
 async fn transfer_slot(relay: &Relay, identity: &Identity) -> ApiResult<Option<Slot>> {
     if identity.is_owner() {
         return Ok(None);
@@ -402,41 +425,54 @@ struct SignupRequest {
     code: Option<String>,
 }
 
-async fn sign_up(
-    State(relay): State<Relay>,
-    headers: HeaderMap,
-    extensions: Extensions,
-    Json(request): Json<SignupRequest>,
-) -> ApiResult<Response> {
-    let token = bearer(&headers)?;
+async fn sign_up(State(relay): State<Relay>, request: Request) -> Result<Response, Response> {
+    // Tout ce qui peut refuser la demande passe avant l'attente de son corps.
+    let token = bearer(request.headers())?;
     if token.len() < TOKEN_MIN_CHARS {
-        return Err(ApiError::Invalid("weak_token"));
-    }
-    let origin = relay.origin(&headers, &extensions);
-    if relay.limits.is_blocked(origin) {
-        return Err(ApiError::TooManyRequests);
-    }
-    match &relay.service.admission {
-        Admission::Closed | Admission::Paused => return Err(ApiError::SignupClosed),
-        Admission::Code(expected) => {
-            let given = request.code.unwrap_or_default();
-            if Sha256Digest::of(given.as_bytes()) != *expected {
-                relay.limits.reject(origin);
-                return Err(ApiError::WrongCode);
-            }
-        }
-        Admission::Open => {}
-    }
-    if !relay.limits.signup(origin) {
-        return Err(ApiError::TooManyRequests);
+        return Err(ApiError::Invalid("weak_token").into());
     }
     let token = Sha256Digest::of(token.as_bytes());
+    let origin = relay.origin(request.headers(), request.extensions());
+    if relay.limits.is_blocked(origin) {
+        return Err(ApiError::TooManyRequests.into());
+    }
+    let expected = expected_code(&relay.service.admission)?;
+    let place = relay
+        .limits
+        .signup_place()
+        .ok_or(ApiError::TooManyRequests)?;
+    let received = Brief::<SignupRequest>::from_request(request, &relay).await;
+    drop(place);
+    let Brief(content) = received.inspect_err(|refusal| {
+        // Sans cela, une seule origine garderait toutes les places.
+        if refusal.status() == StatusCode::REQUEST_TIMEOUT {
+            relay.limits.reject(origin);
+        }
+    })?;
+    if let Some(expected) = expected
+        && Sha256Digest::of(content.code.unwrap_or_default().as_bytes()) != expected
+    {
+        relay.limits.reject(origin);
+        return Err(ApiError::WrongCode.into());
+    }
+    if !relay.limits.signup(origin) {
+        return Err(ApiError::TooManyRequests.into());
+    }
     let (status, account) = match blocking(move || relay.store.sign_up(token)).await? {
         Signup::Created(account) => (StatusCode::CREATED, account),
         Signup::AlreadyKnown(account) => (StatusCode::OK, account),
-        Signup::Full => return Err(ApiError::RelayFull),
+        Signup::Full => return Err(ApiError::RelayFull.into()),
     };
     Ok((status, Json(json!({ "account": account }))).into_response())
+}
+
+/// Le code à donner pour s'inscrire, s'il en faut un.
+const fn expected_code(admission: &Admission) -> ApiResult<Option<Sha256Digest>> {
+    match admission {
+        Admission::Closed | Admission::Paused => Err(ApiError::SignupClosed),
+        Admission::Code(expected) => Ok(Some(*expected)),
+        Admission::Open => Ok(None),
+    }
 }
 
 async fn read_account(laptop: Laptop, State(relay): State<Relay>) -> ApiResult<Json<Account>> {
@@ -471,7 +507,7 @@ async fn pair(
     laptop: Laptop,
     State(relay): State<Relay>,
     Path(device): Path<String>,
-    Json(request): Json<PairRequest>,
+    Brief(request): Brief<PairRequest>,
 ) -> ApiResult<StatusCode> {
     if !is_identifier(&device) {
         return Err(ApiError::Invalid("invalid_device"));
