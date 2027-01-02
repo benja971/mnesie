@@ -143,8 +143,9 @@ export const startRelay = async () => {
       const body = await seal(key, 'laptop', device, id, { v: 1, ...message });
       await call(`devices/${device}/messages/${id}`, { method: 'PUT', body });
     },
-    // Attend le prochain message du téléphone, par tranches de 10 secondes.
-    next: async (tries = 1) => {
+    // Attend le prochain message du téléphone, par tranches de 10 secondes. Sa visite, qui part
+    // à chaque ouverture, n'est pas une demande : elle est lue au passage.
+    next: async function next(tries = 1) {
       let message;
       for (let left = tries; !message && left; left -= 1) {
         [message] = (await (await call(`messages?after=${after}&wait=10`)).json()).messages;
@@ -154,7 +155,7 @@ export const startRelay = async () => {
       const envelope = new Uint8Array(await (await call(`messages/${message.seq}`)).arrayBuffer());
       const content = await open(key, message.sender, 'laptop', message.message_id, envelope);
       await call(`messages/${message.seq}`, { method: 'DELETE' });
-      return { id: message.message_id, ...content };
+      return content.type === 'device' ? next(tries) : { id: message.message_id, ...content };
     },
   };
 };

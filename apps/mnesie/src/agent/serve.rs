@@ -28,8 +28,8 @@ use super::descriptions::Descriptions;
 use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
-    assistants, autostart, background, dropped_files, entries, key_images, pairing, print_json,
-    removals, sends, sha256_bytes, transcriptions,
+    assistants, autostart, background, devices, dropped_files, entries, key_images, pairing,
+    print_json, removals, sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 use crate::relay;
@@ -314,7 +314,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
             put(connect_assistant).delete(disconnect_assistant),
         )
         .route("/api/devices", post(invite))
-        .route("/api/devices/{name}", delete(revoke))
+        .route("/api/devices/{name}", put(rename_device).delete(revoke))
         .with_state(download)
         .route("/api/thumbnails/{capture_id}", get(read_thumbnail))
         .route("/api/media/{capture_id}/{artifact_id}", get(read_media))
@@ -494,10 +494,12 @@ async fn forget_send(Path((job_id, position)): Path<(String, usize)>) -> ApiResu
 /// Ce que l'app prépare toute seule, les appareils reliés et les réglages de ce PC.
 async fn read_setup(State(download): State<Arc<Download>>, headers: HeaderMap) -> ApiResult {
     let content = blocking(move || {
+        let devices = devices::overview()?;
         serde_json::to_vec(&json!({"setup": {
             "model": download.status()?,
             "relay": relay::current_url()?,
-            "devices": relay::phones()?.into_iter().map(|phone| phone.name).collect::<Vec<_>>(),
+            "devices": devices.devices,
+            "here": devices.here,
             "opens_with_session": autostart::opens_window()?,
         }}))
         .context("serializing the setup")
@@ -548,6 +550,16 @@ async fn invite(Json(request): Json<pairing::Request>) -> ApiResult {
 
 async fn revoke(Path(name): Path<String>) -> ApiResult {
     blocking(move || pairing::revoke(&name)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+struct Naming {
+    name: String,
+}
+
+async fn rename_device(Path(id): Path<String>, Json(naming): Json<Naming>) -> ApiResult {
+    blocking(move || devices::rename(&id, &naming.name)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

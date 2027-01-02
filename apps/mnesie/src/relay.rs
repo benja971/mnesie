@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -120,8 +120,14 @@ fn random_bytes<const LENGTH: usize>() -> Result<[u8; LENGTH]> {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phone {
+    /// Identifiant de l'appairage, le seul nom que voit le Relais.
     pub name: String,
     pub key: Key,
+    /// Nom donné par la personne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<u64>,
 }
 
 /// Dossier privé des clés et de l'état de synchronisation.
@@ -171,6 +177,17 @@ pub fn phones() -> Result<Vec<Phone>> {
     read_private(&phones_path()?)
 }
 
+/// Garde le nom que la personne donne à un appareil.
+pub fn rename(name: &str, label: String) -> Result<()> {
+    let mut phones = phones()?;
+    let phone = phones
+        .iter_mut()
+        .find(|phone| phone.name == name)
+        .context("cet appareil n'est plus relié")?;
+    phone.label = Some(label);
+    write_private(&phones_path()?, &phones)
+}
+
 /// Faux dès que l'appareil est retiré, même s'il est relié de nouveau sous le même nom.
 pub fn is_paired(phone: &Phone) -> Result<bool> {
     Ok(phones()?
@@ -193,9 +210,15 @@ pub fn phone_state_path(name: &str) -> Result<PathBuf> {
     Ok(directory()?.join(format!("phone-{name}.json")))
 }
 
+/// Ce qu'un téléphone a dit de lui, et sa dernière visite.
+pub fn presence_path(name: &str) -> Result<PathBuf> {
+    Ok(directory()?.join(format!("presence-{name}.json")))
+}
+
 #[derive(Deserialize)]
 pub struct Pending {
     pub seq: u64,
+    pub received_at: u64,
     pub message_id: String,
     pub sender: String,
 }
@@ -551,6 +574,11 @@ impl Client {
         phones.push(Phone {
             name: name.to_string(),
             key,
+            label: None,
+            added_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|age| age.as_secs()),
         });
         write_private(&phones_path()?, &phones)?;
         Ok(link)
@@ -584,13 +612,15 @@ fn relay_status(output: &Output) -> Result<u16> {
 }
 
 fn forget_phone_state(name: &str) -> Result<()> {
-    let path = phone_state_path(name)?;
-    match fs::remove_file(&path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(error).with_context(|| format!("removing {}", path.display()))
+    for path in [phone_state_path(name)?, presence_path(name)?] {
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("removing {}", path.display()));
+            }
+            _ => {}
         }
-        _ => Ok(()),
     }
+    Ok(())
 }
 
 struct TemporaryFile(PathBuf);

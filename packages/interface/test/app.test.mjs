@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { brief, noise } from '../entry.js';
+import { describeDevice } from '../phone.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
@@ -77,6 +78,23 @@ test('une recapture sans média ni description garde la fiche décrite', async (
   child.kill();
   assert.equal(entries.length, 1);
   assert.deepEqual([entries[0].described, entries[0].title, entries[0].has_thumbnail], [true, reel.title, true]);
+});
+
+test("un appareil se présente par son modèle et son navigateur", async () => {
+  const chrome = (system, mobile) => `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 ${mobile ? 'Mobile ' : ''}Safari/537.36`;
+  const cases = [
+    [chrome('Linux; Android 16; Pixel 9 Build/BP1A.250; wv', true), 'Chrome sur Pixel 9', 'phone'],
+    [chrome('Linux; Android 14; SM-X710', false), 'Chrome sur SM-X710', 'tablet'],
+    [chrome('Linux; Android 10; K', true), 'Chrome sur Android', 'phone'],
+    ['Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0', 'Firefox sur Android', 'phone'],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox sur Linux', 'browser'],
+    [`${chrome('Windows NT 10.0; Win64; x64', false)} Edg/140.0`, 'Edge sur Windows', 'browser'],
+    ['inconnu', 'Navigateur', 'browser'],
+  ];
+  for (const [userAgent, name, kind] of cases) assert.deepEqual(await describeDevice({ userAgent }), { name, kind });
+  // Chrome sur Android ne donne son modèle qu'à qui le demande.
+  const userAgentData = { getHighEntropyValues: async () => ({ model: 'Pixel 9' }) };
+  assert.equal((await describeDevice({ userAgent: chrome('Linux; Android 10; K', true), userAgentData })).name, 'Chrome sur Pixel 9');
 });
 
 test('la durée est lue dans la vidéo quand la plateforme ne la donne pas', async () => {
@@ -199,6 +217,23 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
 
     await page.getByRole('button', { name: 'Terminé' }).click();
     await page.getByRole('heading', { name: 'Relier un autre appareil' }).waitFor();
+    // Le téléphone a dit son nom en s'ouvrant.
+    const row = page.locator('.who li').filter({ hasText: 'Chrome sur Pixel 7' });
+    await row.getByText("Téléphone · Actif à l'instant").waitFor({ timeout: 15_000 });
+    await row.getByText(/^Relié le \d+/).waitFor();
+    await page.locator('.who li').first().getByText('Cet appareil, qui garde ta bibliothèque').waitFor();
+    await shot(page, 'pc-appareils');
+    await row.getByRole('button', { name: 'Renommer Chrome sur Pixel 7' }).click();
+    await page.getByLabel("Nom de l'appareil").fill('Mon téléphone');
+    await page.keyboard.press('Escape');
+    await row.waitFor();
+    await row.getByRole('button', { name: 'Renommer Chrome sur Pixel 7' }).click();
+    await page.getByLabel("Nom de l'appareil").fill('Mon téléphone');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Renommer Mon téléphone' }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-appareils');
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByRole('button', { name: 'Retirer' }).click();
     assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
     await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
@@ -1585,8 +1620,9 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
     await page.getByText('Envoyé à Mnésie').waitFor();
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('kept')));
-    assert.deepEqual(kept.map((message) => message.id), [id]);
-    assert.match(Buffer.from(kept[0].envelope, 'base64').toString('latin1'), /^SCR1/);
+    const [envelope, ...others] = kept.filter((message) => message.id === id).map((message) => message.envelope);
+    assert.deepEqual(others, []);
+    assert.match(Buffer.from(envelope, 'base64').toString('latin1'), /^SCR1/);
     assert.equal(await page.evaluate(() => localStorage.getItem('shares')), '[]');
     await page.getByRole('button', { name: 'Terminé' }).click();
     await page.waitForFunction(() => localStorage.getItem('left') === 'true');

@@ -21,6 +21,7 @@ use url::Url;
 use super::additions;
 use super::assistants::{self, Overview};
 use super::descriptions::Descriptions;
+use super::devices::{self, Kind};
 use super::dictations;
 use super::entries::{self, Change, Entry, SharedSource, Wording};
 use super::sends::{self, Send, SendState, Started};
@@ -139,6 +140,11 @@ enum FromPhone {
         remark: Remark,
     },
     Resync,
+    /// L'Appareil dit comment le reconnaître.
+    Device {
+        name: String,
+        kind: Kind,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -711,6 +717,9 @@ impl Sync {
                 return Ok(Outcome::Later);
             }
         };
+        if let Err(error) = devices::saw(phone, message.received_at) {
+            eprintln!("passage de {} pas gardé : {error:#}", phone.name);
+        }
         let content = match serde_json::from_slice(&clear) {
             Ok(content) => content,
             Err(error) => {
@@ -783,6 +792,10 @@ impl Sync {
             }
             FromPhone::Resync => {
                 write_private(&relay::phone_state_path(&phone.name)?, &Sent::default())?;
+                Ok(Outcome::Handled)
+            }
+            FromPhone::Device { name, kind } => {
+                devices::introduce(phone, &name, kind)?;
                 Ok(Outcome::Handled)
             }
             FromPhone::Annotate { .. } | FromPhone::Unknown => Ok(Outcome::Handled),

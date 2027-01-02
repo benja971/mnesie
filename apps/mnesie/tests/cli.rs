@@ -7382,6 +7382,89 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
 }
 
 #[test]
+fn a_device_says_its_name_and_the_person_can_change_it() {
+    let env = TestEnv::new("device-names");
+    let relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let serve = RunningServe::start(&env);
+    let device = || serve.request("/api/setup", &[])["setup"]["devices"][0].clone();
+    let paired = device();
+    assert_eq!(paired["id"], PHONE);
+    assert!(paired["added_at"].is_u64());
+    for unknown in ["name", "kind", "seen_at"] {
+        assert!(paired[unknown].is_null(), "{unknown}");
+    }
+
+    phone.send(
+        &env,
+        "visite-1",
+        &json!({"v": 1, "type": "device", "name": "  Pixel\n9 ", "kind": "phone"}),
+    );
+    sync_once(&env);
+    let met = device();
+    assert_eq!(met["name"], "Pixel 9");
+    assert_eq!(met["kind"], "phone");
+    assert!(met["seen_at"].as_u64() >= met["added_at"].as_u64());
+
+    let rename = |id: &str, name: &str| {
+        let body = json!({"name": name}).to_string();
+        serve.request(
+            &format!("/api/devices/{id}"),
+            &["-X", "PUT", "-d", body.as_str()],
+        )
+    };
+    assert!(rename(PHONE, "  ")["error"].is_object());
+    assert!(rename("inconnu", "Salon")["error"].is_object());
+    assert!(rename(PHONE, "Téléphone perso").is_null());
+    assert!(rename("laptop", "Mon portable").is_null());
+    // Le choix de la personne passe avant ce que l'appareil redit.
+    phone.send(
+        &env,
+        "visite-2",
+        &json!({"v": 1, "type": "device", "name": "Pixel 9", "kind": "phone"}),
+    );
+    sync_once(&env);
+    assert_eq!(device()["name"], "Téléphone perso");
+    assert_eq!(
+        serve.request("/api/setup", &[])["setup"]["here"],
+        "Mon portable"
+    );
+    let seen_by_relay = std::process::Command::new("curl")
+        .args(["-sS", "--fail", "-H"])
+        .arg(format!("Authorization: Bearer {}", "A".repeat(43)))
+        .arg(format!("{}/v1/devices", relay.url))
+        .output()
+        .expect("curl");
+    let seen_by_relay = String::from_utf8(seen_by_relay.stdout).expect("liste du relais");
+    assert!(seen_by_relay.contains(PHONE));
+    assert!(!seen_by_relay.contains("perso"), "{seen_by_relay}");
+}
+
+#[test]
+fn a_device_paired_by_an_earlier_version_keeps_working_without_a_date() {
+    let env = TestEnv::new("device-before-names");
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let path = env.xdg_data.join("mnesie/relay/phones.json");
+    let mut phones: Value =
+        serde_json::from_slice(&fs::read(&path).expect("appareils")).expect("JSON");
+    phones[0]
+        .as_object_mut()
+        .expect("appareil")
+        .remove("added_at");
+    fs::write(&path, phones.to_string()).expect("ancien format");
+    // Une ancienne app n'envoie que ses partages : sa visite compte.
+    phone.send(&env, "ancien-1", &json!({"v": 1, "type": "resync"}));
+    sync_once(&env);
+    let serve = RunningServe::start(&env);
+    let setup = serve.request("/api/setup", &[]);
+    let device = &setup["setup"]["devices"][0];
+    assert!(device["added_at"].is_null());
+    assert!(device["name"].is_null());
+    assert!(device["seen_at"].is_u64());
+}
+
+#[test]
 fn a_device_the_relay_forgot_does_not_stop_the_others() {
     let env = instagram_env("sync-forgotten-device");
     let relay = start_relay(&env);

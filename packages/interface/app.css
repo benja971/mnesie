@@ -820,3 +820,12 @@ main:has(> .pairing) { display: grid; grid-template-columns: minmax(0, 1fr); pad
   .assistants .who > ul > li { padding: 12px 0; }
   .command .round { width: 44px; height: 44px; }
 }
+
+/* Appareils reliés */
+.assistants .who > ul > li { padding: 12px 0; }
+.assistants .who > ul strong:has(.rename) { display: flex; align-items: center; }
+.rename { display: inline-grid; place-items: center; width: 26px; height: 22px; margin-left: 4px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.naming { flex: 1; display: flex; align-items: center; gap: 8px; }
+@media (hover: hover) {
+  .rename:hover { background: var(--raised); }
+}

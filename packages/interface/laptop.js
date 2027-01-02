@@ -174,6 +174,10 @@ export const openLaptop = () => {
       await alter(`/api/assistants/${id}`, { method: 'DELETE' });
       await refresh();
     },
+    renameDevice: async (id, name) => {
+      await write('PUT', `/api/devices/${id}`, { name });
+      await refresh();
+    },
     revoke: async (name) => {
       await alter(`/api/devices/${name}`, { method: 'DELETE' });
       await refresh();

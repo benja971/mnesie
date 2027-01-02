@@ -44,6 +44,7 @@ mod autostart;
 mod background;
 mod derive;
 mod descriptions;
+mod devices;
 mod dictations;
 mod dropped_files;
 mod entries;
