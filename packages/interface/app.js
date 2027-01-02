@@ -88,7 +88,7 @@ const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' });
 const month = new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' });
 
 const daysAgo = (date) => {
-  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   return Math.round((midnight(new Date()) - midnight(date)) / 86_400_000);
 };
 const dayGroup = (seconds) => {
@@ -102,7 +102,7 @@ const dayGroup = (seconds) => {
 };
 const moment = (seconds) => {
   const date = new Date(seconds * 1000);
-  const minutes = Math.floor((Date.now() - date) / 60_000);
+  const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);
   if (minutes < 1) return "À l'instant";
   if (minutes < 60) return `Il y a ${minutes} min`;
   const days = daysAgo(date);
@@ -269,6 +269,7 @@ const writeNote = (entry) => {
 
 const copyPictured = async (entries, copied) => {
   let count = 0;
+  /** @type {Error | null} */
   let failure = null;
   const prepare = async () => {
     // Des images illisibles ne retiennent pas le texte.
@@ -291,7 +292,7 @@ const choosePictures = async (entry, byKey) => {
   showCard(entry);
   // Une fiche tout juste montrée lit d'abord ses images.
   await attached(source, [entry]);
-  document.querySelector('.shell:not(.leaving) .card .pack')?.toggle?.(byKey);
+  /** @type {Element & { toggle?: (byKey: boolean) => void }} */ (document.querySelector('.shell:not(.leaving) .card .pack'))?.toggle?.(byKey);
 };
 
 const showCard = (entry) => {
@@ -322,7 +323,12 @@ const removeEntry = async (entry) => {
   toast('Fiche supprimée', { undo: () => putBack(entry) });
 };
 
-/** Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait. */
+/**
+ * Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait.
+ * @param {string} id
+ * @param {any} subject
+ * @param {{ button?: HTMLElement, from?: Element, all?: boolean, byKey?: boolean }} [options]
+ */
 const act = async (id, subject, { button, from, all = false, byKey = false } = {}) => {
   const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
   try {
@@ -336,7 +342,7 @@ const act = async (id, subject, { button, from, all = false, byKey = false } = {
       await say(copyText(links.join('\n')), links.length > 1 ? `${links.length} liens copiés` : 'Lien copié');
     } else if (id === 'image') {
       const [entry] = entries;
-      const shown = viewing && document.querySelector('.viewer :is(video, img)');
+      const shown = viewing && /** @type {HTMLImageElement | HTMLVideoElement} */ (document.querySelector('.viewer :is(video, img)'));
       const original = source.media(entry).find(({ mime }) => mime.startsWith('image/'))?.url;
       await copyImage(shown ? (shown.tagName === 'VIDEO' ? shown : shown.src) : (original ?? (await source.thumbnail(entry))));
       toast('Image copiée', { image: await source.thumbnail(entry), from });
@@ -534,7 +540,7 @@ const strip = (name, attributes, chips) => {
 
 const showPressedChip = (behavior, within = document) => {
   for (const row of within.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
-    const chip = row.querySelector('[aria-pressed="true"]');
+    const chip = /** @type {HTMLElement} */ (row.querySelector('[aria-pressed="true"]'));
     if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
   }
 };
@@ -987,7 +993,7 @@ const view = (entry, media) => {
     if (event.key === 'ArrowLeft') show(-1);
     if (event.key === 'ArrowRight') show(1);
   });
-  const cover = document.querySelector(`.shell:not(.leaving) [data-entry="${CSS.escape(entry.id)}"] .cover img.thumb`);
+  const cover = /** @type {HTMLImageElement} */ (document.querySelector(`.shell:not(.leaving) [data-entry="${CSS.escape(entry.id)}"] .cover img.thumb`));
   dialog.addEventListener('close', () => {
     viewing = null;
     dialog.querySelector('video')?.pause();
@@ -1174,7 +1180,7 @@ const openFinder = () => {
     return;
   }
   if (seeking) return;
-  document.querySelector('.viewer[open]')?.close();
+  /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
   const closed = (query) => {
     ui.query = query;
     seeking = null;
@@ -1264,7 +1270,7 @@ const sendLink = async (link) => {
 const showAdder = ({ typing = false } = {}) => {
   if (adding) return;
   seeking?.close?.(true);
-  document.querySelector('.viewer[open]')?.close();
+  /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
   const isPhone = compact.matches;
   adding = openAdder(
     {
@@ -1517,7 +1523,7 @@ const clockTime = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2
 const seenText = ({ seen_at: seen, added_at: added }) => {
   if (!seen) return added ? 'En attente du scan' : 'Dernier passage inconnu';
   const date = new Date(seen * 1000);
-  const minutes = Math.floor((Date.now() - date) / 60_000);
+  const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);
   // Un appareil ouvert se signale toutes les cinq minutes.
   if (minutes < 6) return "Actif à l'instant";
   if (minutes < 60) return `Vu il y a ${minutes} min`;
@@ -1535,7 +1541,7 @@ const deviceForm = (id, name) => {
   const keep = h('button', { class: 'pill primary', type: 'submit' }, 'Garder');
   const submit = async (event) => {
     event.preventDefault();
-    const wanted = new FormData(event.target).get('name').trim();
+    const wanted = String(new FormData(event.target).get('name')).trim();
     if (!wanted || wanted === name) return stopNaming();
     keep.disabled = true;
     try {
@@ -1554,14 +1560,17 @@ const deviceForm = (id, name) => {
   return h('form', { class: 'naming', onsubmit: submit, onkeydown: leave }, h('input', { class: 'field', name: 'name', value: name, 'aria-label': "Nom de l'appareil", maxlength: 40, autocomplete: 'off' }), keep);
 };
 
-/** Une ligne de la liste. `about` : ce qu'on en sait, une ligne par texte. */
+/**
+ * Une ligne de la liste. `about` : ce qu'on en sait, une ligne par texte.
+ * @param {{ id: string, name: string, picture: string, about: string[], isHere?: boolean, act?: HTMLElement }} device
+ */
 const deviceRow = ({ id, name, picture, about, isHere, act }) => {
   const badge = h('span', { class: `badge ${isHere ? 'on' : ''}` }, icon(picture, 17));
   if (naming === id) return h('li', {}, badge, deviceForm(id, name));
   const rename = () => {
     naming = id;
     render();
-    document.querySelector('.naming input').select();
+    /** @type {HTMLInputElement} */ (document.querySelector('.naming input')).select();
   };
   return h(
     'li',
@@ -1987,7 +1996,7 @@ const goBack = (address) => {
 };
 
 const escape = () => {
-  const menu = document.querySelector('.menu[open]');
+  const menu = /** @type {HTMLDetailsElement} */ (document.querySelector('.menu[open]'));
   if (menu) menu.open = false;
   else if (closePack()) return;
   else if (document.activeElement?.matches('#note, select')) {
@@ -2003,7 +2012,8 @@ const listenToFrame = () => {
   const frame = inWindow() && globalThis.webkit?.messageHandlers?.frame;
   if (!frame) return;
   document.addEventListener('mousedown', (event) => {
-    if (event.button !== 0 || !event.target.closest('.head, .brand') || event.target.closest('a, button, input, summary, .menu')) return;
+    const target = /** @type {Element} */ (event.target);
+    if (event.button !== 0 || !target.closest('.head, .brand') || target.closest('a, button, input, summary, .menu')) return;
     event.preventDefault();
     frame.postMessage(event.detail === 2 ? 'maximize' : 'move');
   });
@@ -2065,9 +2075,10 @@ const listenToKeys = () => {
     act(action.id, subject, { all: isAll, byKey: true, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
   });
   document.addEventListener('click', (event) => {
-    const menu = document.querySelector('.menu[open]');
-    if (menu && !menu.contains(event.target)) menu.open = false;
-    const button = event.target.closest('[data-act]');
+    const menu = /** @type {HTMLDetailsElement} */ (document.querySelector('.menu[open]'));
+    const target = /** @type {Element} */ (event.target);
+    if (menu && !menu.contains(target)) menu.open = false;
+    const button = /** @type {HTMLElement} */ (target.closest('[data-act]'));
     if (button && !button.closest('.seek')) {
       const node = button.closest('.item, .card, .deck');
       const subject = viewing ? { entry: viewing } : subjectOf(button);
@@ -2076,10 +2087,10 @@ const listenToKeys = () => {
       return;
     }
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const item = event.target.closest('.item');
+    const item = target.closest('.item');
     const entry = item && subjectOf(item)?.entry;
     if (!entry || compact.matches) return;
-    if (ui.picked.size && event.target.closest('.thumb')) {
+    if (ui.picked.size && target.closest('.thumb')) {
       event.preventDefault();
       togglePick(entry);
     } else if (item.closest('.split')) {
@@ -2089,7 +2100,7 @@ const listenToKeys = () => {
     }
   });
   document.addEventListener('contextmenu', (event) => {
-    const node = event.target.closest('.item, .result');
+    const node = /** @type {Element} */ (event.target).closest('.item, .result');
     const subject = subjectOf(node);
     if (!subject || !actionsFor(subject).length) return;
     event.preventDefault();

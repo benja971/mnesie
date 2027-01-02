@@ -8,12 +8,15 @@ const UNDO = 7000;
 const TICK = 1400;
 
 // Une boîte de dialogue ouverte passe devant toute la page, et rend le reste inerte.
-const front = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body;
+const front = () => [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('dialog[open]'))].at(-1) ?? document.body;
 
 let hiding;
 /**
  * Dit en bas de l'écran ce qui vient de se passer. `from` : l'image qui part s'y ranger.
- * `undo` : ce que fait son bouton « Annuler ». */
+ * `undo` : ce que fait son bouton « Annuler ».
+ * @param {string} text
+ * @param {{ image?: string, from?: Element, failed?: boolean, undo?: () => void }} [options]
+ */
 export const toast = (text, { image, from, failed = false, undo } = {}) => {
   document.querySelector('.toast')?.remove();
   clearTimeout(hiding);

@@ -318,7 +318,10 @@ const bestCandidate = (entry, words) => {
 const newestFirst = (left, right) =>
   (right.published_at ?? '').localeCompare(left.published_at ?? '') || right.captured_at - left.captured_at;
 
-/** `keeps` écarte des fiches avant la coupe, sans changer les points des autres. */
+/**
+ * `keeps` écarte des fiches avant la coupe, sans changer les points des autres.
+ * @param {(entry: any) => boolean} [keeps]
+ */
 export const search = (index, query, limit = 20, keeps = () => true) => {
   const words = queryWords(query);
   if (!words.length || !index.documents.length) return [];

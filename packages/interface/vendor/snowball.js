@@ -3,6 +3,7 @@
 // d'après Snowball (https://snowballstem.org), licence BSD 3 clauses.
 // Mêmes racines que rust-stemmers 1.2.0, utilisé par l'Index de recherche.
 /* eslint-disable */
+// @ts-nocheck
 var _typeof = typeof Symbol === "function" && typeof Symbol.iterator === "symbol" ? function (obj) { return typeof obj; } : function (obj) { return obj && typeof Symbol === "function" && obj.constructor === Symbol ? "symbol" : typeof obj; };
 
     function _possibleConstructorReturn(self, call) {

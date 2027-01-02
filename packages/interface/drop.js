@@ -40,7 +40,7 @@ export const showVeil = (files) => {
   const [title, detail] = words(files);
   const isRefused = files.every(refusal);
   // Ce qui sera ajouté passe devant.
-  const ordered = files.toSorted((left, right) => Boolean(refusal(left)) - Boolean(refusal(right)));
+  const ordered = files.toSorted((left, right) => Number(Boolean(refusal(left))) - Number(Boolean(refusal(right))));
   const more = files.length - SHOWN;
   const content = [
     h('div', { class: 'papers', 'aria-hidden': 'true' }, ordered.slice(0, SHOWN).map(sheet), more > 0 && h('span', { class: 'more' }, `+${more}`)),
