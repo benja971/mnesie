@@ -8989,6 +8989,23 @@ fn a_reel_shared_again_keeps_the_note_and_belongs_to_the_user() {
     note("note-4", target, "le rythme");
     sync_once(&env);
     assert_eq!(settled_entries(&serve)[0]["note"], "le rythme");
+
+    // Deux notes acceptées, mais trop longues ensemble : aucune n'est perdue.
+    let (first, second) = ("a".repeat(1_500), "b".repeat(1_500));
+    let known = json!({"record_id": entry["id"]});
+    note("note-5", known.clone(), &first);
+    note("note-6", json!({"share_id": "envoi-3"}), &second);
+    sync_once(&env);
+    assert_eq!(
+        settled_entries(&serve)[0]["note"],
+        format!("{first}\n{second}")
+    );
+    // Cette longue note se corrige encore, sans pouvoir s'allonger.
+    let shorter = format!("{first}\n{}", "c".repeat(1_400));
+    note("note-7", known.clone(), &shorter);
+    note("note-8", known, &format!("{shorter}c"));
+    sync_once(&env);
+    assert_eq!(settled_entries(&serve)[0]["note"], shorter);
 }
 
 #[test]

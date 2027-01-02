@@ -1344,29 +1344,38 @@ pub(super) fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
 }
 
 /// Enregistre la note et le thème choisis. Un champ absent garde sa valeur, un
-/// champ vide l'efface.
+/// champ vide l'efface. Une note déjà plus longue que la limite se corrige sans s'allonger.
 pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
+    let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
+    let max_note = MAX_NOTE_CHARS.max(known.chars().count());
     let change = Change {
         title: None,
         theme,
         note,
     };
-    change_annotation(entry_id, &change, History::Skip).map(drop)
+    change_annotation(entry_id, &change, max_note, History::Skip).map(drop)
 }
 
-/// Pose la note et le thème donnés avec un Envoi. Une note déjà là est gardée : la nouvelle la suit.
+/// Pose la note et le thème donnés avec un Envoi. Une note déjà là est gardée : la nouvelle la
+/// suit, même si les deux ensemble dépassent la limite.
 pub(super) fn annotate_send(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
+    validate_note(note, MAX_NOTE_CHARS)?;
     let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
     let note = note
         .map(str::trim)
         .filter(|note| !format!("\n{known}\n").contains(&format!("\n{note}\n")));
     let joined = note.map(|note| format!("{known}\n{note}").trim().to_string());
-    annotate(entry_id, joined.as_deref(), theme)
+    let change = Change {
+        title: None,
+        theme,
+        note: joined.as_deref(),
+    };
+    change_annotation(entry_id, &change, usize::MAX, History::Skip).map(drop)
 }
 
 /// Fait un changement que la personne a dicté à un Agent. L'état d'avant est gardé et rendu.
 pub(super) fn amend(entry_id: &str, change: &Change<'_>) -> Result<Labels> {
-    change_annotation(entry_id, change, History::Keep)
+    change_annotation(entry_id, change, MAX_NOTE_CHARS, History::Keep)
 }
 
 #[derive(Clone, Copy)]
@@ -1375,8 +1384,13 @@ enum History {
     Skip,
 }
 
-fn change_annotation(entry_id: &str, change: &Change<'_>, history: History) -> Result<Labels> {
-    let title = validate_change(change)?;
+fn change_annotation(
+    entry_id: &str,
+    change: &Change<'_>,
+    max_note: usize,
+    history: History,
+) -> Result<Labels> {
+    let title = validate(change, max_note)?;
     let Change { theme, note, .. } = *change;
     let path = annotation_path(entry_id)?;
     let mut annotation = read_annotation(entry_id)?;
@@ -1427,19 +1441,25 @@ fn write_annotation(path: &Path, annotation: &Annotation) -> Result<()> {
 
 /// Refuse un changement impossible avant de rien écrire. Rend son titre, sur une ligne.
 pub(super) fn validate_change(change: &Change<'_>) -> Result<Option<String>> {
+    validate(change, MAX_NOTE_CHARS)
+}
+
+fn validate(change: &Change<'_>, max_note: usize) -> Result<Option<String>> {
     if let Some(theme) = change.theme
         && !theme.is_empty()
         && !THEMES.contains(&theme)
     {
         bail!("unknown theme");
     }
-    if change
-        .note
-        .is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS)
-    {
-        bail!("note must not exceed {MAX_NOTE_CHARS} characters");
-    }
+    validate_note(change.note, max_note)?;
     change.title.map(valid_title).transpose()
+}
+
+fn validate_note(note: Option<&str>, max: usize) -> Result<()> {
+    if note.is_some_and(|note| note.chars().count() > max) {
+        bail!("note must not exceed {max} characters");
+    }
+    Ok(())
 }
 
 /// Titre sur une ligne, vide ou non.

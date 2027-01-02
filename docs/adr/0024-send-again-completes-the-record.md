@@ -14,7 +14,8 @@ sauf si la description manque. L'app dit « Déjà gardé le… ».
   déjà gardée, la Capture en cours est abandonnée et l'ancienne sert.
 - **Garder les notes** : une note donnée avec un Envoi suit celle de la Fiche. Le téléphone montre
   l'ancienne quand il connaît la Fiche : la note corrigée la remplace alors, et son message porte
-  `record_id` et `share_id`.
+  `record_id` et `share_id`. Deux notes mises à la suite peuvent dépasser la limite de 2 000 caractères :
+  refuser la seconde la perdrait sans que la personne le sache. Une telle note se corrige sans s'allonger.
 
 ## Considered Options
 
