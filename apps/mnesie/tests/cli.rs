@@ -623,6 +623,32 @@ impl TestEnv {
         write_executable(&self.bin_dir, name, script);
     }
 
+    /// Ligne de shell qui fait apparaître `marker` quand un outil l'exécute. Un outil enfermé
+    /// n'écrit pas ici lui-même : il ouvre un tube en lecture, et ce test écrit à sa place.
+    fn reports_to(&self, marker: &Path) -> String {
+        let pipe = self
+            .bin_dir
+            .join(marker.file_name().expect("nom du témoin"))
+            .with_extension("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("lancement de mkfifo");
+        assert!(status.success(), "création du tube");
+        let line = format!(": < '{}'", pipe.display());
+        let marker = marker.to_path_buf();
+        // L'ouverture attend un lecteur. Elle échoue une fois le dossier du test effacé.
+        std::thread::spawn(move || {
+            while fs::OpenOptions::new().write(true).open(&pipe).is_ok() {
+                if fs::write(&marker, "x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        line
+    }
+
     fn write_media_file(&self, name: &str) -> PathBuf {
         let path = self.work_dir.join(name);
         fs::write(&path, b"faux contenu video").expect("écriture du faux fichier média");
@@ -2889,8 +2915,8 @@ fn capture_admission_enforces_concurrency_before_launching_a_provider() {
     env.install_binary(
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nprintf x > \"{}\"\nwhile [ ! -f \"{}\" ]; do :; done\n",
-            started.display(),
+            "#!/bin/sh\nset -eu\n{}\nwhile [ ! -f \"{}\" ]; do :; done\n",
+            env.reports_to(&started),
             release.display()
         ),
     );
@@ -2955,9 +2981,9 @@ fn capture_stops_a_running_provider_at_its_duration_budget_before_starting_frame
         &env.bin_dir,
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-map\" ]; then\n    : > \"{}\"\n    exit 0\n  fi\ndone\n: > \"{}\"\nwhile :; do :; done\n",
-            frames_started.display(),
-            audio_started.display(),
+            "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-map\" ]; then\n    {}\n    exit 0\n  fi\ndone\n{}\nwhile :; do :; done\n",
+            env.reports_to(&frames_started),
+            env.reports_to(&audio_started),
         ),
     );
     let job_id = "job-1";
@@ -3024,8 +3050,8 @@ fn cancelling_a_running_local_capture_stops_the_provider_without_publishing() {
         &env.bin_dir,
         "ffmpeg",
         &format!(
-            "#!/bin/sh\n: > \"{}\"\nwhile :; do :; done\n",
-            provider_started.display()
+            "#!/bin/sh\n{}\nwhile :; do :; done\n",
+            env.reports_to(&provider_started)
         ),
     );
     let job_id = "job-64";
@@ -3529,7 +3555,7 @@ fn document_provider_refusal_is_a_not_attempted_capability() {
     let marker = env.work_dir.join("pdftotext-invoked");
     env.install_binary(
         "pdftotext",
-        &format!("#!/bin/sh\nprintf invoked > '{}'\n", marker.display()),
+        &format!("#!/bin/sh\n{}\n", env.reports_to(&marker)),
     );
     let source = env.work_dir.join("contract.pdf");
     fs::write(&source, b"original pdf bytes").expect("écriture du PDF");
@@ -5027,8 +5053,8 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
     env.install_binary(
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nprintf x > \"{}\"\nwhile [ ! -f \"{}\" ]; do :; done\n",
-            started.display(),
+            "#!/bin/sh\nset -eu\n{}\nwhile [ ! -f \"{}\" ]; do :; done\n",
+            env.reports_to(&started),
             release.display()
         ),
     );
