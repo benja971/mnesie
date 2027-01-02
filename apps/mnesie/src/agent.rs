@@ -36,7 +36,7 @@ use crate::config::Config;
 use crate::confine::Network;
 use crate::resource::ResourceBudget;
 use crate::unique_id::unique_id;
-use crate::{audio, former_name, frames, transcribe};
+use crate::{audio, frames, transcribe};
 
 mod account;
 mod additions;
@@ -46,6 +46,7 @@ mod autostart;
 mod background;
 mod caller;
 mod capabilities;
+mod cursor;
 mod derive;
 mod descriptions;
 mod devices;
@@ -60,6 +61,7 @@ mod mcp;
 mod model;
 mod own_ai;
 mod pairing;
+mod policy;
 mod publication;
 mod reextract;
 mod removals;
@@ -81,6 +83,11 @@ use capabilities::{
     provider_path, provider_succeeded, record_capability_failure, unresolved_provider,
     unresolved_provider_for,
 };
+use cursor::{
+    Cursor, CursorBinding, DEFAULT_PAGE_LIMIT, KnowledgeCursor, SearchCursor, decode_cursor,
+    decode_knowledge_cursor, decode_search_cursor, encode_cursor, encode_knowledge_cursor,
+    encode_search_cursor, validate_page_limit,
+};
 pub use error::{AgentErrorCode, CodedError, coded_error};
 use model::{
     ArtifactMetadata, BatchItem, Capability, DescriptionState, Discovery, Extraction, ImageRegion,
@@ -89,6 +96,10 @@ use model::{
     REMOTE_DERIVE_PROVIDER, Recipe, RecipeKind, RecipeTarget, Reference, RemoteMediaProvenance,
     RemoteProvenance, ResolutionCheckpoint, SourceIdentity, StructuredError, UNCERTAIN,
     WebRenderer, discovery_id,
+};
+use policy::{
+    POLICY_NAME, Policy, REMOTE_DERIVE_POLICY_NAME, REPLACED_TRANSCRIBER, denied_provider_error,
+    first_denied_provider, normalize_policy, policy_allows, policy_for,
 };
 use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 pub use storage::ai_lock_path;
@@ -99,10 +110,6 @@ use storage::{
     unlock_jobs, validate_id, write_json,
 };
 
-const REPLACED_TRANSCRIBER: &str = "whisper-cli";
-const POLICY_NAME: &str = "safe-local@1";
-const DEFAULT_PAGE_LIMIT: usize = 20;
-const MAX_PAGE_LIMIT: usize = 100;
 const SEARCH_MAX_CANDIDATES: usize = 500;
 const SEARCH_INDEX_VERSION: u8 = 4;
 const KNOWLEDGE_INDEX_VERSION: u8 = 6;
@@ -166,7 +173,6 @@ const DETAIL_ID: &str = "detail";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
 /// Énoncé que seule une Fiche décrite par un modèle contient.
 const DESCRIPTION_ID: &str = "description-resume";
-const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
 const JOB_QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_BATCH_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const DEFAULT_READ_LENGTH: usize = 8 * 1024;
@@ -354,51 +360,6 @@ enum JobSubcommand {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Policy {
-    id: String,
-    version: u8,
-    sha256: String,
-    snapshot: PolicySnapshot,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicySnapshot {
-    duplicate_mode: String,
-    limits: Limits,
-    allows_remote_calls: bool,
-    #[serde(deserialize_with = "former_name::providers")]
-    allowed_providers: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    allowed_recipes: Vec<RecipeKind>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Limits {
-    #[serde(rename = "max_depth")]
-    depth_limit: u8,
-    #[serde(rename = "max_sources")]
-    source_limit: u8,
-    #[serde(rename = "max_download_bytes")]
-    download_byte_limit: u64,
-    #[serde(rename = "max_disk_bytes")]
-    disk_byte_limit: u64,
-    #[serde(rename = "max_duration_secs")]
-    duration_limit_secs: u64,
-    #[serde(rename = "max_concurrency")]
-    concurrency_limit: u8,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicyDocument {
-    id: String,
-    version: u8,
-    snapshot: PolicySnapshot,
-}
-
 #[derive(Serialize)]
 struct CreatedJob<'a> {
     job: &'a Job,
@@ -462,33 +423,6 @@ struct ReadContent {
     offset_unit: &'static str,
     length: usize,
     text: String,
-    truncated: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Cursor {
-    version: u8,
-    operation: String,
-    query: Option<String>,
-    snapshot: String,
-    index_version: Option<u8>,
-    capture_id: String,
-}
-
-struct CursorBinding {
-    operation: &'static str,
-    query: Option<String>,
-    snapshot: String,
-    index_version: Option<u8>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct SearchCursor {
-    version: u8,
-    query: String,
-    index_version: u8,
-    captures: Vec<CaptureSummary>,
-    position: usize,
     truncated: bool,
 }
 
@@ -629,15 +563,6 @@ struct KnowledgeSourceSummary {
 struct KnowledgePage {
     results: Vec<RankedResult>,
     next_cursor: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct KnowledgeCursor {
-    version: u8,
-    query: String,
-    snapshot: String,
-    position: usize,
-    results: Vec<RankedResult>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -3571,25 +3496,6 @@ fn record_media_setup_failure(manifest: &mut Manifest, error: &anyhow::Error) {
     }
 }
 
-fn policy_allows(policy: &Policy, provider: &str) -> bool {
-    policy
-        .snapshot
-        .allowed_providers
-        .iter()
-        .any(|allowed| allowed == provider)
-}
-
-fn first_denied_provider<'a>(policy: &Policy, providers: &[&'a str]) -> Option<&'a str> {
-    providers
-        .iter()
-        .copied()
-        .find(|provider| !policy_allows(policy, provider))
-}
-
-fn denied_provider_error(provider: &str) -> anyhow::Error {
-    anyhow::anyhow!("Provider `{provider}` is not allowed by Policy")
-}
-
 fn enforce_media_limits(
     budget: &ResourceBudget<'_>,
     staging: &Path,
@@ -4708,16 +4614,6 @@ fn capture_page(
     })
 }
 
-fn validate_page_limit(limit: usize) -> Result<()> {
-    if limit == 0 {
-        bail!("limit must be at least 1");
-    }
-    if limit > MAX_PAGE_LIMIT {
-        bail!("limit must not exceed {MAX_PAGE_LIMIT}");
-    }
-    Ok(())
-}
-
 fn list_manifests() -> Result<Vec<Manifest>> {
     let mut manifests: Vec<Manifest> = Vec::new();
     for entry in fs::read_dir(captures_dir()?).context("listing Captures")? {
@@ -5601,73 +5497,6 @@ fn reference_for_artifact(capture_id: &str, artifact: &ArtifactMetadata) -> Refe
     }
 }
 
-fn encode_cursor(cursor: &Cursor) -> Result<String> {
-    let id = unique_id();
-    write_json(&cursor_path(&id)?, cursor)?;
-    Ok(format!("v1-{id}"))
-}
-
-fn decode_cursor(cursor: &str) -> Result<Cursor> {
-    let id = cursor
-        .strip_prefix("v1-")
-        .context("invalid pagination cursor")?;
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        bail!("invalid pagination cursor");
-    }
-    read_json(&cursor_path(id)?).context("invalid pagination cursor")
-}
-
-fn encode_search_cursor(cursor: &SearchCursor) -> Result<String> {
-    let id = unique_id();
-    write_json(&cursor_path(&id)?, cursor)?;
-    Ok(format!("v2-{id}"))
-}
-
-fn decode_search_cursor(cursor: &str) -> Result<SearchCursor> {
-    let id = cursor
-        .strip_prefix("v2-")
-        .context("invalid pagination cursor")?;
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        bail!("invalid pagination cursor");
-    }
-    read_json(&cursor_path(id)?).context("invalid pagination cursor")
-}
-
-fn encode_knowledge_cursor(cursor: &KnowledgeCursor) -> Result<String> {
-    let id = unique_id();
-    write_json(&cursor_path(&id)?, cursor)?;
-    Ok(format!("v3-{id}"))
-}
-
-fn decode_knowledge_cursor(cursor: &str) -> Result<KnowledgeCursor> {
-    let id = cursor
-        .strip_prefix("v3-")
-        .context("invalid pagination cursor")?;
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        bail!("invalid pagination cursor");
-    }
-    read_json(&cursor_path(id)?).context("invalid pagination cursor")
-}
-
-fn cursor_path(id: &str) -> Result<PathBuf> {
-    let directory = repository_dir()?.join("cursors");
-    fs::create_dir_all(&directory)
-        .with_context(|| format!("creating cursor directory {}", directory.display()))?;
-    Ok(directory.join(format!("{id}.json")))
-}
-
 fn is_text_mime(mime: &str) -> bool {
     mime.starts_with("text/") || matches!(mime, "application/json" | "application/xml")
 }
@@ -5722,181 +5551,6 @@ fn reconcile_interrupted(job_id: &str) -> Result<Job> {
     }
     unlock_job(&lock)?;
     Ok(job)
-}
-
-fn policy_for(value: &str) -> Result<Policy> {
-    if value == REMOTE_DERIVE_POLICY_NAME {
-        return remote_derive_policy();
-    }
-    if value != POLICY_NAME && value != "safe-web@1" {
-        let document: PolicyDocument =
-            serde_json::from_str(value).context("parsing Policy JSON")?;
-        return normalize_policy(document.id, document.version, document.snapshot);
-    }
-    let limits = Limits {
-        depth_limit: 2,
-        source_limit: 50,
-        download_byte_limit: 2 * 1024 * 1024 * 1024,
-        disk_byte_limit: 10 * 1024 * 1024 * 1024,
-        duration_limit_secs: 30 * 60,
-        concurrency_limit: 2,
-    };
-    let mut allowed_providers = vec![
-        "ffmpeg".to_string(),
-        "ffprobe".to_string(),
-        transcribe::PROVIDER.to_string(),
-        "pdftotext".to_string(),
-        "pdfinfo".to_string(),
-        "tesseract".to_string(),
-    ];
-    let allowed_recipes = if value == POLICY_NAME {
-        allowed_providers.push(LOCAL_DERIVE_PROVIDER.to_string());
-        vec![
-            RecipeKind::KnowledgeCard,
-            RecipeKind::StructuredSummary,
-            RecipeKind::ProvenClaims,
-            RecipeKind::Checklist,
-            RecipeKind::MarkdownNote,
-            RecipeKind::SourcedAnswer,
-        ]
-    } else {
-        allowed_providers.extend([
-            "page-renderer".to_string(),
-            "lightpanda".to_string(),
-            "instagram-provider".to_string(),
-            "linkedin-provider".to_string(),
-            youtube_capture::PROVIDER.to_string(),
-            "mnesie-binary-acquirer".to_string(),
-            "yt-dlp".to_string(),
-        ]);
-        Vec::new()
-    };
-    let snapshot = PolicySnapshot {
-        duplicate_mode: "reuse".to_string(),
-        limits,
-        allows_remote_calls: value == "safe-web@1",
-        allowed_providers,
-        allowed_recipes,
-    };
-    normalize_policy(
-        if value == POLICY_NAME {
-            "safe-local".to_string()
-        } else {
-            "safe-web".to_string()
-        },
-        1,
-        snapshot,
-    )
-}
-
-/// Seule Policy qui laisse sortir le contenu d'une Capture, et seulement vers
-/// le modèle que l'utilisateur a déclaré dans sa configuration.
-fn remote_derive_policy() -> Result<Policy> {
-    let mut snapshot = policy_for(POLICY_NAME)?.snapshot;
-    snapshot.allows_remote_calls = true;
-    snapshot.allowed_providers = vec![REMOTE_DERIVE_PROVIDER.to_string()];
-    snapshot.allowed_recipes = vec![RecipeKind::KnowledgeCard, RecipeKind::Detail];
-    normalize_policy("remote-derive".to_string(), 1, snapshot)
-}
-
-fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result<Policy> {
-    const LOCAL_PROVIDERS: &[&str] = &[
-        "ffmpeg",
-        "ffprobe",
-        transcribe::PROVIDER,
-        "pdftotext",
-        "pdfinfo",
-        "tesseract",
-        LOCAL_DERIVE_PROVIDER,
-    ];
-    const WEB_PROVIDERS: &[&str] = &[
-        "ffmpeg",
-        "ffprobe",
-        transcribe::PROVIDER,
-        "pdftotext",
-        "pdfinfo",
-        "tesseract",
-        "page-renderer",
-        "lightpanda",
-        "instagram-provider",
-        "linkedin-provider",
-        youtube_capture::PROVIDER,
-        "mnesie-binary-acquirer",
-        "yt-dlp",
-    ];
-    let valid_identity = matches!(
-        (id.as_str(), version),
-        ("safe-local" | "safe-web" | "remote-derive", 1)
-    );
-    if !valid_identity {
-        bail!("invalid Policy identity {id}@{version}");
-    }
-    if !matches!(
-        snapshot.duplicate_mode.as_str(),
-        "reuse" | "create" | "fail" | publication::REFRESH
-    ) {
-        bail!("invalid Policy duplicate_mode");
-    }
-    if snapshot
-        .allowed_providers
-        .iter()
-        .any(|provider| provider == REPLACED_TRANSCRIBER)
-    {
-        bail!(
-            "Provider `{REPLACED_TRANSCRIBER}` is no longer used: allow `{}` instead",
-            transcribe::PROVIDER
-        );
-    }
-    let limits = &snapshot.limits;
-    if limits.depth_limit == 0
-        || limits.source_limit == 0
-        || limits.download_byte_limit == 0
-        || limits.disk_byte_limit == 0
-        || limits.duration_limit_secs == 0
-        || limits.concurrency_limit == 0
-    {
-        bail!("invalid Policy limits");
-    }
-    let (allows_remote_calls, allowed_providers) = match id.as_str() {
-        "safe-local" => (false, LOCAL_PROVIDERS),
-        "remote-derive" => (true, &[REMOTE_DERIVE_PROVIDER][..]),
-        _ => (true, WEB_PROVIDERS),
-    };
-    if snapshot.allows_remote_calls != allows_remote_calls
-        || snapshot
-            .allowed_providers
-            .iter()
-            .any(|provider| !allowed_providers.contains(&provider.as_str()))
-        || (id == "safe-web" && !snapshot.allowed_recipes.is_empty())
-        || (id == "remote-derive"
-            // Sans `Detail` : une Policy enregistrée avant la partie détaillée.
-            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard]
-            && snapshot.allowed_recipes != [RecipeKind::KnowledgeCard, RecipeKind::Detail])
-        || snapshot.allowed_recipes.iter().any(|recipe| {
-            !matches!(
-                recipe,
-                RecipeKind::KnowledgeCard
-                    | RecipeKind::StructuredSummary
-                    | RecipeKind::ProvenClaims
-                    | RecipeKind::Checklist
-                    | RecipeKind::MarkdownNote
-                    | RecipeKind::SourcedAnswer
-                    | RecipeKind::Detail
-            )
-        })
-    {
-        bail!("inconsistent Policy allowlists");
-    }
-    let canonical_snapshot =
-        serde_json::to_value(&snapshot).context("normalizing Policy snapshot")?;
-    let snapshot_bytes =
-        serde_json::to_vec(&canonical_snapshot).context("serializing Policy snapshot")?;
-    Ok(Policy {
-        id,
-        version,
-        sha256: sha256_bytes(&snapshot_bytes),
-        snapshot,
-    })
 }
 
 /// Les Jobs en cours et le prochain à partir.
