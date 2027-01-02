@@ -95,6 +95,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | L'appel au modèle distant | `src/inference.rs`, puis un fichier par service dans `src/inference/` |
 | Le choix de l'IA et sa clé | `src/ai.rs`, `src/agent/own_ai.rs`, `packages/interface/ai-page.js` |
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
+| L'écriture sur le disque et ses verrous | `src/agent/storage.rs` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
@@ -111,7 +112,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js`, `packages/interface/types/messages.d.ts` |
 | Un champ d'une fiche ou d'un Envoi | sa structure en Rust dans `src/agent/`, puis `packages/interface/types/library.d.ts` |
 
-`src/agent.rs` est le plus gros fichier, près de 7 000 lignes. Il contient encore ensemble les
+`src/agent.rs` est le plus gros fichier, et se découpe module par module. Il contient encore ensemble les
 arguments de la commande, les Jobs, la capture des fichiers locaux et les deux index. Ses sous-modules,
 dans `src/agent/`, ont chacun un seul sujet, dit dans leurs premières lignes pour la plupart.
 
