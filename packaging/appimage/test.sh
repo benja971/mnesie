@@ -240,6 +240,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v1/relay":
             return self.answer(200, b'{"signup":"open"}')
+        if self.path == "/v1/account":
+            return self.answer(200, b'{"id":"essai","created_at":0,"devices":0,"stored_bytes":0}')
         time.sleep(1)
         self.answer(200, b'{"messages":[]}')
 
@@ -256,9 +258,12 @@ until_ok "le faux relais ne démarre pas" test -s "$work/relay-port"
 autostart=$HOME/.config/autostart/dev.niddam.mnesie.sync.desktop
 syncing() { pgrep -f -- 'sync --background' >/dev/null; }
 open_window "$command"
-curl -sf http://localhost:8420/api/devices -H 'Origin: http://localhost:8420' \
-  --json "{\"relay\":\"http://127.0.0.1:$(cat "$work/relay-port")\"}" | grep -q '<svg' ||
-  fail "pas de QR code"
+# Sans ce choix, l'app s'inscrirait sur le vrai relais du projet.
+ask() { curl -s "http://localhost:8420$1" -H 'Origin: http://localhost:8420' "${@:2}"; }
+changed=$(ask /api/relay -X PUT --json "{\"url\":\"http://127.0.0.1:$(cat "$work/relay-port")\"}")
+grep -q is_old_erased <<<"$changed" || fail "le faux relais n'est pas choisi : $changed"
+invited=$(ask /api/devices --json '{}')
+grep -q '<svg' <<<"$invited" || fail "pas de QR code : $invited"
 grep -qx "Exec=\"$command\" sync --background" "$autostart" || fail "rien ne relancera la synchronisation"
 until_ok "la synchronisation ne démarre pas" syncing
 close_window
