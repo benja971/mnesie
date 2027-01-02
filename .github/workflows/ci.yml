@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+      - uses: DeterminateSystems/magic-nix-cache-action@7a757cab7ee1211f45fdf169aa82f04b7296e697 # main
         with:
           use-gha-cache: false
       - run: nix develop -c cargo fmt --check
@@ -38,9 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+      - uses: DeterminateSystems/magic-nix-cache-action@7a757cab7ee1211f45fdf169aa82f04b7296e697 # main
         with:
           use-gha-cache: false
       - run: nix develop .#desktop -c cargo fmt --manifest-path apps/desktop/Cargo.toml --check
@@ -53,7 +53,7 @@ jobs:
       # La vue web s'isole avec des espaces de noms, qu'Ubuntu réserve par défaut à root.
       - run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - run: nix develop .#desktop -c mnesie-desktop-test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: desktop-screenshots
@@ -63,9 +63,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544 # main
+      - uses: DeterminateSystems/magic-nix-cache-action@7a757cab7ee1211f45fdf169aa82f04b7296e697 # main
         with:
           use-gha-cache: false
       - run: nix build .#appimage -L
@@ -79,7 +79,7 @@ jobs:
           GIO_LAUNCH_DESKTOP: ${{ github.workspace }}/squashfs-root/bin/gio-launch-desktop
           GSK_RENDERER: gl
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mnesie-appimage
           path: mnesie-x86_64.AppImage
@@ -93,8 +93,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mnesie-appimage
       - run: |
@@ -107,7 +107,7 @@ jobs:
           # 669 Mo : seulement avant une version, ou à la demande.
           MNESIE_TEST_MODEL: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '1' || '' }}
           MNESIE_SHOTS: target/appimage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: appimage-screenshots
@@ -119,7 +119,7 @@ jobs:
     env:
       PLAYWRIGHT_CHANNEL: chrome
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
       - run: apps/android/build.sh target/android/mnesie-unsigned.apk
@@ -129,7 +129,7 @@ jobs:
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass mnesie -alias test -keyalg EC -dname CN=test
           echo mnesie > "$RUNNER_TEMP/test.pass"
           apps/android/sign.sh "$RUNNER_TEMP/test.jks" "$RUNNER_TEMP/test.pass" target/android/test.apk target/android/test.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mnesie-android
           path: target/android/mnesie-unsigned.apk
@@ -141,7 +141,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           NODE_PATH: ${{ runner.temp }}/tests/node_modules
         with:
@@ -151,7 +151,7 @@ jobs:
           profile: pixel_7
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: node packages/interface/test/android-device.mjs target/android/test.apk target/android/screenshots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: android-screenshots
@@ -164,8 +164,8 @@ jobs:
       run:
         working-directory: apps/site
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - run: npm ci
@@ -194,7 +194,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: docker build -f apps/relay/Dockerfile -t mnesie-relay .
       - name: Inscrire un PC sur l'image, avec les réglages d'apps/relay/host
         working-directory: apps/relay/host
@@ -244,10 +244,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: mnesie-a*
           path: artifacts
@@ -280,7 +280,7 @@ jobs:
         working-directory: release
       - run: sha256sum mnesie* scriptor* > SHA256SUMS
         working-directory: release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'workflow_dispatch'
         with:
           name: release-preview
@@ -288,14 +288,14 @@ jobs:
           compression-level: 0
           retention-days: 3
       - name: Generate changelog
-        uses: orhun/git-cliff-action@v4
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
         id: git-cliff
         with:
           args: --latest --strip header
         env:
           OUTPUT: CHANGES.md
       - run: cat packaging/release-notes.md CHANGES.md > NOTES.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: release/*
