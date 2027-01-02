@@ -127,6 +127,12 @@ step "Extraction, pour les conteneurs"
 app=$work/squashfs-root
 ffmpeg=$(echo "$app"/nix/*-ffmpeg-headless-*-bin/bin/ffmpeg)
 
+step "yt-dlp trouve les outils de l'AppImage, et non ceux du PC"
+found=$(env PATH=/aucun "$(echo "$app"/nix/*-yt-dlp-*/bin/yt-dlp)" --ignore-config --js-runtimes node -v 2>&1 || true)
+for tool in "exe versions: .*ffmpeg [0-9]" "exe versions: .*ffprobe [0-9]" "JS runtimes: .*node-[0-9]"; do
+  grep -Eq "$tool" <<<"$found" || fail "yt-dlp ne trouve pas : $tool"
+done
+
 step "Capture : la commande rend la main, le Worker finit seul"
 "$ffmpeg" -v error -f lavfi -i testsrc=s=640x360:d=4 -f lavfi -i sine=440:d=4 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac "$work/files/video.mp4"
