@@ -130,7 +130,7 @@ export const startRelay = async () => {
     if (!response.ok) throw new Error(`${path} : ${response.status}`);
     return response;
   };
-  let key;
+  const keys = new Map();
   let after = 0;
   return {
     ...relay,
@@ -138,14 +138,14 @@ export const startRelay = async () => {
     pair: async (device) => {
       const deviceToken = randomBytes(32).toString('base64url');
       const bytes = randomBytes(32);
-      key = await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+      keys.set(device, await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']));
       await call(`devices/${device}`, { method: 'PUT', body: JSON.stringify({ token_sha256: sha256(deviceToken) }) });
       return `${origin}/#pair=v1.${device}.${deviceToken}.${bytes.toString('base64url')}`;
     },
     revoke: (device) => call(`devices/${device}`, { method: 'DELETE' }),
     send: async (device, message) => {
       const id = webcrypto.randomUUID();
-      const body = await seal(key, 'laptop', device, id, { v: 1, ...message });
+      const body = await seal(keys.get(device), 'laptop', device, id, { v: 1, ...message });
       await call(`devices/${device}/messages/${id}`, { method: 'PUT', body });
     },
     // Attend le prochain message du téléphone, par tranches de 10 secondes. Sa visite, qui part
@@ -158,7 +158,7 @@ export const startRelay = async () => {
       if (!message) throw new Error(`Aucun message du téléphone en ${tries * 10} secondes`);
       after = message.seq;
       const envelope = new Uint8Array(await (await call(`messages/${message.seq}`)).arrayBuffer());
-      const content = await open(key, message.sender, 'laptop', message.message_id, envelope);
+      const content = await open(keys.get(message.sender), message.sender, 'laptop', message.message_id, envelope);
       await call(`messages/${message.seq}`, { method: 'DELETE' });
       return content.type === 'device' ? next(tries) : { id: message.message_id, ...content };
     },
