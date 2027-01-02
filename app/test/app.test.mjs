@@ -253,7 +253,28 @@ test('Mnésie s’ouvre avec la session, au choix', async () => {
     await page.locator('[role="switch"][aria-checked="false"]').waitFor();
     await turn(true);
     assert.doesNotMatch(readFileSync(entry, 'utf8'), /Hidden/);
+    // Une lecture partie avant le clic, et reçue après, ne ramène pas l'ancien état.
+    let release;
+    const released = new Promise((done) => (release = done));
+    const held = new Promise((done) =>
+      page.route('**/api/setup', async (route) => {
+        const response = await route.fetch();
+        done();
+        await released;
+        await route.fulfill({ response });
+      }, { times: 1 }),
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await held;
+    const isSetup = (response) => response.url().endsWith('/api/setup');
+    const fresh = page.waitForResponse(isSetup);
     await turn(false);
+    await fresh;
+    const late = page.waitForResponse(isSetup);
+    release();
+    await late;
+    await page.waitForTimeout(300);
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     assert.equal(existsSync(entry), false);
     assert.deepEqual([...page.problems, ...without.problems], []);
 
