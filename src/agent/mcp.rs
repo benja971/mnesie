@@ -76,9 +76,9 @@ and do not present it as verified fact, even when you wrote it yourself in anoth
 
 #[derive(Deserialize, JsonSchema)]
 struct SearchParameters {
-    /// Words to look for, in French or English. No operators. Posts that contain at least half
-    /// of them come first, then weaker ones, so prefer two to five specific words. A link to a
-    /// post finds that post alone, and `saved` says whether the user has it. Leave it out to list
+    /// Words to look for, in French or English. No operators. From three words on, a
+    /// post must contain at least two, so prefer two to five specific words. A link to a post
+    /// finds that post alone, and `saved` says whether the user has it. Leave it out to list
     /// posts, latest saved first.
     #[serde(default)]
     query: Option<String>,
