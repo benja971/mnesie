@@ -79,8 +79,9 @@ sequenceDiagram
 
 Le PC et le téléphone ne se parlent jamais directement, et peuvent être allumés à des heures
 différentes : le relais garde les messages en attendant. La clé passe une seule fois de l'un à l'autre,
-dans le QR code. Le relais ne l'a jamais : il ne voit que des tailles, des dates et des identifiants
-d'appareil. Sans appareil relié, rien ne passe par lui. Le détail des messages est dans [son README](../apps/relay/README.md#messages).
+dans le QR code, et le relais ne la reçoit pas. Sans appareil relié, rien ne passe par lui. Son README
+dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
+[le détail des messages](../apps/relay/README.md#messages).
 
 ## Par où commencer
 
