@@ -68,7 +68,8 @@ Le relais parle HTTP. Un proxy doit fournir HTTPS.
 | Requêtes ouvertes en même temps | 32 | 1000 |
 
 Une même origine (une adresse IPv4 ou un bloc IPv6 /64) ouvre 5 Comptes par jour,
-et le relais 100 en tout. Au-delà d'une limite, il répond `429` : les clients
+et le relais 100 en tout. Une demande d'inscription ou d'appairage arrive en entier
+en 10 secondes, sinon le relais répond `408`. Au-delà d'une limite, il répond `429` : les clients
 réessaient seuls après 15 secondes.
 
 ## Durées de conservation
