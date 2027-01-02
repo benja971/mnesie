@@ -62,11 +62,11 @@ changement.
 
 ```bash
 NODE_PATH="$PWD/node_modules" node --test --test-force-exit packages/interface/test/search.test.mjs packages/interface/test/app.test.mjs
-node packages/interface/version.mjs
 ```
 
-La seconde commande met à jour l'empreinte de l'app. Sans elle, les téléphones gardent l'ancienne
-version, et la CI refuse le changement. Avec Nix, `mnesie-app-test` lance les mêmes tests.
+Avec Nix, `mnesie-app-test` lance les mêmes tests. Un nouveau fichier s'ajoute à `APP_FILES` dans
+`apps/mnesie/src/agent/serve.rs`, et à `FILES` dans `sw.js` pour s'ouvrir hors ligne. L'empreinte qui
+fait prendre la nouvelle version aux téléphones se calcule seule (`packages/app-version`).
 
 ### La fenêtre du PC
 

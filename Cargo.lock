@@ -1440,6 +1440,7 @@ dependencies = [
  "fs2",
  "getrandom 0.4.3",
  "jiff",
+ "mnesie-app-version",
  "nix",
  "predicates",
  "qrcode",
@@ -1454,6 +1455,14 @@ dependencies = [
  "tower-http",
  "unicode-normalization",
  "url",
+]
+
+[[package]]
+name = "mnesie-app-version"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sha2",
 ]
 
 [[package]]

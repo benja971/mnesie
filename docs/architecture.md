@@ -18,6 +18,7 @@ docs/        la documentation
 | `apps/relay/` | `mnesie-relay`, qui transmet les messages chiffrés | Rust, SQLite |
 | `apps/site/` | Le site vitrine. Il reprend la police et la recherche de l'interface | Astro |
 | `packages/interface/` | Les écrans, les mêmes sur le PC, Android et le web | JavaScript, CSS, sans build |
+| `packages/app-version/` | L'empreinte des écrans, posée dans `sw.js` par le PC et le relais pour que les navigateurs prennent la nouvelle version | Rust |
 | `packaging/` | L'AppImage | Nix |
 
 `cargo`, lancé à la racine, compile `mnesie`. `mnesie-desktop` et `mnesie-relay` sont des crates

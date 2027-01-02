@@ -1,13 +1,14 @@
 # À construire depuis la racine du dépôt : docker build -f apps/relay/Dockerfile .
 FROM rust:1-alpine AS build
 WORKDIR /src
-COPY apps/relay/Cargo.toml apps/relay/Cargo.lock ./
-COPY apps/relay/src ./src
-RUN cargo build --release --locked
+COPY packages/app-version ./packages/app-version
+COPY apps/relay/Cargo.toml apps/relay/Cargo.lock ./apps/relay/
+COPY apps/relay/src ./apps/relay/src
+RUN cargo build --release --locked --manifest-path apps/relay/Cargo.toml
 
 FROM alpine:3.21
 RUN adduser -D -H -u 10001 relay && install -d -o relay -g relay /data
-COPY --from=build /src/target/release/mnesie-relay /usr/local/bin/mnesie-relay
+COPY --from=build /src/apps/relay/target/release/mnesie-relay /usr/local/bin/mnesie-relay
 COPY packages/interface /app
 USER relay
 # SQLite écrit ses fichiers temporaires dans le volume : le reste peut être en lecture seule.

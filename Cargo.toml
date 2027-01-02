@@ -2,7 +2,7 @@
 # chacune avec son verrou : compiler `mnesie` ne demande ni GTK ni SQLite.
 [workspace]
 resolver = "3"
-members = ["apps/mnesie"]
+members = ["apps/mnesie", "packages/app-version"]
 exclude = ["apps/desktop", "apps/relay"]
 
 # Un Dérivé note l'empreinte de son Provider : sans optimisation, lire le binaire de

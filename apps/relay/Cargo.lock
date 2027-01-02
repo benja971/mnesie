@@ -695,12 +695,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mnesie-app-version"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sha2",
+]
+
+[[package]]
 name = "mnesie-relay"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "futures-util",
+ "mnesie-app-version",
  "rusqlite",
  "serde",
  "serde_json",

@@ -63,7 +63,6 @@
         text = ''
           export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
-          node packages/interface/version.mjs --check
           exec node --test --test-timeout=90000 --test-force-exit packages/interface/test/search.test.mjs packages/interface/test/app.test.mjs
         '';
       };
@@ -94,6 +93,7 @@
             ./apps/mnesie/Cargo.toml
             ./apps/mnesie/src
             ./apps/mnesie/tests
+            ./packages/app-version
             ./packages/interface
           ];
         };
