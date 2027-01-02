@@ -333,7 +333,11 @@ try {
   step('la vérification régulière reçoit une fiche ajoutée plus tard, après un arrêt de l’app');
   await kill();
   await sendRecord('PLUSTARD', 'Reçue plus tard');
-  shell(`cmd jobscheduler run -f ${APP} ${CHECK}`);
+  // L'arrêt de l'app peut faire perdre l'ordre, comme pour `deliveredByAndroid`.
+  for (let attempt = 0; attempt < 4 && relay.waiting('tablette') > 0; attempt += 1) {
+    shell(`cmd jobscheduler run -f ${APP} ${CHECK}`);
+    await Promise.race([received('la fiche ajoutée plus tard est reçue').catch(() => {}), pause(4_000)]);
+  }
   await received('la fiche ajoutée plus tard est reçue');
   assert.ok(!isInFront(), "l'app est restée fermée");
   await relay.down();
