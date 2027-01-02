@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
+use super::entries::Reach;
 use super::removals::{self, Removals};
 use super::sends::{self, SendState};
 use super::shared_file::Format;
@@ -150,23 +151,49 @@ pub(super) fn save_note(
     publish_note(&key, &addition, text, NOTE_WAIT)
 }
 
-/// Confie un lien au même parcours qu'un partage de la personne.
-pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
-    let url = entries::shared_source(link).map_err(refused)?.into_url();
-    let key = link_entry_id(&url);
-    if let Some(known) = known(&key, Some(&url))? {
-        return Ok(known);
+/// Un lien donné par un Agent, avant que ce PC le visite.
+pub(super) enum Link {
+    Known(Saved),
+    New(NewLink),
+}
+
+pub(super) struct NewLink {
+    pub(super) url: String,
+    /// Une adresse qui mène n'importe où est d'abord montrée à la personne.
+    pub(super) reach: Reach,
+}
+
+impl NewLink {
+    pub(super) fn entry_id(&self) -> String {
+        link_entry_id(&self.url)
+    }
+}
+
+/// Reconnaît un lien, et dit si la bibliothèque le contient déjà.
+pub(super) fn look_up(link: &str) -> Result<Link> {
+    let source = entries::shared_source(link).map_err(refused)?;
+    let reach = source.reach();
+    let url = source.into_url();
+    if let Some(known) = known(&link_entry_id(&url), Some(&url))? {
+        return Ok(Link::Known(known));
     }
     // La même Source sous une autre adresse.
     if let Some(facts) = entries::saved_post(&url)? {
-        return Ok(Saved {
+        return Ok(Link::Known(Saved {
             state: SavedState::AlreadySaved,
             capture_id: Some(facts.capture_id),
             added_entry: None,
-        });
+        }));
     }
+    Ok(Link::New(NewLink { url, reach }))
+}
+
+/// Confie un lien au même parcours qu'un partage de la personne.
+pub(super) fn save_link(agent: Option<String>, link: &NewLink) -> Result<Saved> {
+    let url = &link.url;
+    let key = link.entry_id();
     // Un Envoi de la personne déjà en route reste le sien.
-    let is_added = sends::active_since(&url)?.is_none();
+    let is_added = sends::active_since(url)?.is_none();
     if is_added {
         let addition = Addition {
             agent: agent_name(agent),
@@ -176,7 +203,7 @@ pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
             replaces: None,
         };
         mark(&key, &addition)?;
-        if let Err(error) = sends::start_unclaimed(&url) {
+        if let Err(error) = sends::start_unclaimed(url) {
             unmark(&key)?;
             return Err(error);
         }
