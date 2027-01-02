@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
-use crate::inference::{Part, Question, Schema};
+use crate::inference::{Content, Part, Question, Schema};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_TOKENS, THEMES, complete_text, image_parts, mark_visual_coverage};
 
@@ -148,7 +148,7 @@ fn describe(
                 },
             }),
         }),
-        ..Question::new(parts, MAX_TOKENS)
+        ..Question::new(Content::Parts(parts), MAX_TOKENS)
     };
     let description: Description =
         serde_json::from_str(&complete_text(config, &question, scratch)?)

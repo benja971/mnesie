@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
-use crate::inference::{Part, Question, Schema, complete};
+use crate::inference::{Content, Part, Question, Schema, complete};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_REQUEST_IMAGES, complete_text, image_parts, render_texts};
 
@@ -138,7 +138,7 @@ fn write(
     let text = json!({"type": "string"});
     let answer = ask(
         config,
-        vec![Part::Text(prompt)],
+        Content::Text(prompt),
         WRITING,
         object(&json!({
             "sections": {"type": "array", "maxItems": MAX_SECTIONS, "items": object(&json!({
@@ -221,7 +221,7 @@ fn read_batch(
     let text = json!({"type": "string"});
     let answer = ask(
         config,
-        parts,
+        Content::Parts(parts),
         "readings",
         object(&json!({
             "vues": {
@@ -242,14 +242,14 @@ fn read_batch(
 
 fn ask(
     config: &RemoteDeriveConfig,
-    parts: Vec<Part>,
+    content: Content,
     name: &'static str,
     shape: Value,
     scratch: &Path,
 ) -> Result<String> {
     let question = Question {
         schema: Some(Schema { name, shape }),
-        ..Question::new(parts, MAX_TOKENS)
+        ..Question::new(content, MAX_TOKENS)
     };
     // Un texte recopié d'une image peut mêler les alphabets : seule la rédaction est vérifiée.
     if name == WRITING {

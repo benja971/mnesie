@@ -4501,10 +4501,12 @@ fn a_damaged_answer_is_repaired_or_asked_again() {
         serde_json::from_slice(&fs::read(env.bin_dir.join("curl-body")).expect("seconde demande"))
             .expect("demande JSON");
     assert_eq!(asked["temperature"], 0.3);
-    let content = asked["messages"][0]["content"].as_str().expect("texte");
+    let content = asked["messages"][0]["content"].as_array().expect("parties");
+    assert_eq!(content.len(), 2, "{content:?}");
+    let hint = content[1]["text"].as_str().expect("texte");
     assert!(
-        content.contains("Et son contexte utile.\n\nTa réponse précédente ne finissait jamais."),
-        "{content}"
+        hint.starts_with("Ta réponse précédente ne finissait jamais."),
+        "{hint}"
     );
 }
 
@@ -4617,7 +4619,9 @@ fn a_compatible_server_receives_a_chat_request_without_reasoning() {
     );
     assert_eq!(body["messages"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["messages"][0]["role"], "user");
-    let content = body["messages"][0]["content"].as_str().expect("texte");
+    let content = body["messages"][0]["content"][0]["text"]
+        .as_str()
+        .expect("texte");
     assert!(content.ends_with("Et son contexte utile."), "{content}");
     assert_eq!(body["response_format"]["type"], "json_schema");
     let schema = &body["response_format"]["json_schema"];

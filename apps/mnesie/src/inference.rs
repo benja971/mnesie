@@ -32,6 +32,26 @@ pub enum Part {
     Jpeg(Vec<u8>),
 }
 
+#[derive(Clone)]
+pub enum Content {
+    Text(String),
+    /// Textes et images d'une Source, même quand elle n'a aucune image : un modèle ne répond
+    /// pas la même chose au même texte envoyé sous l'autre forme.
+    Parts(Vec<Part>),
+}
+
+impl Content {
+    pub fn push_text(&mut self, text: String) {
+        match self {
+            Self::Text(content) => {
+                content.push_str("\n\n");
+                content.push_str(&text);
+            }
+            Self::Parts(parts) => parts.push(Part::Text(text)),
+        }
+    }
+}
+
 /// Forme imposée à la réponse, en JSON Schema.
 #[derive(Clone)]
 pub struct Schema {
@@ -42,7 +62,7 @@ pub struct Schema {
 #[derive(Clone)]
 pub struct Question {
     pub instructions: Option<&'static str>,
-    pub parts: Vec<Part>,
+    pub content: Content,
     /// `None` pour une réponse en texte libre.
     pub schema: Option<Schema>,
     pub max_tokens: usize,
@@ -50,10 +70,10 @@ pub struct Question {
 }
 
 impl Question {
-    pub const fn new(parts: Vec<Part>, max_tokens: usize) -> Self {
+    pub const fn new(content: Content, max_tokens: usize) -> Self {
         Self {
             instructions: None,
-            parts,
+            content,
             schema: None,
             max_tokens,
             attempt: Attempt::First,
@@ -106,10 +126,10 @@ pub fn answer(
 
 /// La demande, dans le format de chat d'`OpenAI`.
 fn chat_body(model: &str, question: &Question) -> Value {
-    let content = text_only(&question.parts).map_or_else(
-        || question.parts.iter().map(chat_part).collect(),
-        Value::String,
-    );
+    let content = match &question.content {
+        Content::Text(text) => json!(text),
+        Content::Parts(parts) => parts.iter().map(chat_part).collect(),
+    };
     let mut messages = Vec::new();
     if let Some(instructions) = question.instructions {
         messages.push(json!({"role": "system", "content": instructions}));
@@ -135,18 +155,6 @@ fn chat_body(model: &str, question: &Question) -> Value {
         );
     }
     body
-}
-
-/// Sans image, un texte simple : tous les serveurs compatibles le lisent.
-fn text_only(parts: &[Part]) -> Option<String> {
-    let texts = parts
-        .iter()
-        .map(|part| match part {
-            Part::Text(text) => Some(text.as_str()),
-            Part::Jpeg(_) => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(texts.join("\n\n"))
 }
 
 fn chat_part(part: &Part) -> Value {

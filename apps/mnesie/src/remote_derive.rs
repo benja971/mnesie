@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Config, RemoteDeriveConfig};
-use crate::inference::{Attempt, Part, Question, Schema, TRUNCATED, answer, complete};
+use crate::inference::{Attempt, Content, Part, Question, Schema, TRUNCATED, answer, complete};
 use crate::local_derive::{self, Cli, Input};
 use crate::{detail_derive, frames, profile_derive};
 
@@ -298,7 +298,7 @@ fn describe(
                 },
             }),
         }),
-        ..Question::new(parts, MAX_TOKENS)
+        ..Question::new(Content::Parts(parts), MAX_TOKENS)
     };
     let answer = complete_text(config, &question, scratch)?;
     let mut description: Description =
@@ -368,7 +368,7 @@ fn whole_answer(
     };
     let mut retry = question.clone();
     retry.attempt = Attempt::Again;
-    retry.parts.push(Part::Text(hint));
+    retry.content.push_text(hint);
     let second = answer(config, &retry, scratch).ok().flatten();
     second
         .filter(|second| first.is_none() || cut_text(second).is_none())
@@ -379,9 +379,9 @@ fn whole_answer(
 /// La phrase corrigée par le modèle, sauf s'il échoue ou répond autre chose qu'elle.
 fn repair(config: &RemoteDeriveConfig, text: &str, scratch: &Path) -> Option<String> {
     let question = Question::new(
-        vec![Part::Text(format!(
+        Content::Text(format!(
             "Dans ce texte français, un mot contient par erreur des lettres d'un autre alphabet. Remplace ce mot par le mot français qui convient et ne change rien d'autre. Réponds seulement avec le texte corrigé.\n\n{text}"
-        ))],
+        )),
         MAX_REPAIRED_TEXT,
     );
     let repaired = complete(config, &question, scratch)
