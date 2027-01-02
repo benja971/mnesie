@@ -257,6 +257,10 @@ body:has(.many) > .toast { bottom: 88px; }
 .read > .from { margin: 6px 0; font-size: 12px; color: var(--text-3); }
 .read .said { font-size: 13px; line-height: 20px; }
 .read pre { margin: 0; font: 12px/18px ui-monospace, monospace; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reread { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.reread p { flex: 1 1 200px; font-size: 12px; line-height: 17px; color: var(--text-3); }
+.versions .read[open] { display: flex; flex-direction: column; gap: 8px; }
+.sentlist .reread { padding: 2px 10px 10px 52px; }
 .detailed.offer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .detailed.offer p { font-size: 12px; color: var(--text-3); }
 .block .strong { font-size: 14px; line-height: 21px; color: var(--text); }

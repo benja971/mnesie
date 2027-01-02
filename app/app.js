@@ -10,6 +10,7 @@ import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntr
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
+import { rereadOffer, versionsBlock } from './reread.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
 
@@ -112,9 +113,11 @@ const thumbnail = (entry, iconSize = 16) => {
 };
 
 const entryLink = (entry) => `#/reel/${entry.id}`;
-const inProgress = () => source.state.sends.filter((send) => SEND_STATES[send.state]);
+// Une relecture se suit dans sa fiche : elle n'ajoute rien à la bibliothèque.
+const additions = () => source.state.sends.filter((send) => !send.is_reread);
+const inProgress = () => additions().filter((send) => SEND_STATES[send.state]);
 // Un lien illisible ne se relance pas : il ne reste pas « à revoir ».
-const failed = () => source.state.sends.filter((send) => send.state === 'failed' && send.url);
+const failed = () => additions().filter((send) => send.state === 'failed' && send.url);
 const sendSummary = () =>
   [
     inProgress().length && `${inProgress().length} en cours`,
@@ -864,6 +867,7 @@ const card = (entry, close = null) => {
     transcript(entry),
     longText(names.caption, entry.caption),
     longText('Texte', entry.text),
+    versionsBlock(source, entry),
     screenText(entry),
     noteField(entry),
   );
@@ -1168,6 +1172,8 @@ const dropFiles = async (files) => {
   if (adding || news.length) show();
 };
 
+const REREAD_HINT = "Si elle a changé, l'ancienne version reste dans la fiche.";
+
 const sendLink = async (link) => {
   const known = await source.send(link);
   // Le téléphone, lui, le dit dans son Envoi.
@@ -1185,7 +1191,8 @@ const showAdder = ({ typing = false } = {}) => {
   adding = openAdder(
     {
       takesFiles: Boolean(source.sendFiles),
-      sends: () => [...aside, ...source.state.sends],
+      sends: () => [...aside, ...additions()],
+      offer: (entry) => rereadOffer(source, entry, REREAD_HINT),
       entryOf,
       thumbnail,
       send: sendLink,
@@ -1251,6 +1258,7 @@ const shareSheet = (id) => {
     'section',
     { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
     h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, kept ? `Déjà gardé le ${fullDay.format(kept.added_at * 1000)}` : 'Envoyé à Mnésie'), h('p', {}, kept ? h('a', { href: entryLink(kept) }, kept.title) : later))),
+    kept && rereadOffer(source, kept, REREAD_HINT),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),

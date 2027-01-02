@@ -76,6 +76,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../app/detail.js"),
     ),
     (
+        "/reread.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../app/reread.js"),
+    ),
+    (
         "/pictures.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../app/pictures.js"),
@@ -289,6 +294,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
             put(annotate).delete(remove_entry),
         )
         .route("/api/entries/{entry_id}/restore", post(restore_entry))
+        .route("/api/entries/{entry_id}/reread", post(reread_entry))
         .route("/api/details/{capture_id}", post(write_detail))
         .route("/api/sends", get(read_sends))
         .route("/api/sends", post(create_send))
@@ -402,6 +408,11 @@ async fn remove_entry(Path(entry_id): Path<String>) -> ApiResult {
 async fn restore_entry(Path(entry_id): Path<String>) -> ApiResult {
     blocking(move || removals::restore(&entry_id)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn reread_entry(Path(entry_id): Path<String>) -> ApiResult {
+    blocking(move || sends::read_again(&entry_id)).await?;
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 async fn read_sends(headers: HeaderMap) -> ApiResult {

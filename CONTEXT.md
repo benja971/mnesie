@@ -131,6 +131,10 @@ L'Envoi d'une Source déjà gardée. Il mène à sa Fiche sans la refaire, sauf 
 description manque. Il complète la note sans l'effacer, enlève l'Ajout d'un Agent et remet une
 Entrée retirée.
 
+**Relecture**:
+La nouvelle Capture d'une page web déjà gardée, demandée par l'utilisateur. Si le texte a changé, elle
+devient la version montrée de la même Entrée, et l'ancienne reste lisible. Sinon, rien n'est gardé.
+
 **Contrat agent**:
 L’interface JSON stable de Mnésie pour créer, suivre, inspecter, lire,
 rechercher et dériver des Captures.

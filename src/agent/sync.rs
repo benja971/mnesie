@@ -112,6 +112,10 @@ enum FromPhone {
     Retry {
         share_id: String,
     },
+    /// Relit la page d'une Entrée déjà gardée.
+    Reread {
+        record_id: String,
+    },
     Annotate {
         #[serde(default)]
         share_id: Option<String>,
@@ -148,6 +152,12 @@ struct Share {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refused_link: Option<String>,
     record_id: Option<String>,
+    /// Relit la page de `record_id`, au lieu de mener à sa Fiche.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_reread: bool,
+    /// Capture où mène une relecture : la même si la page n'a pas changé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_id: Option<String>,
     /// Note et thème reçus avant que l'Entrée soit connue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<String>,
@@ -171,6 +181,8 @@ impl Share {
             file: None,
             refused_link: None,
             record_id: None,
+            is_reread: false,
+            capture_id: None,
             note: None,
             theme: None,
             received_at: now_secs(),
@@ -201,7 +213,7 @@ impl Share {
     }
 
     fn status(&self, id: &str) -> Value {
-        json!({
+        let mut status = json!({
             "share_id": id,
             "state": self.state,
             "record_id": self.record_id,
@@ -209,7 +221,14 @@ impl Share {
             "url": self.url,
             "title": self.file.as_ref().map(|file| &file.name),
             "sent_at": self.received_at,
-        })
+        });
+        if self.is_reread
+            && let Some(status) = status.as_object_mut()
+        {
+            status.insert("is_reread".to_string(), json!(true));
+            status.insert("capture_id".to_string(), json!(self.capture_id));
+        }
+        status
     }
 
     /// La Fiche de ce lien est déjà là.
@@ -245,6 +264,7 @@ impl Share {
                 self.state = ShareState::Done;
                 self.error = None;
                 self.record_id.clone_from(&send.entry_id);
+                self.capture_id.clone_from(&send.capture_id);
                 return self.annotate();
             }
             SendState::Failed if self.state == ShareState::Running => {
@@ -306,7 +326,9 @@ impl Failure {
     fn from_error(error: &StructuredError) -> Self {
         match error.code.as_str() {
             "web_private_target_refused" => Self::last(entries::PRIVATE_ADDRESS),
-            "instagram_profile_private" | "youtube_video_refused" => Self::last(&error.message),
+            "instagram_profile_private" | "youtube_video_refused" | "web_page_moved" => {
+                Self::last(&error.message)
+            }
             "web_not_a_page" => Self::last("Cette adresse mène à un fichier, pas à une page web."),
             "web_dns_resolution_failed" => Self::temporary("Le site est introuvable."),
             "web_navigation_failed" => {
@@ -571,6 +593,9 @@ impl Sync {
                 }
                 Ok(Outcome::Handled)
             }
+            FromPhone::Reread { record_id } => {
+                self.receive_reread(phone, &message.message_id, record_id)
+            }
             FromPhone::Annotate {
                 share_id,
                 record_id,
@@ -645,6 +670,22 @@ impl Sync {
                 ..Share::new(phone)
             },
         );
+        self.save_shares()?;
+        Ok(Outcome::Handled)
+    }
+
+    fn receive_reread(&mut self, phone: &Phone, id: &str, entry_id: String) -> Result<Outcome> {
+        if self.shares.contains_key(id) {
+            return Ok(Outcome::Handled);
+        }
+        let mut share = Share::new(phone);
+        share.is_reread = true;
+        match entries::page_source(&entry_id) {
+            Ok(url) => share.url = url,
+            Err(error) => share.refuse(&format!("{error:#}")),
+        }
+        share.record_id = Some(entry_id);
+        self.shares.insert(id.to_string(), share);
         self.save_shares()?;
         Ok(Outcome::Handled)
     }
@@ -736,6 +777,7 @@ impl Sync {
         // Une Source déjà décrite n'est pas capturée de nouveau. Partagée, elle est à la personne.
         for share in self.shares.values_mut() {
             if share.state == ShareState::Queued
+                && !share.is_reread
                 && !share.url.is_empty()
                 && let Some(entry) = entries.iter().find(|entry| {
                     entry.described
@@ -766,7 +808,12 @@ impl Sync {
             share.state = ShareState::Running;
             let started = match share.file.as_ref().and_then(|file| file.path.as_deref()) {
                 Some(path) => sends::start_file(path).map(|()| Started::InProgress(now)),
-                None => sends::start(&share.url),
+                None => match &share.record_id {
+                    Some(entry_id) if share.is_reread => {
+                        sends::read_again(entry_id).map(Started::InProgress)
+                    }
+                    _ => sends::start(&share.url),
+                },
             };
             match started {
                 // Le PC capture peut-être déjà ce lien : cet Envoi suit le même lot.

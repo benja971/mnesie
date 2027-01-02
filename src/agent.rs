@@ -1645,6 +1645,16 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             put_batch_item(&job.id, position, item)?;
             continue;
         };
+        // Relue sans avoir changé, une page garde sa description.
+        if job.policy.snapshot.duplicate_mode == publication::REFRESH
+            && let Some(card) = derive::described_card(&capture_id)?
+        {
+            item.derive_job_id = Some(card.job_id);
+            item.derive_id = Some(card.derive_id);
+            item.reference = Some(card.reference);
+            put_batch_item(&job.id, position, item)?;
+            continue;
+        }
         if provider == REMOTE_DERIVE_PROVIDER {
             // La Fiche locale rend la Source cherchable sans attendre le modèle, qui
             // peut être lent ou injoignable.
@@ -6271,7 +6281,7 @@ fn normalize_policy(id: String, version: u8, snapshot: PolicySnapshot) -> Result
     }
     if !matches!(
         snapshot.duplicate_mode.as_str(),
-        "reuse" | "create" | "fail"
+        "reuse" | "create" | "fail" | publication::REFRESH
     ) {
         bail!("invalid Policy duplicate_mode");
     }

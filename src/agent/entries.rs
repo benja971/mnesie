@@ -33,6 +33,8 @@ const MAX_TITLE_CHARS: usize = 90;
 const MAX_TEXT_CHARS: usize = 50_000;
 /// Une fiche doit tenir dans un message du Relais.
 const MAX_STATEMENTS: usize = 400;
+/// Versions remplacées d'une page qui restent lisibles dans l'app. Toutes restent sur ce PC.
+const MAX_EARLIER_PAGES: usize = 3;
 const MAX_NOTE_CHARS: usize = 2_000;
 const ENTRY_ID_CHARS: usize = 32;
 /// Un numéro de post `LinkedIn` en a 19. Les autres nombres d'une adresse sont plus courts.
@@ -98,6 +100,19 @@ pub(super) struct Entry {
     /// `None` pour toute autre Source.
     #[serde(skip_serializing_if = "Option::is_none")]
     posts: Option<Vec<ProfilePost>>,
+    /// Ce que la page disait avant d'être relue, de la plus récente à la plus ancienne.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<EarlierPage>,
+}
+
+/// Une version remplacée d'une page web.
+#[derive(Debug, Serialize)]
+struct EarlierPage {
+    capture_id: String,
+    captured_at: u64,
+    summary: Option<String>,
+    points: Vec<String>,
+    text: Option<String>,
 }
 
 /// Ce qui présente et trie une Source sans lire sa Fiche. L'Index le garde.
@@ -591,13 +606,7 @@ fn entry(
     )?;
     let addition = additions.of(manifest);
     let remote = manifest.remote_provenance.as_ref();
-    let described = |id: &str| {
-        newest?
-            .statements
-            .iter()
-            .find(|statement| statement.id == id)
-            .map(|statement| knowledge_statement_content(&statement.text).to_string())
-    };
+    let described = |id: &str| statement_text(newest?, id);
     let summary = described("description-resume");
     let visual = described("description-visuel");
     let caption = extraction_text(&directory, manifest, |id| id == "extraction-caption")?;
@@ -721,7 +730,50 @@ fn entry(
         posts: (kind == Kind::Profile)
             .then(|| profile_posts(&directory, manifest))
             .transpose()?,
+        earlier: if kind == Kind::Page {
+            earlier_pages(manifests, manifest, &cards)?
+        } else {
+            Vec::new()
+        },
     })
+}
+
+fn earlier_pages(
+    manifests: &[Manifest],
+    shown: &Manifest,
+    cards: &[KnowledgeCardRecord],
+) -> Result<Vec<EarlierPage>> {
+    let mut earlier = manifests
+        .iter()
+        .filter(|manifest| manifest.capture_version < shown.capture_version)
+        .collect::<Vec<_>>();
+    earlier.sort_by_key(|manifest| std::cmp::Reverse(manifest.capture_version));
+    earlier
+        .into_iter()
+        .take(MAX_EARLIER_PAGES)
+        .map(|manifest| {
+            let card = cards
+                .iter()
+                .filter(|card| card.derivative.reference.capture_id == manifest.capture_id)
+                .max_by_key(|card| library::card_priority(card));
+            let directory = captures_dir()?.join(&manifest.capture_id);
+            Ok(EarlierPage {
+                capture_id: manifest.capture_id.clone(),
+                captured_at: manifest.published_at,
+                summary: card.and_then(|card| statement_text(card, "description-resume")),
+                points: card.map_or_else(Vec::new, points),
+                text: extraction_text(&directory, manifest, |id| id == "extraction-markdown")?
+                    .map(|text| text.chars().take(MAX_TEXT_CHARS).collect()),
+            })
+        })
+        .collect()
+}
+
+fn statement_text(card: &KnowledgeCardRecord, id: &str) -> Option<String> {
+    card.statements
+        .iter()
+        .find(|statement| statement.id == id)
+        .map(|statement| knowledge_statement_content(&statement.text).to_string())
 }
 
 fn profile_posts(directory: &Path, manifest: &Manifest) -> Result<Vec<ProfilePost>> {
@@ -820,6 +872,32 @@ pub(super) fn is_page_at(manifest: &Manifest, url: &str) -> bool {
             .as_ref()
             .is_some_and(|remote| remote.platform.is_none());
     is_page && is_same_address(&manifest.source.locator, url)
+}
+
+/// L'adresse à relire pour la page d'une Entrée : celle qui avait été demandée, dont vient
+/// l'Identité de la Source.
+pub(super) fn page_source(entry_id: &str) -> Result<String> {
+    validate_entry_id(entry_id)?;
+    let removals = Removals::load()?;
+    let page = list_manifests()?
+        .into_iter()
+        .filter(|manifest| {
+            self::entry_id(&knowledge_source_identity(manifest)) == entry_id
+                && !removals.has(manifest)
+        })
+        .max_by_key(|manifest| manifest.capture_version)
+        .context("Cette fiche n'existe pas.")?;
+    if Kind::of(&page) != Kind::Page {
+        bail!("Seule une page web peut être relue.");
+    }
+    let remote = page
+        .remote_provenance
+        .context("Cette page n'a pas d'adresse.")?;
+    std::iter::once(remote.requested_url)
+        .chain(remote.redirect_chain)
+        .chain([page.source.locator])
+        .find(|url| sha256_bytes(url.as_bytes()) == page.source.sha256)
+        .context("L'adresse d'origine de cette page n'est pas connue.")
 }
 
 /// Vrai si deux adresses mènent à la même Source.
