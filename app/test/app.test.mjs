@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, webcrypto } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -207,6 +207,66 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
     child.kill();
     await context.close();
     await phone.close();
+  }
+});
+
+test('Mnésie s’ouvre avec la session, au choix', async () => {
+  const name = 'startup';
+  const [bin, config] = ['startup-bin', 'startup-config'].map((folder) => join(home, folder));
+  const entry = join(config, 'autostart', 'dev.niddam.mnesie.desktop');
+  ownModel(config);
+  mkdirSync(bin);
+  const start = async (port, path) => {
+    const child = spawn(MNESIE, ['serve', '--port', String(port)], { env: { ...env(name), HOME: home, XDG_CONFIG_HOME: config, PATH: path }, stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise((ready) => child.stdout.once('data', ready));
+    return child;
+  };
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  // Sans la fenêtre sur ce PC, il n'y a rien à ouvrir.
+  const bare = await start(PORT + 9, process.env.PATH);
+  writeFileSync(join(bin, 'mnesie-desktop'), '#!/bin/sh\n');
+  chmodSync(join(bin, 'mnesie-desktop'), 0o755);
+  const child = await start(PORT + 10, `${bin}:${process.env.PATH}`);
+  try {
+    const without = await openPage(context, `http://localhost:${PORT + 9}/#/parametres`);
+    await without.getByRole('button', { name: 'Afficher le QR code' }).waitFor();
+    assert.equal(await without.getByRole('switch').count(), 0);
+
+    const page = await openPage(context, `http://localhost:${PORT + 10}`);
+    await page.getByRole('link', { name: 'Paramètres' }).click();
+    const toggle = page.getByRole('switch', { name: 'Ouvrir Mnésie au démarrage du PC' });
+    const turn = async (wanted) => {
+      const saved = page.waitForResponse((response) => response.url().endsWith('/api/startup'));
+      await toggle.click();
+      assert.equal((await saved).status(), 204);
+      // Une lecture partie avant le clic peut encore montrer l'état d'avant.
+      await page.locator(`[role="switch"][aria-checked="${wanted}"]`).waitFor();
+    };
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    await turn(true);
+    assert.match(readFileSync(entry, 'utf8'), new RegExp(`^Exec="${bin}/mnesie-desktop"$`, 'm'));
+    await page.reload();
+    await page.locator('[role="switch"][aria-checked="true"]').waitFor();
+    // Coupé depuis les réglages du bureau, qui gardent le fichier.
+    writeFileSync(entry, `${readFileSync(entry, 'utf8')}Hidden=true\n`);
+    await page.reload();
+    await page.locator('[role="switch"][aria-checked="false"]').waitFor();
+    await turn(true);
+    assert.doesNotMatch(readFileSync(entry, 'utf8'), /Hidden/);
+    await turn(false);
+    assert.equal(existsSync(entry), false);
+    assert.deepEqual([...page.problems, ...without.problems], []);
+
+    // Un refus se voit, et l'interrupteur revient à sa place.
+    rmSync(join(config, 'autostart'), { recursive: true });
+    writeFileSync(join(config, 'autostart'), '');
+    await toggle.click();
+    await page.getByText('Réglage pas enregistré').waitFor();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  } finally {
+    bare.kill();
+    child.kill();
+    await context.close();
   }
 });
 

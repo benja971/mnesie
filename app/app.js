@@ -421,7 +421,12 @@ const side = (screen) => {
       h('button', { class: 'nav', type: 'button', 'data-id': `theme-${theme}`, 'aria-pressed': String(ui.theme === theme), onclick: () => showTheme(theme) }, icon('filter'), VIEWS[theme]),
     ),
     source.state.setup &&
-      h('a', { class: 'nav device', href: '#/appareils', 'aria-current': screen === 'appareils' && 'page' }, icon('phone'), h('span', { class: 'grow' }, phones().length ? 'Appareils' : 'Relier un appareil'), phones().length > 0 && h('small', {}, phones().length)),
+      h(
+        'div',
+        { class: 'side-end' },
+        !phones().length && screen !== 'parametres' && h('a', { class: 'nav', href: '#/parametres' }, icon('phone'), 'Relier un appareil'),
+        h('a', { class: 'nav', href: '#/parametres', 'aria-current': screen === 'parametres' && 'page', 'data-id': 'settings' }, icon('settings'), 'Paramètres'),
+      ),
     h('div', { class: 'status', role: 'status' }, icon('laptop'), h('span', {}, laptopStatus())),
   );
 };
@@ -605,6 +610,9 @@ const viewSwitch = () => {
   return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: 'Liste ou grille', onclick: () => showView(other) }, icon(other));
 };
 
+// Une fenêtre étroite du PC n'a pas la colonne de gauche.
+const settingsLink = () => source.state.setup && h('a', { class: 'round', href: '#/parametres', 'aria-label': 'Paramètres' }, icon('settings'));
+
 const library = (selected) => {
   const entries = visibleEntries();
   const isGrid = ui.view === 'grid';
@@ -621,7 +629,7 @@ const library = (selected) => {
     source.state.kind === 'phone' && h('p', { class: 'synced only-phone', role: 'status' }, laptopStatus()),
     source.state.revoked && h('a', { class: 'banner', href: '#/appairer' }, `Relier de nouveau ${DEVICE.this}`),
     modelNotice(),
-    source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/appareils' }, icon('phone'), h('span', {}, 'Relier un appareil')),
+    source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/parametres' }, icon('phone'), h('span', {}, 'Relier un appareil')),
     unreadable > 0 && h('p', { class: 'banner' }, h('span', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`)),
     summary && h('button', { class: 'banner only-phone', type: 'button', onclick: () => showAdder() }, inProgress().length ? progress(0.6) : h('i', { class: 'dot' }), h('span', { class: 'grow' }, summary), icon('forward', 13)),
     isGrid ? entries.length > 0 && h('div', { class: 'tiles' }, entries.map((entry) => tile(entry, opened?.id))) : rows(),
@@ -630,7 +638,7 @@ const library = (selected) => {
   );
   const content = opened ? h('div', { class: 'split' }, list, card(opened, isGrid && closeCard())) : list;
   const hasEntries = source.state.entries.length > 0;
-  if (compact.matches) return panel('Bibliothèque', hasEntries && [viewSwitch(), filterMenu()], themeChips(), content);
+  if (compact.matches) return panel('Bibliothèque', [hasEntries && [viewSwitch(), filterMenu()], settingsLink()], themeChips(), content);
   const title = ui.theme ? VIEWS[ui.theme] : 'Bibliothèque';
   if (!hasEntries) return panel(title, null, content);
   return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), viewSwitch()), content);
@@ -1249,7 +1257,7 @@ const shareSheet = (id) => {
   );
 };
 
-/* Appareils reliés, sur le PC */
+/* Paramètres, sur le PC */
 
 let invitation = null;
 let inviteError = '';
@@ -1366,18 +1374,45 @@ const phoneRow = (name) => {
   return h('li', {}, icon('phone'), h('span', { class: 'grow' }, phoneName(name)), remove);
 };
 
-const phonesScreen = () =>
+const startupSetting = () => {
+  const isOn = source.state.setup.opens_with_session;
+  const change = async () => {
+    const wanted = toggle.getAttribute('aria-checked') !== 'true';
+    toggle.setAttribute('aria-checked', String(wanted));
+    try {
+      await source.openWithSession(wanted);
+    } catch (error) {
+      toggle.setAttribute('aria-checked', String(!wanted));
+      toast(`Réglage pas enregistré : ${error.message}`, { failed: true });
+    }
+  };
+  const toggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(isOn), 'aria-labelledby': 'startup', 'aria-describedby': 'startup-more', 'data-id': 'startup', onclick: change });
+  return h(
+    'section',
+    {},
+    h('h2', {}, 'Démarrage'),
+    h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('strong', { id: 'startup' }, 'Ouvrir Mnésie au démarrage du PC'), h('p', { class: 'muted', id: 'startup-more' }, "La fenêtre s'ouvre avec ta session.")), toggle),
+  );
+};
+
+const settingsScreen = () =>
   panel(
-    [compact.matches && h('a', { class: 'round', href: '#/bibliotheque', 'aria-label': 'Retour' }, icon('back')), 'Appareils'],
+    [compact.matches && h('a', { class: 'round', href: '#/bibliotheque', 'aria-label': 'Retour' }, icon('back')), 'Paramètres'],
     null,
     h(
       'div',
-      { class: 'scroll', 'data-scroll': 'phones' },
+      { class: 'scroll', 'data-scroll': 'settings' },
       h(
         'div',
-        { class: 'phones' },
-        source.state.setup && (invitation ? invited() : inviter()),
-        phones().length > 0 && h('section', {}, h('h2', {}, 'Déjà reliés'), h('ul', {}, phones().map(phoneRow))),
+        { class: 'settings' },
+        // Absent si la fenêtre n'est pas installée : l'app est alors ouverte dans un navigateur.
+        typeof source.state.setup?.opens_with_session === 'boolean' && startupSetting(),
+        h(
+          'div',
+          { class: 'phones' },
+          source.state.setup && (invitation ? invited() : inviter()),
+          phones().length > 0 && h('section', {}, h('h2', {}, 'Déjà reliés'), h('ul', {}, phones().map(phoneRow))),
+        ),
       ),
     ),
   );
@@ -1479,13 +1514,13 @@ const SCREENS = {
   reel: (id) => (compact.matches ? detail(id) : library(id)),
   recherche: finder,
   'recherche-rapide': aloneFinder,
-  appareils: phonesScreen,
+  parametres: settingsScreen,
   appairer: pairScreen,
   partage: shareSheet,
   'partage-lecture': () => empty('Lecture du fichier…', 'Mnésie le copie sur cet appareil.'),
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
-const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'appareils', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
+const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'parametres', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
 const scrolls = new Map();
 let shown = '';
 

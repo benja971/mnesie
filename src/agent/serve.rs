@@ -27,8 +27,8 @@ use tower_http::services::ServeFile;
 use super::descriptions::Descriptions;
 use super::sends::Started;
 use super::{
-    background, dropped_files, entries, key_images, pairing, print_json, removals, sends,
-    sha256_bytes, transcriptions,
+    autostart, background, dropped_files, entries, key_images, pairing, print_json, removals,
+    sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 use crate::relay;
@@ -295,6 +295,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .route("/api/drops", post(add_dropped_files))
         .route("/api/sends/{job_id}/{position}", delete(forget_send))
         .route("/api/setup", get(read_setup))
+        .route("/api/startup", put(change_startup))
         .route("/api/devices", post(invite))
         .route("/api/devices/{name}", delete(revoke))
         .with_state(download)
@@ -454,18 +455,29 @@ async fn forget_send(Path((job_id, position)): Path<(String, usize)>) -> ApiResu
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Ce que l'app prépare toute seule, et les appareils reliés.
+/// Ce que l'app prépare toute seule, les appareils reliés et les réglages de ce PC.
 async fn read_setup(State(download): State<Arc<Download>>, headers: HeaderMap) -> ApiResult {
     let content = blocking(move || {
         serde_json::to_vec(&json!({"setup": {
             "model": download.status()?,
             "relay": relay::current_url()?,
             "devices": relay::phones()?.into_iter().map(|phone| phone.name).collect::<Vec<_>>(),
+            "opens_with_session": autostart::opens_window()?,
         }}))
         .context("serializing the setup")
     })
     .await?;
     Ok(cached(&headers, "application/json", content))
+}
+
+#[derive(Deserialize)]
+struct Startup {
+    opens_with_session: bool,
+}
+
+async fn change_startup(Json(startup): Json<Startup>) -> ApiResult {
+    blocking(move || autostart::open_window(startup.opens_with_session)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn invite(Json(request): Json<pairing::Request>) -> ApiResult {
