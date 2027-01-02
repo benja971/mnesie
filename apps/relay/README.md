@@ -276,7 +276,7 @@ dans `~/.local/share/mnesie/relay/`, lisible par toi seul.
 ## Développement
 
 ```console
-cd relay
+cd apps/relay
 cargo test
-docker build -f Dockerfile -t mnesie-relay ..
+docker build -f Dockerfile -t mnesie-relay ../..
 ```

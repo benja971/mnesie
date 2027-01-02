@@ -8,7 +8,7 @@ mène, ports 80 et 443 ouverts. Un petit serveur suffit : le relais est limité 
 
    ```bash
    git clone --depth 1 https://github.com/benja971/mnesie.git
-   cd mnesie/relay/host
+   cd mnesie/apps/relay/host
    cp .env.example .env
    ```
 
@@ -36,6 +36,7 @@ L'APK et l'app web suivent l'adresse du QR code : ils n'ont rien d'autre à rég
 ## Ensuite
 
 - Mettre à jour : `docker compose pull && docker compose up -d`.
+  Ton clone date d'avant `apps/` ? Déplace d'abord ton `.env` de `relay/host/` vers `apps/relay/host/`.
 - Voir les Comptes : `docker compose exec relay mnesie-relay accounts`.
 - Fermer les inscriptions : `MNESIE_RELAY_SIGNUP: closed` dans `compose.yaml`, puis
   `docker compose up -d`. Les PC déjà inscrits continuent.

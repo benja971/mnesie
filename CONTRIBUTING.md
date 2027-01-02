@@ -82,8 +82,8 @@ pilote la vraie fenêtre et demande Nix : après `cargo build` à la racine,
 
 - **Relais** : `cd apps/relay && cargo test`. Voir [son README](apps/relay/README.md).
 - **Android** : un JDK 17 et le SDK Android. Voir [son README](apps/android/README.md).
-- **Site** : `cd site && npm ci && npm run dev`. L'essai est `npm run build && npm test`, et la mise en
-  ligne est dans [apps/site/host](apps/site/host/README.md).
+- **Site** : `cd apps/site && npm ci && npm run dev`. L'essai est `npm run build && npm test`, et la
+  mise en ligne est dans [apps/site/host](apps/site/host/README.md).
 - **AppImage** : `nix build .#appimage`, puis `packaging/appimage/test.sh result` l'essaie dans six
   distributions. Voir l'[ADR 0014](docs/adr/0014-appimage-from-the-nix-packages.md).
 
