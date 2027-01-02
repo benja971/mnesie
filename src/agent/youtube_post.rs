@@ -11,11 +11,13 @@ use url::Url;
 
 use super::error::{AgentErrorCode, coded_error};
 use super::publication::StagedCapture;
-use super::social_capture::{Images, acquire_images, acquisition_deadline, proof, success};
+use super::social_capture::{
+    Images, acquire_images, acquisition_deadline, enrich_video_extractions, proof, success,
+};
 use super::youtube_capture::{PLATFORM, PROVIDER, text_extraction, watch_url};
 use super::{
     AcquisitionResult, Job, Manifest, PreparedCapture, Provider, ProviderDependency,
-    RemoteProvenance, SourceIdentity, now_secs, read_job,
+    RemoteProvenance, SourceIdentity, has_missing_capability, now_secs, read_job,
 };
 use crate::web::BinaryAcquisition;
 
@@ -79,21 +81,25 @@ impl Post {
     fn read(html: &str, id: &str) -> Result<Self> {
         let data = page_data(html).ok_or_else(|| {
             coded_error(
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
                 "YouTube n'a pas donné la page de ce post. Si ça continue, mets Mnésie à jour.",
             )
         })?;
         let post = find(&data, &|name, value| {
             name == "backstagePostRenderer" && string(value, "/postId") == Some(id)
         })
-        .ok_or_else(|| {
-            coded_error(
-                AgentErrorCode::YoutubeVideoRefused,
-                "Ce post YouTube n'a pas pu être lu : il est réservé aux membres, supprimé ou d'une sorte que Mnésie ne connaît pas.",
-            )
-        })?;
+        .ok_or_else(unreadable)?;
         let attached = post.get("backstageAttachment");
-        Ok(Self {
+        let images = attached.into_iter().flat_map(images).collect::<Vec<_>>();
+        let attachment = attached.and_then(Attachment::read);
+        if let Some(attached) = attached.and_then(Value::as_object)
+            && attachment.is_none()
+            && images.is_empty()
+        {
+            let names = attached.keys().cloned().collect::<Vec<_>>().join(", ");
+            eprintln!("pièce jointe du post YouTube {id} ignorée : {names}");
+        }
+        let post = Self {
             id: id.to_string(),
             author: words(post.get("authorText")),
             handle: string(post, "/authorEndpoint/browseEndpoint/canonicalBaseUrl")
@@ -103,9 +109,13 @@ impl Post {
             published_at: string(&data, "/microformat/microformatDataRenderer/publishDate")
                 .and_then(compact_date),
             text: words(post.get("contentText")).unwrap_or_default(),
-            attachment: attached.and_then(Attachment::read),
-            images: attached.into_iter().flat_map(images).collect(),
-        })
+            attachment,
+            images,
+        };
+        if post.caption().is_empty() && post.images.is_empty() {
+            return Err(unreadable());
+        }
+        Ok(post)
     }
 
     /// Le texte du post, puis ce qui lui est joint, comme la légende d'une publication.
@@ -296,17 +306,26 @@ fn compact_date(date: &str) -> Option<String> {
     (day.len() == 8 && day.bytes().all(|digit| digit.is_ascii_digit())).then_some(day)
 }
 
+fn unreadable() -> anyhow::Error {
+    coded_error(
+        AgentErrorCode::YoutubeRefused,
+        "Ce post YouTube n'a rien de lisible sans compte : il est réservé aux membres, ou d'une sorte que Mnésie ne connaît pas. Garde plutôt une capture d'écran.",
+    )
+}
+
 fn page_refusal(error: &anyhow::Error) -> anyhow::Error {
     let detail = format!("{error:#}");
     if detail.contains("returned error: 404") {
         return coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "Ce post YouTube n'existe pas ou plus.",
         );
     }
     coded_error(
-        AgentErrorCode::YoutubeVideoNotReady,
-        format!("Le post n'a pas pu être lu sur YouTube. (ERROR: {detail})"),
+        AgentErrorCode::YoutubeNotReady,
+        format!(
+            "Le post n'a pas pu être lu sur YouTube. Si ça continue, mets Mnésie à jour. (ERROR: {detail})"
+        ),
     )
 }
 
@@ -402,7 +421,7 @@ fn publish(
         media,
         is_partial,
     } = images;
-    let manifest = Manifest {
+    let mut manifest = Manifest {
         format_version: 1,
         capture_id: capture.capture_id().to_string(),
         capture_version: 1,
@@ -437,6 +456,11 @@ fn publish(
         }),
         proof: metadata,
     };
+    // Sans vidéo, il reste à lire le texte écrit sur les images.
+    if enrich_video_extractions(job, staging, &mut manifest, &[])? {
+        return Ok(AcquisitionResult::Cancelled);
+    }
+    let is_partial = is_partial || has_missing_capability(&manifest);
     Ok(AcquisitionResult::Ready(PreparedCapture::new(
         manifest, is_partial,
     )))
@@ -447,7 +471,7 @@ fn publish(
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Post, page_refusal};
+    use super::{Post, compact_date, page_refusal};
     use crate::agent::error::{AgentErrorCode, CodedError};
     use crate::agent::youtube_capture::Target;
 
@@ -585,6 +609,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_attachment_or_date_leaves_the_rest_of_the_post() {
+        for attachment in [
+            json!({"newRenderer": {}}),
+            json!({"videoRenderer": {"title": {"simpleText": "Vidéo indisponible"}}}),
+            json!({"backstageImageRenderer": {"image": {}}}),
+        ] {
+            let post = post(&json!([{"text": "Ton avis ?"}]), &attachment);
+            assert_eq!(post.caption(), "Ton avis ?", "{attachment}");
+        }
+        for date in ["", "2027-01", "il y a 18 heures", "2027/01/01"] {
+            assert_eq!(compact_date(date), None, "{date}");
+        }
+    }
+
+    #[test]
     fn a_shortened_link_is_written_in_full() {
         let text = json!([
             {"text": "Attends... "},
@@ -608,19 +647,22 @@ mod tests {
     fn an_unreadable_post_says_if_trying_again_can_help() {
         let other = page(&json!({"postId": "UgkxAutreAutreAutreAutre"}));
         let error = Post::read(&other, ID).expect_err("un autre post");
-        assert_eq!(code(&error), Some(AgentErrorCode::YoutubeVideoRefused));
+        assert_eq!(code(&error), Some(AgentErrorCode::YoutubeRefused));
+        let attached = json!({"postId": ID, "backstageAttachment": {"newRenderer": {}}});
+        let error = Post::read(&page(&attached), ID).expect_err("un post vide");
+        assert_eq!(code(&error), Some(AgentErrorCode::YoutubeRefused));
         for html in ["<html></html>", "ytInitialData = {\"contents\":"] {
             let error = Post::read(html, ID).expect_err(html);
-            assert_eq!(code(&error), Some(AgentErrorCode::YoutubeVideoNotReady));
+            assert_eq!(code(&error), Some(AgentErrorCode::YoutubeNotReady));
         }
         for (detail, expected) in [
             (
                 "curl: (22) The requested URL returned error: 404",
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
             ),
             (
                 "curl: (22) The requested URL returned error: 429",
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
             ),
         ] {
             let refusal = page_refusal(&anyhow::anyhow!("{detail}"));

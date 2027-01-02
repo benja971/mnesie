@@ -8820,6 +8820,10 @@ fn a_youtube_post_shared_from_the_phone_comes_back_with_its_images() {
     let media = record["media"].as_array().expect("images");
     assert_eq!(media.len(), 1, "{media:#?}");
     assert_eq!(media[0]["mime"], "image/jpeg");
+    // Le texte écrit sur l'image se cherche aussi.
+    let capture_id = record["capture_id"].as_str().expect("Capture");
+    let capture = inspect_agent_capture(&env, capture_id);
+    assert!(!capture_text(&env, &capture, "media-0-ocr").is_empty());
     assert!(!of_type(&received, "thumbnail").is_empty());
     let acquired = fs::read_to_string(env.bin_dir.join("acquired")).expect("requêtes");
     assert_eq!(

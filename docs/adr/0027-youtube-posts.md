@@ -9,6 +9,7 @@ Une chaîne YouTube publie aussi des posts : un texte, avec des images, un sonda
 - **Une publication YouTube comme une vidéo** : son identité est `youtube` et l'identifiant du post, qu'aucune vidéo ne peut avoir.
 - **Les images entières** : la page donne des images recadrées en carré, qui coupent parfois leur titre. La Capture demande la même image entière, 1 600 pixels au plus.
 - **Ce qui est joint est écrit dans la légende** : les choix d'un sondage, les réponses d'un quiz avec la bonne, ou le titre et l'adresse d'une vidéo. La recherche les trouve ainsi sans rien changer ailleurs. La vidéo jointe n'est pas capturée : la garder est un autre Envoi.
+- **Le texte des images** : il est lu comme celui d'un carrousel Instagram.
 - **Les compteurs sont laissés** : ils changent à chaque lecture. YouTube ne donne pas les résultats d'un sondage sans compte.
 
 ## Considered Options
@@ -19,4 +20,4 @@ Une chaîne YouTube publie aussi des posts : un texte, avec des images, un sonda
 
 ## Consequences
 
-Un post réservé aux membres échoue avec sa raison. Un post qui en partage un autre échoue aussi : aucun exemple réel n'a pu être lu.
+Un post sans rien de lisible, comme un post réservé aux membres, échoue avec sa raison. Un post qui en partage un autre échoue aussi : aucun exemple réel n'a pu être lu.

@@ -31,8 +31,8 @@ pub enum AgentErrorCode {
     ProfilePrivate,
     ProfileUnavailable,
     /// Une nouvelle tentative échouerait de la même façon.
-    YoutubeVideoRefused,
-    YoutubeVideoNotReady,
+    YoutubeRefused,
+    YoutubeNotReady,
 }
 
 impl AgentErrorCode {
@@ -64,8 +64,8 @@ impl AgentErrorCode {
             Self::PageMoved => "web_page_moved",
             Self::ProfilePrivate => "instagram_profile_private",
             Self::ProfileUnavailable => "instagram_profile_unavailable",
-            Self::YoutubeVideoRefused => "youtube_video_refused",
-            Self::YoutubeVideoNotReady => "youtube_video_not_ready",
+            Self::YoutubeRefused => "youtube_video_refused",
+            Self::YoutubeNotReady => "youtube_video_not_ready",
         }
     }
 

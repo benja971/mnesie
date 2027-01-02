@@ -210,14 +210,14 @@ impl Video {
             Some("is_live" | "is_upcoming" | "post_live")
         ) {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
                 "Ce direct n'est pas encore disponible en entier. Repartage-le une fois terminé.",
             ));
         }
         let secs = self.duration.unwrap_or_default();
         if secs > MAX_SECS {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
                 "Cette vidéo dure plus de 3 heures : elle est trop longue pour Mnésie.",
             ));
         }
@@ -311,17 +311,17 @@ fn refusal(detail: &str) -> anyhow::Error {
         .trim();
     if says(&["not a bot", "HTTP Error 429"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             "YouTube refuse de répondre pour l'instant, sans doute après trop de demandes.",
         )
     } else if says(&["confirm your age", "members-only", "Join this channel"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "YouTube réserve cette vidéo aux personnes connectées.",
         )
     } else if says(&["live event will begin", "Premieres in"]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             "Cette vidéo n'a pas encore commencé. Repartage-la une fois terminée.",
         )
     } else if says(&[
@@ -332,12 +332,12 @@ fn refusal(detail: &str) -> anyhow::Error {
         "has been removed",
     ]) {
         coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "Cette vidéo est privée, supprimée ou bloquée dans ton pays.",
         )
     } else {
         coded_error(
-            AgentErrorCode::YoutubeVideoNotReady,
+            AgentErrorCode::YoutubeNotReady,
             format!(
                 "La vidéo n'a pas pu être lue sur YouTube. Si ça continue, mets Mnésie à jour. ({last})"
             ),
@@ -426,7 +426,7 @@ impl Download<'_> {
         succeeded(&output.context("no YouTube format to try")?)?;
         if !path.is_file() {
             return Err(coded_error(
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
                 "Cette vidéo est trop lourde pour Mnésie.",
             ));
         }
@@ -519,7 +519,7 @@ fn acquire_video(
     });
     if speech.is_none() && video.duration.unwrap_or_default() > MAX_SILENT_SECS {
         return Err(coded_error(
-            AgentErrorCode::YoutubeVideoRefused,
+            AgentErrorCode::YoutubeRefused,
             "Cette vidéo n'a pas de sous-titres et dure plus de 40 minutes : elle est trop longue à transcrire.",
         ));
     }
@@ -808,20 +808,20 @@ mod tests {
                 .map(|error| error.code)
         };
         for (detail, expected) in [
-            ("ERROR: Private video", AgentErrorCode::YoutubeVideoRefused),
+            ("ERROR: Private video", AgentErrorCode::YoutubeRefused),
             (
                 "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable",
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
             ),
             (
                 "ERROR: Sign in to confirm your age",
-                AgentErrorCode::YoutubeVideoRefused,
+                AgentErrorCode::YoutubeRefused,
             ),
             (
                 "ERROR: Sign in to confirm you're not a bot",
-                AgentErrorCode::YoutubeVideoNotReady,
+                AgentErrorCode::YoutubeNotReady,
             ),
-            ("ERROR: timed out", AgentErrorCode::YoutubeVideoNotReady),
+            ("ERROR: timed out", AgentErrorCode::YoutubeNotReady),
         ] {
             assert_eq!(code(detail), Some(expected), "{detail}");
         }
