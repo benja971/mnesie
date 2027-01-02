@@ -64,7 +64,7 @@ after(() => {
 
 test('la recherche classe et explique comme `mnesie knowledge search`', async () => {
   const known = ['courbe violette', 'tableau de bord', 'Dashboards', 'ÉCRANS vides', 'premiers clients', 'de la', 'crêpes', 'crepe', "design avec l'IA", 'zzz', 'liste sombre avec des filets', 'studio nord', 'zanzibar', 'espacements', 'écart tuiles 12px', 'œil commencer', 'violette zzz yyy xxx www', 'violette courbe zzz yyy xxx',
-    "j'avais gardé un truc avec une courbe violette parce que c'était trop beau", 'exemples de tableau de bord avec une courbe violette', 'crêpes du tableau de bord du tableau de bord', "euh le tableau de bord là que j'ai vu, avec l'AI", `violette courbe ${[...STOP_WORDS].join(' ')}`];
+    "j'avais gardé un truc avec une courbe violette parce que c'était trop beau", 'écran vide', 'tableaux de bords', 'courbes violettes', 'exemples de tableau de bord avec une courbe violette', 'crêpes du tableau de bord du tableau de bord', "euh le tableau de bord là que j'ai vu, avec l'AI", `violette courbe ${[...STOP_WORDS].join(' ')}`];
   const queries = [...known, ...Array.from({ length: 80 }, (_, rank) => [...Array.from({ length: 1 + Math.floor(draw() * 5) }, pick), ...(rank % 4 ? [] : ['zzz', 'yyy', 'xxx'])].join(' '))];
   const answers = new Map();
   const waiting = queries.values();
@@ -139,7 +139,7 @@ test('deux mots qui se suivent comptent, même au milieu d\'une requête plus lo
   const together = card('Une bibliothèque', 'Elle dessine des graphiques animés pour le web');
   const apart = card('Une autre', 'Des graphiques pour le web, des boutons animés, des menus animés');
   const cards = buildIndex([apart, together, ...['Tarifs', 'Polices', 'Couleurs'].map((title) => card(title, 'Une page'))]);
-  for (const query of ['graphiques animés', 'exemples de graphiques animés', 'un site avec des graphiques animés']) {
+  for (const query of ['graphiques animés', 'exemple de graphique animé', 'exemples de graphiques animés', 'un site avec des graphiques animés']) {
     const [first] = search(cards, query);
     assert.equal(first.entry, together, query);
     assert.ok(first.why.phrase.found);

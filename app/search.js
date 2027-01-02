@@ -4,6 +4,7 @@
 import { englishStemmer, frenchStemmer } from './vendor/snowball.js';
 
 const PHRASE_BOOST = 2;
+const CLOSE_PHRASE_BOOST = 1;
 const EXACT_BOOST = 2;
 const TERMS_BOOST = 0.5;
 const PEOPLE_BOOST = 0.5;
@@ -33,10 +34,11 @@ export const STOP_WORDS = new Set(
     'plutot presque some souvent tellement there too toujours tous tout toute toutes tres trop very',
     'voici voila vraiment',
     // Être, avoir et auxiliaires.
-    'am are avaient avais avait avez avoir avons be been being can could did do does es est etaient',
-    'etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut get had',
-    'has have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit',
-    'sommes sont suis va vais veut veux vont was were will would',
+    'aie aient ait am are auraient aurais aurait avaient avais avait avez avoir avons be been being',
+    'can could did do does es est etaient etais etait etant etes etiez etions etre faire fais faisais',
+    'faisait fait fallait fasse faut fera ferait get had has have having ont peut peuvent peux',
+    'pouvais pouvait puisse sera serais serait seront should soient sois soit sommes sont suis va',
+    'vais veut veux vont was were will would',
     // Hésitations et mots vagues.
     'bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs',
     // Forme de la demande, qui n'est pas son sujet.
@@ -88,6 +90,13 @@ const FIELDS = {
   detailEnglish: { form: 'english', boost: DETAIL_BOOST },
 };
 
+// Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
+const PHRASE_FIELDS = {
+  text: { form: 'exact', boost: PHRASE_BOOST },
+  textFrench: { form: 'french', boost: CLOSE_PHRASE_BOOST },
+  textEnglish: { form: 'english', boost: CLOSE_PHRASE_BOOST },
+};
+
 // Un mot du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
 const TITLE_FIELDS = {
   titleFrench: { form: 'french', boost: 1 },
@@ -105,7 +114,7 @@ const queryWords = (query) => {
 
 // Deux mots utiles qui se suivent, avec les mots sans sujet qui les séparent : « tableau de bord ».
 const queryPairs = (query, words) => {
-  const tokens = rawTokens(query).map(fold);
+  const tokens = rawTokens(query).map(word);
   return words.slice(1).map(({ position }, rank) => tokens.slice(words[rank].position, position + 1));
 };
 
@@ -220,12 +229,16 @@ const bestPoints = (index, document, wanted, fields) => {
   return best;
 };
 
-const phrasePoints = (index, { fields: { text } }, phrase) => {
-  const frequency = phraseFrequency(text, phrase);
-  if (!frequency) return 0;
-  const weight = phrase.reduce((sum, token) => sum + idf(index, 'text', token), 0);
-  return PHRASE_BOOST * bm25(index, 'text', text.stored, frequency, weight);
-};
+const phrasePoints = (index, { fields }, pair) =>
+  Math.max(
+    ...Object.entries(PHRASE_FIELDS).map(([name, { form, boost }]) => {
+      const phrase = pair.map((token) => token[form]);
+      const frequency = phraseFrequency(fields[name], phrase);
+      if (!frequency) return 0;
+      const weight = phrase.reduce((sum, token) => sum + idf(index, name, token), 0);
+      return boost * bm25(index, name, fields[name].stored, frequency, weight);
+    }),
+  );
 
 // Les points de chaque mot classent la fiche, puis expliquent sa place.
 const rank = (index, document, words, pairs) => {

@@ -82,6 +82,8 @@ const SEARCH_INDEX_VERSION: u8 = 4;
 const KNOWLEDGE_INDEX_VERSION: u8 = 5;
 const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
+/// Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
+const KNOWLEDGE_CLOSE_PHRASE_BOOST: f32 = 1.0;
 const KNOWLEDGE_EXACT_BOOST: f32 = 2.0;
 const KNOWLEDGE_TERMS_BOOST: f32 = 0.5;
 /// Le nom d'un compte retrouve ses posts, sans passer devant leur sujet.
@@ -111,10 +113,11 @@ const KNOWLEDGE_STOP_WORDS: &[&str] = &[
     "plutot presque some souvent tellement there too toujours tous tout toute toutes tres trop very",
     "voici voila vraiment",
     // Être, avoir et auxiliaires.
-    "am are avaient avais avait avez avoir avons be been being can could did do does es est etaient",
-    "etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut get had",
-    "has have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit",
-    "sommes sont suis va vais veut veux vont was were will would",
+    "aie aient ait am are auraient aurais aurait avaient avais avait avez avoir avons be been being",
+    "can could did do does es est etaient etais etait etant etes etiez etions etre faire fais faisais",
+    "faisait fait fallait fasse faut fera ferait get had has have having ont peut peuvent peux",
+    "pouvais pouvait puisse sera serais serait seront should soient sois soit sommes sont suis va",
+    "vais veut veux vont was were will would",
     // Hésitations et mots vagues.
     "bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs",
     // Forme de la demande, qui n'est pas son sujet.
@@ -888,6 +891,7 @@ struct KnowledgeFields {
 
 /// Un mot de Requête : sa forme exacte et ses racines, comparées chacune au
 /// champ indexé de la même façon.
+#[derive(Clone)]
 struct KnowledgeWord {
     typed: String,
     exact: String,
@@ -4922,16 +4926,33 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Boole
 }
 
 /// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
-fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> BoostQuery {
-    BoostQuery::new(
-        Box::new(PhraseQuery::new(
-            tokens
-                .iter()
-                .map(|token| Term::from_field_text(fields.text, token))
-                .collect(),
-        )),
-        KNOWLEDGE_PHRASE_BOOST,
-    )
+fn knowledge_phrase_query(fields: &KnowledgeFields, pair: &[KnowledgeWord]) -> DisjunctionMaxQuery {
+    let phrase = |field: Field,
+                  form: fn(&KnowledgeWord) -> &str,
+                  boost: f32|
+     -> Box<dyn tantivy::query::Query> {
+        Box::new(BoostQuery::new(
+            Box::new(PhraseQuery::new(
+                pair.iter()
+                    .map(|word| Term::from_field_text(field, form(word)))
+                    .collect(),
+            )),
+            boost,
+        ))
+    };
+    DisjunctionMaxQuery::new(vec![
+        phrase(fields.text, |word| &word.exact, KNOWLEDGE_PHRASE_BOOST),
+        phrase(
+            fields.text_french,
+            |word| &word.french,
+            KNOWLEDGE_CLOSE_PHRASE_BOOST,
+        ),
+        phrase(
+            fields.text_english,
+            |word| &word.english,
+            KNOWLEDGE_CLOSE_PHRASE_BOOST,
+        ),
+    ])
 }
 
 fn is_stop_word(token: &str) -> bool {
@@ -4946,38 +4967,34 @@ fn is_stop_word(token: &str) -> bool {
 fn knowledge_words(
     query: &str,
     stemmer: &KnowledgeStemmer,
-) -> (Vec<KnowledgeWord>, Vec<Vec<String>>) {
+) -> (Vec<KnowledgeWord>, Vec<Vec<KnowledgeWord>>) {
     let all = knowledge_raw_tokens(query)
         .into_iter()
         .map(|token| stemmer.word(token))
         .collect::<Vec<_>>();
-    let exact = all
-        .iter()
-        .map(|word| word.exact.clone())
-        .collect::<Vec<_>>();
     let is_have = |position: usize| {
-        exact.get(position).is_some_and(|token| token == "ai")
+        all.get(position).is_some_and(|word| word.exact == "ai")
             && position
                 .checked_sub(1)
-                .and_then(|before| exact.get(before))
-                .is_some_and(|token| KNOWLEDGE_BEFORE_HAVE.contains(&token.as_str()))
+                .and_then(|before| all.get(before))
+                .is_some_and(|word| KNOWLEDGE_BEFORE_HAVE.contains(&word.exact.as_str()))
     };
-    let is_only_stop_words = exact
+    let mut useful = all
         .iter()
         .enumerate()
-        .all(|(position, token)| is_stop_word(token) || is_have(position));
-    let (positions, words): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .enumerate()
-        .filter(|(position, word)| {
-            is_only_stop_words || !(is_stop_word(&word.exact) || is_have(*position))
+        .filter(|(position, word)| !is_stop_word(&word.exact) && !is_have(*position))
+        .collect::<Vec<_>>();
+    if useful.is_empty() {
+        useful = all.iter().enumerate().collect();
+    }
+    let pairs = useful
+        .iter()
+        .zip(useful.iter().skip(1))
+        .filter_map(|((first, _), (second, _))| {
+            all.get(*first..=*second).map(<[KnowledgeWord]>::to_vec)
         })
-        .unzip();
-    let pairs = positions
-        .iter()
-        .zip(positions.iter().skip(1))
-        .filter_map(|(first, second)| exact.get(*first..=*second).map(<[String]>::to_vec))
         .collect();
+    let words = useful.into_iter().map(|(_, word)| word.clone()).collect();
     (words, pairs)
 }
 
