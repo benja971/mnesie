@@ -10,5 +10,5 @@ Mnésie est tenue par une seule personne, sans délai garanti. Seule la dernièr
 correctifs.
 
 Sont surtout concernés : le chiffrement entre le PC et les appareils, les Comptes du relais, l'API
-locale du PC, et l'ouverture des pages web capturées. Ce que le relais peut voir est décrit dans
-[son README](../apps/relay/README.md).
+locale du PC, et l'ouverture des pages web capturées. Lis d'abord
+[qui voit quoi, et ce qui n'est pas protégé](../docs/guide/securite.md).
