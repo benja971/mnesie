@@ -1365,6 +1365,72 @@ test('le PC : la note d’un agent est signée, se supprime et se remet', async 
   assert.deepEqual(page.problems, []);
 });
 
+test('ce qu’un assistant a ajouté se trie, dans la bibliothèque et la recherche', async (t) => {
+  mkdirSync(join(home, 'adders'));
+  writeLibrary(join(home, 'adders'), images, REELS.slice(0, 3));
+  const child = await serve('adders', PORT + 21);
+  t.after(() => child.kill());
+  const origin = `http://localhost:${PORT + 21}`;
+  const open = async (options) => {
+    const context = await browser.newContext(options);
+    context.setDefaultTimeout(10_000);
+    t.after(() => context.close());
+    const page = await openPage(context, origin);
+    await page.locator('.row').first().waitFor();
+    return page;
+  };
+  const rows = (page, count) => page.waitForFunction((wanted) => document.querySelectorAll('.shell:not(.leaving) .row').length === wanted, count);
+
+  const page = await open({ viewport: { width: 1280, height: 800 } });
+  assert.equal(await page.locator('.adders').count(), 0, 'rien à trier sans assistant');
+  const title = 'Listes denses dans Kodo';
+  await callTool('adders', 'save_note', { title, text: 'Deux niveaux de gris dans la liste.', theme: 'Liste' });
+  await page.reload();
+  await rows(page, 4);
+
+  await page.locator('.adders summary').click();
+  await page.locator('.adders').getByRole('button', { name: 'Un assistant' }).click();
+  await rows(page, 1);
+  await page.locator('.row', { hasText: title }).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.locator('.over .option', { hasText: title }).waitFor();
+  await page.keyboard.type('liste');
+  await page.locator('.over .option mark').first().waitFor();
+  assert.equal(await page.locator('.over .option').count(), 1);
+  await shot(page, 'adders-search');
+  // Au clavier aussi.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await page.locator('.over .option').nth(1).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'seek');
+  await page.keyboard.press('Escape');
+  await rows(page, 4);
+
+  // Les filtres s'ajoutent.
+  await page.locator('.adders summary').click();
+  await page.locator('.adders').getByRole('button', { name: 'Moi' }).click();
+  await rows(page, 3);
+  await page.locator('.side').getByRole('button', { name: 'Listes et tableaux' }).click();
+  await rows(page, 1);
+  await shot(page, 'adders-pc');
+  await page.locator('.side').getByRole('link', { name: 'Bibliothèque' }).click();
+  await rows(page, 4);
+  assert.deepEqual(page.problems, []);
+
+  const phone = await open(devices['Pixel 7']);
+  await phone.locator('.menu summary').tap();
+  await shot(phone, 'adders-phone-menu');
+  await phone.locator('.menu').getByRole('button', { name: 'Un assistant' }).tap();
+  await rows(phone, 1);
+  await phone.locator('.dock .find').tap();
+  await phone.locator('.result', { hasText: title }).waitFor();
+  assert.equal(await phone.locator('.result').count(), 1);
+  await shot(phone, 'adders-phone-search');
+  await phone.getByRole('button', { name: 'Retirer le filtre' }).tap();
+  await phone.locator('.result').nth(3).waitFor();
+  assert.deepEqual(phone.problems, []);
+});
+
 test('le téléphone : un profil garde ses couvertures hors ligne', async (t) => {
   const { child, origin, entries, profile } = await serveProfile('profile-phone', PORT + 6);
   t.after(() => child.kill());
