@@ -618,6 +618,9 @@ const viewSwitch = () => {
   return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: 'Liste ou grille', onclick: () => showView(other) }, icon(other));
 };
 
+// Dans l'en-tête plutôt que dans la fiche, pour que le titre garde sa largeur de la vue en liste.
+const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', title: 'Fermer la fiche (Échap)', onclick: (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('fold'));
+
 // Une fenêtre étroite du PC n'a pas la colonne de gauche.
 const settingsLink = () => h('a', { class: 'round', href: '#/parametres', 'aria-label': 'Paramètres' }, icon('settings'));
 
@@ -644,12 +647,12 @@ const library = (selected) => {
     !source.state.entries.length && emptyLibrary(),
     source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ce filtre.'),
   );
-  const content = opened ? h('div', { class: 'split' }, list, card(opened, isGrid && closeCard())) : list;
+  const content = opened ? h('div', { class: 'split' }, list, card(opened)) : list;
   const hasEntries = source.state.entries.length > 0;
   if (compact.matches) return panel('Bibliothèque', [hasEntries && [viewSwitch(), filterMenu()], settingsLink()], themeChips(), content);
   const title = ui.theme ? VIEWS[ui.theme] : 'Bibliothèque';
   if (!hasEntries) return panel(title, null, content);
-  return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), viewSwitch()), content);
+  return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), opened && isGrid && closeCard(), viewSwitch()), content);
 };
 
 /* Fiche */
@@ -862,9 +865,7 @@ const byline = (entry) => {
   return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`, addedBy(entry) && ` · ${addedBy(entry)}`);
 };
 
-const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', onclick: (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('cross', 13));
-
-const card = (entry, close = null) => {
+const card = (entry) => {
   const link = webLink(entry.url);
   const names = headings(entry);
   const doing = h('div', { class: 'doing only-pc' }, mainButton(), moreButton());
@@ -873,7 +874,6 @@ const card = (entry, close = null) => {
   return h(
     'article',
     { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
-    close,
     h(
       'div',
       { class: 'lead' },
@@ -1902,7 +1902,7 @@ const follow = (entry, { keep = false } = {}) => {
   next.setAttribute('aria-current', 'true');
   if (before?.matches('.row')) glide(before.parentElement, next.parentElement);
   closePack();
-  document.querySelector('.split > .card').replaceWith(card(entry, next.matches('.tile') && closeCard()));
+  document.querySelector('.split > .card').replaceWith(card(entry));
 };
 
 const move = (key) => {
@@ -1944,7 +1944,7 @@ const escape = () => {
     document.querySelector('.item > [aria-current]')?.focus({ preventScroll: true });
   } else if (ui.picked.size) clearPicks();
   else if (route().name === 'recherche') location.hash = '#/bibliotheque';
-  else if (document.querySelector('.card > .shut')) goBack('#/bibliotheque');
+  else if (document.querySelector('.head > .shut')) goBack('#/bibliotheque');
 };
 
 // Dans la fenêtre du PC, l'en-tête sert de barre de titre.
