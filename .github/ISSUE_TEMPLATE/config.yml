@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Une faille de sécurité
+    url: https://github.com/benja971/mnesie/security/advisories/new
+    about: En privé, jamais dans une issue.
