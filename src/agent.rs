@@ -2975,7 +2975,7 @@ fn ocr_image(
                 error,
             ))
         })?;
-    let mut command = Command::new("tesseract");
+    let mut command = tesseract();
     command.args([target.image_path, Path::new("stdout"), Path::new("tsv")]);
     let output = budget
         .output(&mut command)
@@ -3014,6 +3014,14 @@ fn ocr_image(
     .map_err(|error| Box::new(ocr_extraction_failure(provider.clone(), error)))?;
     extraction.proof_artifact_id = target.proof_artifact_id.to_string();
     Ok((extraction, provider))
+}
+
+/// Un seul cœur par lecture : deux `tesseract` qui se disputent les mêmes mettent des
+/// minutes au lieu d'une seconde, et deux Captures lisent souvent en même temps.
+fn tesseract() -> Command {
+    let mut command = Command::new("tesseract");
+    command.env("OMP_THREAD_LIMIT", "1");
+    command
 }
 
 /// Lit le texte des images fixes, puis celui des Frames choisies : lire toutes les
@@ -3849,7 +3857,7 @@ fn capture_frame_ocr(
     budget: &ResourceBudget<'_>,
 ) -> bool {
     let result = (|| -> Result<()> {
-        let mut command = Command::new("tesseract");
+        let mut command = tesseract();
         command.args([
             staging.join(&frame.path).as_path(),
             Path::new("stdout"),

@@ -53,8 +53,8 @@ fn write_executable(dir: &Path, name: &str, script: &str) {
 /// conservation d'artefacts (`-an`/`-vn`/copie, écrit un octet au dernier
 /// argument - `wait_for_file` exige une taille non nulle, comme le ferait un
 /// vrai `ffmpeg`), extraction de Frames (reconnue à la présence de `-map`,
-/// écrit une seule Frame et une ligne `showinfo` par passe, pour les deux
-/// passes intervalle/scène), et filtre couleur unie (reconnu à
+/// écrit une seule Frame et une ligne `showinfo`), comparaison des images (reconnue à
+/// `scdet`, aucun changement), et filtre couleur unie (reconnu à
 /// `signalstats`, annonce toujours un large écart de luminance : aucune
 /// Frame de ces tests n'est censée être filtrée).
 const FAKE_FFMPEG: &str = r#"#!/bin/sh
@@ -62,6 +62,7 @@ set -eu
 last=""
 has_map=0
 has_signalstats=0
+has_scdet=0
 for arg in "$@"; do
   last="$arg"
   if [ "$arg" = "-map" ]; then
@@ -69,11 +70,14 @@ for arg in "$@"; do
   fi
   case "$arg" in
     *signalstats*) has_signalstats=1 ;;
+    *scdet*) has_scdet=1 ;;
   esac
 done
 if [ "$has_signalstats" = "1" ]; then
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMIN=0" >&2
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
+elif [ "$has_scdet" = "1" ]; then
+  exit 0
 elif [ "$has_map" = "1" ]; then
   dir="${last%/*}"
   printf 'x' > "$dir/frame-000001.jpg"
@@ -111,7 +115,9 @@ set -eu
 printf 'Premiere page\nDeuxieme page\n' > "$3"
 "#;
 
+/// Échoue à plusieurs cœurs : deux lectures ensemble se bloquent alors l'une l'autre.
 const FAKE_TESSERACT: &str = r"#!/bin/sh
+[ $OMP_THREAD_LIMIT = 1 ] || exit 1
 printf 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
 printf '5\t1\t1\t1\t1\t1\t12\t24\t36\t48\t95\tBonjour\n'
 ";

@@ -1,8 +1,8 @@
 //! Extraction des Frames illustrant une Source vidéo, via `ffmpeg`/`ffprobe` :
-//! une passe à intervalle régulier depuis la première image, une passe par
-//! détection de changement de scène, fusionnées avec anti-doublon (une Frame de
-//! changement de scène trop proche d'une Frame déjà gardée est ignorée), puis
-//! filtrées pour retirer les Frames de couleur quasi unie (écrans de fondu).
+//! chaque écran juste avant qu'il change, et une passe à intervalle régulier depuis la
+//! première image pour ce qui bouge sans cesse ou dure, fusionnées avec anti-doublon (une
+//! Frame régulière qui répète un écran gardé est ignorée), puis filtrées pour retirer les
+//! Frames de couleur quasi unie (écrans de fondu).
 //! Une vidéo garde toujours au moins une Frame. Ne produit
 //! aucune Frame si la Source ne contient pas de flux vidéo (Source audio).
 
@@ -20,6 +20,8 @@ use crate::resource::ResourceBudget;
 
 mod screens;
 
+use screens::Screens;
+
 /// Frames visées à intervalle régulier : ce qu'un Provider distant lit au plus.
 const TARGET_INTERVAL_FRAMES: f64 = 16.0;
 const MIN_INTERVAL_SECS: f64 = 2.0;
@@ -30,11 +32,10 @@ pub struct FrameExtractionParams {
     /// Intervalle maximal (en secondes) entre deux Frames extraites à fréquence
     /// fixe : une vidéo courte est lue de plus près.
     pub interval_secs: u32,
-    /// Seuil de détection ffmpeg (`0.0`-`1.0`) déclenchant l'extraction d'une
-    /// Frame supplémentaire à un changement de scène.
+    /// Seuil de détection ffmpeg (`0.0`-`1.0`) à partir duquel l'écran a changé.
     pub scene_threshold: f64,
-    /// Fenêtre (en secondes) en-deçà de laquelle une Frame de changement de
-    /// scène trop proche d'une Frame déjà gardée est ignorée.
+    /// Fenêtre (en secondes) en-deçà de laquelle une Frame régulière qui montre le même
+    /// écran qu'une Frame déjà gardée est ignorée.
     pub dedup_window_secs: u32,
     pub reading: ScreenReading,
 }
@@ -227,19 +228,19 @@ fn extract_frames_with_budget(
     )
     .context("failed to extract fixed-interval Frames")?;
 
-    let scene_filter = format!("select='gt(scene,{})',showinfo", params.scene_threshold);
-    let scene_frames = run_extraction_pass(
+    let screens = screens::every_screen(
         input,
-        &tmp_dir.join("frames-scene"),
-        &scene_filter,
+        tmp_dir,
+        duration,
+        params.scene_threshold,
         path_env,
         budget,
     )
-    .context("failed to extract scene-change Frames")?;
+    .context("failed to extract the Frame of each screen")?;
 
     merge_and_write(
         &interval_frames,
-        &scene_frames,
+        &screens,
         frames_dir,
         params.dedup_window_secs,
         path_env,
@@ -393,13 +394,14 @@ fn parse_showinfo_timestamps(stderr: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Fusionne les deux passes : toutes les Frames à intervalle fixe sont
-/// gardées ; une Frame de changement de scène n'est gardée que si elle est à
-/// plus de `dedup_window_secs` secondes de toute Frame déjà gardée. Les
-/// survivantes sont ensuite filtrées pour retirer celles de couleur quasi unie
-/// (cf. [`is_near_uniform_color`]) ; si toutes le sont, celle du milieu reste.
-/// Elles sont écrites dans `frames_dir` (créé au passage, seulement s'il en
-/// reste au moins une), triées par timestamp croissant, nommées `frame-<N>-<timestamp>s.jpg`.
+/// Fusionne les deux passes : chaque écran est gardé, même bref. Une Frame à intervalle
+/// fixe ne l'est que si elle montre autre chose : elle répète un écran gardé à moins de
+/// `dedup_window_secs` secondes quand rien n'a bougé entre les deux. Les survivantes sont
+/// ensuite filtrées pour retirer celles de couleur quasi unie (cf.
+/// [`is_near_uniform_color`]) ; si toutes le sont, celle du milieu reste. Au-delà de
+/// [`screens::MAX_KEPT`], des instants réguliers restent. Elles sont écrites dans
+/// `frames_dir` (créé au passage, seulement s'il en reste au moins une), triées par
+/// timestamp croissant, nommées `frame-<N>-<timestamp>s.jpg`.
 ///
 /// Ne filtre PAS les Frames adjacentes quasi identiques (deux Frames
 /// consécutives montrant un contenu très proche visuellement) : trois
@@ -418,7 +420,7 @@ fn parse_showinfo_timestamps(stderr: &str) -> Vec<f64> {
 /// pixel/structurelle via `ffmpeg` en sous-process, sans decoder d'image dédié.
 fn merge_and_write(
     interval: &[ExtractedFrame],
-    scene: &[ExtractedFrame],
+    screens: &Screens,
     frames_dir: &Path,
     dedup_window_secs: u32,
     path_env: &OsStr,
@@ -426,15 +428,13 @@ fn merge_and_write(
 ) -> Result<usize> {
     let dedup_window = f64::from(dedup_window_secs);
 
-    let mut kept: Vec<&ExtractedFrame> = interval.iter().collect();
-    for candidate in scene {
-        let too_close = kept.iter().any(|kept_frame| {
-            (kept_frame.timestamp_secs - candidate.timestamp_secs).abs() < dedup_window
-        });
-        if !too_close {
-            kept.push(candidate);
-        }
-    }
+    let mut kept: Vec<&ExtractedFrame> = screens.frames.iter().collect();
+    kept.extend(interval.iter().filter(|regular| {
+        !screens.frames.iter().any(|screen| {
+            (screen.timestamp_secs - regular.timestamp_secs).abs() < dedup_window
+                && !screens.moved_between(screen.timestamp_secs, regular.timestamp_secs)
+        })
+    }));
     kept.sort_by(|left, right| left.timestamp_secs.total_cmp(&right.timestamp_secs));
 
     let mut retained = Vec::with_capacity(kept.len());
@@ -446,6 +446,18 @@ fn merge_and_write(
     }
     if retained.is_empty() {
         retained.extend(kept.get(kept.len() / 2));
+    }
+    if retained.len() > screens::MAX_KEPT {
+        let times = retained
+            .iter()
+            .map(|frame| frame.timestamp_secs)
+            .collect::<Vec<_>>();
+        let mut chosen = spread(&times, screens::MAX_KEPT);
+        chosen.sort_unstable();
+        retained = chosen
+            .into_iter()
+            .filter_map(|position| retained.get(position).copied())
+            .collect();
     }
 
     write_frames(&retained, frames_dir, budget)
@@ -626,7 +638,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ExtractedFrame, FrameExtractionParams, MAX_READ_IMAGES, ScreenReading,
+        ExtractedFrame, FrameExtractionParams, MAX_READ_IMAGES, ScreenReading, Screens,
         extract_frames_with_path, interval_secs, is_near_uniform_color, media_id, merge_and_write,
         parse_showinfo_timestamps, parse_signalstat, sampled,
     };
@@ -666,47 +678,36 @@ mod tests {
         }
     }
 
-    // Fausse `ffmpeg` distinguant la passe intervalle fixe (filtre `prev_selected_t`) de
-    // la passe changement de scène (filtre `gt(scene`) en inspectant ses
-    // propres arguments, pour simuler un mix réaliste : la passe intervalle
-    // produit des Frames à 0.0s et 10.0s, la passe scène une Frame à 4.0s
-    // (à plus de 3s de toute Frame intervalle : doit survivre à la
-    // déduplication) et une Frame à 9.0s (à moins de 3s de 10.0s : doit être
-    // rejetée). Répond aussi à l'appel `signalstats` (filtre couleur unie) en
-    // annonçant toujours une Frame de contenu normal (large écart de
-    // luminance) : ce fake sert à tester la fusion/déduplication, pas le
-    // filtre couleur unie, qui a ses propres tests dédiés plus bas.
+    // Fausse `ffmpeg` : la passe régulière produit des Frames à 0.0s et 10.0s, l'image
+    // change à 4.0s et à 9.0s (filtre `scdet`, journal écrit dans le dossier courant), et
+    // chaque écran demandé avec `-ss` est écrit. Toute Frame a un contenu normal.
     const FAKE_FFMPEG_MIXED_PASSES: &str = r#"#!/bin/sh
 set -eu
-is_scene=0
-is_uniform_check=0
-for arg in "$@"; do
-  case "$arg" in
-    *"gt(scene"*) is_scene=1 ;;
-    *signalstats*) is_uniform_check=1 ;;
-  esac
-done
-if [ "$is_uniform_check" = "1" ]; then
-  echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMIN=0" >&2
-  echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
-  exit 0
-fi
 last=""
 for arg in "$@"; do
   last="$arg"
 done
-dir="${last%/*}"
-if [ "$is_scene" = "1" ]; then
-  printf '' > "$dir/frame-000001.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:0 pts_time:4.000" >&2
-  printf '' > "$dir/frame-000002.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:1 pts_time:9.000" >&2
-else
-  printf '' > "$dir/frame-000001.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
-  printf '' > "$dir/frame-000002.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:1 pts_time:10.000" >&2
-fi
+case "$*" in
+  *signalstats*)
+    echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMIN=0" >&2
+    echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
+    ;;
+  *scdet*)
+    for time in 4.0 9.0; do
+      echo "frame:0 pts:0 pts_time:$time"
+      echo "lavfi.scene_score=0.5"
+      echo "lavfi.scd.mafd=50.0"
+    done > changes.txt
+    ;;
+  *-ss*) printf '' > "$last" ;;
+  *)
+    dir="${last%/*}"
+    printf '' > "$dir/frame-000001.jpg"
+    echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
+    printf '' > "$dir/frame-000002.jpg"
+    echo "[Parsed_showinfo @ 0x0] n:1 pts_time:10.000" >&2
+    ;;
+esac
 "#;
 
     // Fausse `ffmpeg` pour les tests dédiés au filtre couleur unie : répond à
@@ -731,14 +732,14 @@ esac
     // Fausse `ffmpeg` pour le test de bout en bout du filtre couleur unie :
     // la passe intervalle produit deux Frames (0.0s normale, 10.0s uniforme,
     // distinguées par leur nom de fichier comme pour `FAKE_FFMPEG_UNIFORM_CHECK`),
-    // la passe scène n'en produit aucune (garde le scénario simple).
+    // l'image ne change jamais (garde le scénario simple).
     const FAKE_FFMPEG_ONE_UNIFORM_ONE_NORMAL: &str = r#"#!/bin/sh
 set -eu
-is_scene=0
+is_comparison=0
 is_uniform_check=0
 for arg in "$@"; do
   case "$arg" in
-    *"gt(scene"*) is_scene=1 ;;
+    *scdet*) is_comparison=1 ;;
     *signalstats*) is_uniform_check=1 ;;
   esac
 done
@@ -755,7 +756,7 @@ if [ "$is_uniform_check" = "1" ]; then
   esac
   exit 0
 fi
-if [ "$is_scene" = "1" ]; then
+if [ "$is_comparison" = "1" ]; then
   exit 0
 fi
 last=""
@@ -813,7 +814,7 @@ exit 1
     }
 
     #[test]
-    fn video_stream_extracts_and_dedups_frames() {
+    fn video_stream_extracts_every_screen_and_regular_frames() {
         let bin_dir = unique_temp_dir("bin-video");
         write_executable(&bin_dir, "ffprobe", &fake_ffprobe(true));
         write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_MIXED_PASSES);
@@ -829,24 +830,26 @@ exit 1
             extract_frames_with_path(&input, &tmp_dir, &frames_dir, params(), bin_dir.as_os_str())
                 .expect("extraction should succeed");
 
-        // Intervalle fixe : 0.0s, 10.0s (toujours gardées). Scène : 4.0s (à
-        // plus de 3s des deux Frames intervalle : gardée) et 9.0s (à moins de
-        // 3s de 10.0s : rejetée). Total attendu : 3 Frames.
-        assert_eq!(count, 3);
-        let mut written: Vec<_> = fs::read_dir(&frames_dir)
+        assert_eq!(count, 4);
+        let mut names = fs::read_dir(&frames_dir)
             .expect("reading frames dir")
-            .map(|entry| entry.expect("dir entry").file_name())
-            .collect();
-        written.sort();
-        assert_eq!(written.len(), 3);
-        let names: Vec<String> = written
-            .iter()
-            .map(|name| name.to_string_lossy().into_owned())
-            .collect();
-        assert!(names.iter().any(|name| name.contains("0.000s")));
-        assert!(names.iter().any(|name| name.contains("4.000s")));
-        assert!(names.iter().any(|name| name.contains("10.000s")));
-        assert!(!names.iter().any(|name| name.contains("9.000s")));
+            .map(|entry| {
+                let name = entry.expect("dir entry").file_name();
+                name.to_string_lossy().into_owned()
+            })
+            .collect::<Vec<_>>();
+        names.sort();
+        // Chaque écran juste avant son changement. Celle de 10.0s reste : l'image a changé
+        // depuis 8.65s.
+        assert_eq!(
+            names,
+            [
+                "frame-0001-0.000s.jpg",
+                "frame-0002-3.650s.jpg",
+                "frame-0003-8.650s.jpg",
+                "frame-0004-10.000s.jpg"
+            ]
+        );
 
         let _ = fs::remove_dir_all(&bin_dir);
         let _ = fs::remove_dir_all(&work_dir);
@@ -950,8 +953,7 @@ exit 1
                 .expect("extraction should succeed");
 
         // Intervalle fixe : 0.0s (normale, gardée) et 10.0s (uniforme,
-        // rejetée par le filtre couleur unie). Aucune Frame de la passe
-        // scène (fake conçu pour n'en produire aucune, scénario simplifié).
+        // rejetée par le filtre couleur unie).
         assert_eq!(count, 1);
         let written: Vec<_> = fs::read_dir(&frames_dir)
             .expect("reading frames dir")
@@ -995,7 +997,7 @@ exit 1
 
         let err = merge_and_write(
             &interval,
-            &[],
+            &Screens::default(),
             &frames_dir,
             3,
             bin_dir.as_os_str(),
@@ -1019,7 +1021,8 @@ exit 1
     fn written_after_merge(
         label: &str,
         interval: &[(&str, f64)],
-        scene: &[(&str, f64)],
+        screens: &[(&str, f64)],
+        moving: &[f64],
     ) -> Vec<String> {
         let bin_dir = unique_temp_dir(&format!("bin-{label}"));
         write_executable(&bin_dir, "ffmpeg", FAKE_FFMPEG_UNIFORM_CHECK);
@@ -1040,7 +1043,10 @@ exit 1
         let frames_dir = work_dir.join("frames");
         merge_and_write(
             &extracted(interval),
-            &extracted(scene),
+            &Screens {
+                frames: extracted(screens),
+                moving: moving.to_vec(),
+            },
             &frames_dir,
             3,
             bin_dir.as_os_str(),
@@ -1061,27 +1067,142 @@ exit 1
     }
 
     #[test]
-    fn a_burst_of_scene_changes_keeps_one_frame() {
-        let names = written_after_merge(
-            "burst",
-            &[("interval-1", 0.0), ("interval-2", 10.0)],
-            &[("scene-1", 4.0), ("scene-2", 4.1), ("scene-3", 4.2)],
-        );
+    fn a_regular_frame_that_repeats_a_screen_is_dropped() {
+        let regular = [("r-1", 0.0), ("r-2", 2.0), ("r-3", 4.0), ("r-4", 6.0)];
+        let names = written_after_merge("repeat", &regular, &[("screen", 3.65)], &[4.0]);
 
+        // 0 s est trop loin, 4 s et 6 s montrent déjà autre chose.
         assert_eq!(
             names,
             [
                 "frame-0001-0.000s.jpg",
-                "frame-0002-4.000s.jpg",
-                "frame-0003-10.000s.jpg"
+                "frame-0002-3.650s.jpg",
+                "frame-0003-4.000s.jpg",
+                "frame-0004-6.000s.jpg"
             ]
         );
     }
 
     #[test]
+    fn a_regular_frame_at_the_dedup_window_is_kept() {
+        let names = written_after_merge(
+            "window",
+            &[("at", 1.0), ("inside", 1.01)],
+            &[("screen", 4.0)],
+            &[],
+        );
+
+        assert_eq!(names, ["frame-0001-1.000s.jpg", "frame-0002-4.000s.jpg"]);
+    }
+
+    #[test]
+    fn a_restless_video_keeps_a_bounded_number_of_frames() {
+        let count = |frames: u32| {
+            let names = (0..frames)
+                .map(|rank| format!("r-{rank}"))
+                .collect::<Vec<_>>();
+            let regular = names
+                .iter()
+                .zip(0_u32..)
+                .map(|(name, rank)| (name.as_str(), f64::from(rank)))
+                .collect::<Vec<_>>();
+            written_after_merge("restless", &regular, &[], &[]).len()
+        };
+
+        assert_eq!(count(40), 40);
+        assert_eq!(count(41), 40);
+    }
+
+    /// Sept écrans sombres d'1,5 s, chacun avec son bloc clair, lus par le vrai `ffmpeg`.
+    fn times_of_seven_screens(label: &str, fade_secs: f64) -> Vec<f64> {
+        let work_dir = unique_temp_dir(label);
+        let input = work_dir.join("reel.mp4");
+        let screens = [20, 90, 160, 230, 300, 370, 440]
+            .iter()
+            .enumerate()
+            .map(|(rank, top)| {
+                format!(
+                    "color=c=0x101010:s=320x568:r=30:d={},drawbox=x=40:y={top}:w=60:h=40:c=0xa0a0a0:t=fill[s{rank}]",
+                    1.5 + fade_secs,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        let joined = if fade_secs > 0.0 {
+            let fades = (1_u32..7)
+                .zip(["s0", "f1", "f2", "f3", "f4", "f5"])
+                .map(|(rank, previous)| {
+                    let offset = 1.5 * f64::from(rank);
+                    format!(
+                        "[{previous}][s{rank}]xfade=duration={fade_secs}:offset={offset}[f{rank}]"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            format!("{fades};[f6]null[out]")
+        } else {
+            "[s0][s1][s2][s3][s4][s5][s6]concat=n=7:v=1[out]".to_string()
+        };
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-filter_complex"])
+            .arg(format!("{screens};{joined}"))
+            .args(["-map", "[out]", "-c:v", "mpeg4", "-q:v", "2"])
+            .arg(&input)
+            .output()
+            .expect("launching ffmpeg");
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let frames_dir = work_dir.join("frames");
+        let params = FrameExtractionParams {
+            scene_threshold: 0.05,
+            ..params()
+        };
+        extract_frames_with_path(
+            &input,
+            &work_dir.join("tmp"),
+            &frames_dir,
+            params,
+            &std::env::var_os("PATH").expect("PATH"),
+        )
+        .expect("extraction should succeed");
+        let times = fs::read_dir(&frames_dir)
+            .expect("reading frames dir")
+            .map(|entry| {
+                let name = entry.expect("dir entry").file_name();
+                let name = name.to_string_lossy();
+                let (_, time) = name.rsplit_once('-').expect("frame time");
+                time.trim_end_matches("s.jpg")
+                    .parse::<f64>()
+                    .expect("frame time")
+            })
+            .collect();
+        let _ = fs::remove_dir_all(&work_dir);
+        times
+    }
+
+    #[test]
+    fn a_fast_reel_keeps_every_screen() {
+        for (label, fade_secs) in [("cuts", 0.0), ("fades", 0.3)] {
+            let times = times_of_seven_screens(label, fade_secs);
+            for rank in 0_u32..7 {
+                let start = f64::from(rank) * 1.5;
+                let shown = start + fade_secs..start + 1.5;
+                assert!(
+                    times.iter().any(|time| shown.contains(time)),
+                    "{label}: screen {rank} is missing from {times:?}"
+                );
+            }
+            assert!(times.len() <= 10, "{label}: {times:?}");
+        }
+    }
+
+    #[test]
     fn a_clip_of_uniform_frames_keeps_one_frame() {
         // Le faux `ffmpeg` déclare unie toute image nommée `frame-000002`.
-        let names = written_after_merge("uniform", &[("frame-000002.jpg", 0.0)], &[]);
+        let names = written_after_merge("uniform", &[("frame-000002.jpg", 0.0)], &[], &[]);
 
         assert_eq!(names, ["frame-0001-0.000s.jpg"]);
     }
