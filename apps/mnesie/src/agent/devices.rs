@@ -104,10 +104,7 @@ pub(super) fn introduce(phone: &Phone, name: &str, kind: Kind) -> Result<()> {
 pub(super) fn saw(phone: &Phone, at: u64) -> Result<()> {
     let path = relay::presence_path(&phone.name)?;
     let presence = read_private::<Presence>(&path)?;
-    if presence
-        .seen_at
-        .is_some_and(|seen| at < seen.saturating_add(SEEN_STEP_SECS))
-    {
+    if !is_news(presence.seen_at, at) {
         return Ok(());
     }
     write_private(
@@ -117,6 +114,10 @@ pub(super) fn saw(phone: &Phone, at: u64) -> Result<()> {
             ..presence
         },
     )
+}
+
+fn is_news(seen: Option<u64>, at: u64) -> bool {
+    seen.is_none_or(|seen| at >= seen.saturating_add(SEEN_STEP_SECS))
 }
 
 fn clean(name: &str) -> Option<String> {
@@ -131,7 +132,14 @@ fn clean(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, clean};
+    use super::{Kind, clean, is_news};
+
+    #[test]
+    fn a_visit_is_kept_once_a_minute() {
+        assert!(is_news(None, 0));
+        assert!(!is_news(Some(100), 159));
+        assert!(is_news(Some(100), 160));
+    }
 
     #[test]
     fn a_name_is_one_short_line() {

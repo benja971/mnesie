@@ -22,19 +22,26 @@ const sentence = (text) => `${text.replace(/^./, (first) => first.toUpperCase())
 // Ce que la personne est en train de choisir : `step` vaut `choice`, puis `consent`.
 let draft = null;
 let health = { url: null, value: null, at: 0 };
+let timer;
 
-/** Dessine la page. `source` : le PC. `count` : ses appareils reliés. */
-export const relayPage = ({ source, count, rerender }) => {
+/** Dessine la page. `source` : le PC. `count` : ses appareils reliés. `update` redessine sans couper
+ * une saisie. `moved` : le relais a changé. */
+export const relayPage = ({ source, count, rerender, update, moved }) => {
   const { relay } = source.state.setup;
   const known = health.url === relay.url ? health.value : null;
   const isForgotten = known === 'forgotten';
 
   const ask = async () => {
+    if (source.state.setup.relay.url !== relay.url) return;
+    const known = health.url === relay.url ? health.value : null;
     health = { url: relay.url, value: known, at: Date.now() };
     const value = await source.relayHealth().catch(() => null);
     if (health.url !== relay.url) return;
     health.value = value;
-    if (value !== known && location.hash === '#/parametres/relais') rerender();
+    if (location.hash !== '#/parametres/relais') return;
+    clearTimeout(timer);
+    timer = setTimeout(ask, HEALTH_MS);
+    if (value !== known) update();
   };
   if (relay.origin && (health.url !== relay.url || Date.now() - health.at > HEALTH_MS)) ask();
 
@@ -101,6 +108,8 @@ export const relayPage = ({ source, count, rerender }) => {
       try {
         const { is_old_erased: isErased } = await source.changeRelay({ url: asked.checked, code });
         draft = null;
+        health = { url: null, value: null, at: 0 };
+        moved();
         toast(isErased ? 'Relais changé' : `Relais changé. ${host(relay.url)} n'a pas répondu : il garde encore tes derniers messages, chiffrés.`);
         if (count) location.hash = '#/parametres/appareils';
         else rerender();
@@ -117,7 +126,7 @@ export const relayPage = ({ source, count, rerender }) => {
         'ul',
         {},
         line('check', 'Tes fiches restent sur ce PC', 'Rien ne bouge dans ta bibliothèque.'),
-        count > 0 && line('phone', count > 1 ? `Tes ${count} appareils seront à relier de nouveau` : 'Ton appareil sera à relier de nouveau', 'Un QR code à scanner sur chacun. En attendant, ils gardent leur copie.'),
+        count > 0 && line('phone', ...(count > 1 ? [`Tes ${count} appareils seront à relier de nouveau`, 'Un QR code à scanner sur chacun. En attendant, ils gardent leur copie.'] : ['Ton appareil sera à relier de nouveau', 'Un QR code à scanner. En attendant, il garde sa copie.'])),
         count > 0 && !isForgotten && line('remove', `${host(relay.url)} efface ce qu'il garde`, "Ce PC reçoit d'abord ce qui l'y attend. Un partage resté dans un appareil hors ligne serait perdu : ouvre-le avant."),
         relay.origin === 'config' && line('document', 'Ce choix passe avant config.toml', 'Le fichier reste comme il est, et tu pourras y revenir ici.'),
       ),

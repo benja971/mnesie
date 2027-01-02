@@ -1389,7 +1389,7 @@ const welcomed = (device) =>
     'section',
     { class: 'welcomed', role: 'status' },
     h('span', { class: 'badge on' }, icon('check', 17)),
-    h('div', {}, h('h2', {}, `${device.name ?? phoneName(device.id)} est relié`), h('p', {}, 'Tes fiches y arrivent, même fenêtre fermée.'), h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé')),
+    h('div', {}, h('h2', {}, `${device.name ?? phoneName(device.id)} est relié`), h('p', {}, 'Tes fiches y arrivent.'), h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé')),
   );
 
 const invited = () =>
@@ -1471,7 +1471,8 @@ const seenText = ({ seen_at: seen, added_at: added }) => {
   if (!seen) return added ? 'En attente du scan' : 'Dernier passage inconnu';
   const date = new Date(seen * 1000);
   const minutes = Math.floor((Date.now() - date) / 60_000);
-  if (minutes < 5) return "Actif à l'instant";
+  // Un appareil ouvert se signale toutes les cinq minutes.
+  if (minutes < 6) return "Actif à l'instant";
   if (minutes < 60) return `Vu il y a ${minutes} min`;
   const day = ["aujourd'hui", 'hier'][daysAgo(date)] ?? `le ${dayAndMonth.format(date)}`;
   return `Vu ${day} à ${clockTime.format(date)}`;
@@ -1604,7 +1605,7 @@ const settingsPages = () =>
   [
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
-    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render }) },
+    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: () => (invitation = null) }) },
     {
       id: 'assistants',
       name: 'Assistants',

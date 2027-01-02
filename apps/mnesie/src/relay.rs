@@ -414,14 +414,7 @@ impl Client {
     }
 
     pub fn describe(&self) -> Result<Description> {
-        let answer = self.call("GET", "/v1/relay", None).map_err(|error| {
-            eprintln!("{} : {error:#}", self.url);
-            anyhow!(
-                "{} ne répond pas : vérifie l'adresse, et que le relais est démarré",
-                self.url
-            )
-        })?;
-        match answer {
+        match self.reach("GET", "/v1/relay", None)? {
             (200, body) => serde_json::from_slice(&body)
                 .with_context(|| format!("{} n'est pas un relais Mnésie", self.url)),
             (404, _) => bail!("{} n'est pas un relais Mnésie à jour", self.url),
@@ -433,7 +426,7 @@ impl Client {
     pub fn sign_up(&self, code: Option<&str>) -> Result<()> {
         let body = json!({"code": code}).to_string();
         let body = Some(("application/json", body.as_bytes()));
-        let (status, answer) = self.call("POST", "/v1/accounts", body)?;
+        let (status, answer) = self.reach("POST", "/v1/accounts", body)?;
         let answer = serde_json::from_slice::<Value>(&answer).unwrap_or_default();
         let error = answer.get("error").and_then(Value::as_str);
         match (status, error.unwrap_or_default()) {
@@ -463,7 +456,7 @@ impl Client {
 
     /// Ce que le Relais garde, ou `None` s'il ne connaît plus ce PC.
     pub fn account(&self) -> Result<Option<Account>> {
-        match self.call("GET", "/v1/account", None)? {
+        match self.reach("GET", "/v1/account", None)? {
             (200, body) => serde_json::from_slice(&body)
                 .context("réponse du relais illisible")
                 .map(Some),
@@ -498,9 +491,26 @@ impl Client {
     pub fn remove_device(&self, name: &str) -> Result<bool> {
         match self.call("DELETE", &format!("/v1/devices/{name}"), None)?.0 {
             204 => Ok(true),
-            404 => Ok(false),
+            // 401 : le Relais ne connaît plus ce PC, ni donc ses appareils.
+            401 | 404 => Ok(false),
             status => bail!("revoking returned {status}"),
         }
+    }
+
+    /// Comme `call`, avec une panne dite à la personne.
+    fn reach(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+    ) -> Result<(u16, Vec<u8>)> {
+        self.call(method, path, body).map_err(|error| {
+            eprintln!("{} : {error:#}", self.url);
+            anyhow!(
+                "{} ne répond pas : vérifie l'adresse, et que le relais est démarré",
+                self.url
+            )
+        })
     }
 
     fn call(

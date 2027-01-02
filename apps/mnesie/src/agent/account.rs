@@ -5,7 +5,8 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{background, print_json, sync};
+use super::sync::{self, Drained};
+use super::{background, print_json};
 use crate::relay::{self, Client, Description, Origin, Signup};
 
 /// Relais ouvert à tous, proposé à qui n'héberge pas le sien.
@@ -130,7 +131,7 @@ pub(super) fn overview() -> Result<Overview> {
     let url = current.map_or_else(|| PUBLIC_RELAY.to_string(), |(url, _)| trimmed(&url));
     let configured_url = match origin {
         Some(Origin::Config) => None,
-        _ => relay::configured_url()?.map(|url| trimmed(&url)),
+        Some(Origin::App) | None => relay::configured_url()?.map(|url| trimmed(&url)),
     };
     Ok(Overview {
         is_public: url == PUBLIC_RELAY,
@@ -213,28 +214,32 @@ pub(super) fn check(request: &Request) -> Result<String> {
 /// Rend `false` si l'ancien n'a pas pu tout effacer.
 pub(super) fn change(request: &Request) -> Result<bool> {
     let (_, target) = aim(request)?;
-    if let Target::New { client } = &target {
-        client.sign_up(request.code.as_deref())?;
-    }
-    let old = relay::current()?;
-    let phones = relay::phones()?;
-    // Un ancien Relais en panne ou un jeton perdu ne retient personne.
-    let old = old.and_then(|(url, origin)| {
+    // Un ancien relais en panne ou un jeton perdu ne retient personne.
+    let old = relay::current()?.and_then(|(url, origin)| {
         Client::connect()
             .inspect_err(|error| eprintln!("ancien relais {url} : {error:#}"))
             .ok()
             .map(|client| (client, origin))
     });
-    if let Some((client, _)) = &old
-        && let Err(error) = sync::drain(client)
-    {
-        eprintln!("derniers messages de l'ancien relais : {error:#}");
+    let drained = old
+        .as_ref()
+        .map_or(Ok(Drained::Empty), |(client, _)| sync::drain(client))?;
+    if let Target::New { client } = &target {
+        client.sign_up(request.code.as_deref())?;
     }
+    let phones = relay::phones()?;
     match target {
         Target::Configured => relay::switch(None, None)?,
         Target::New { client } => relay::switch(Some(client), request.code.as_deref())?,
     }
-    background::disable()?;
+    // Le changement est fait : la suite ne le remet pas en cause.
+    let background = background::disable().and_then(|()| match drained {
+        Drained::Unfinished => background::start(),
+        Drained::Empty | Drained::Unreachable => Ok(()),
+    });
+    if let Err(error) = background {
+        eprintln!("synchronisation en arrière-plan : {error:#}");
+    }
     let Some((client, origin)) = old else {
         return Ok(true);
     };

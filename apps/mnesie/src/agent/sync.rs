@@ -546,7 +546,7 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let mut failing = false;
     loop {
         if command.background {
-            if relay::phones()?.is_empty() {
+            if relay::phones()?.is_empty() && !sync.is_busy() {
                 return Ok(());
             }
             let current = background::installed_file();
@@ -576,24 +576,58 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
 
 /// Combien de temps laisser à une synchronisation en cours pour tout recevoir.
 const DRAIN_LIMIT: Duration = Duration::from_secs(20);
+/// Un message plus vieux que la synchronisation a laissé au Relais est illisible, ou orphelin.
+const STUCK_AGE: Duration = Duration::from_mins(5);
+
+/// Ce qui reste après avoir vidé un Relais.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drained {
+    Empty,
+    /// Des Envois reçus attendent encore leur Capture.
+    Unfinished,
+    /// Le Relais ne répond plus, ou ne connaît plus ce PC.
+    Unreachable,
+}
 
 /// Reçoit ce qui attend ce PC, avant qu'il quitte ce Relais.
-pub(super) fn drain(client: &Client) -> Result<()> {
+pub(super) fn drain(client: &Client) -> Result<Drained> {
     let directory = relay::directory()?;
     let started = Instant::now();
     loop {
-        if client.pending(0, Duration::ZERO, || Ok(false))?.is_empty() {
-            return Ok(());
-        }
-        // Sinon, la synchronisation en cours s'en charge.
+        let waiting = match client.pending(0, Duration::ZERO, || Ok(false)) {
+            Ok(waiting) => waiting,
+            Err(error) => {
+                eprintln!("ancien relais : {error:#}");
+                return Ok(Drained::Unreachable);
+            }
+        };
         if let Some(_lock) = lock(&directory)? {
-            return Sync::open(&directory)?.receive(Duration::ZERO).map(drop);
+            let mut sync = Sync::open(&directory)?;
+            sync.receive(Duration::ZERO)
+                .context("des partages n'ont pas pu être reçus : réessaie dans une minute")?;
+            return Ok(if sync.is_busy() {
+                Drained::Unfinished
+            } else {
+                Drained::Empty
+            });
+        }
+        // La synchronisation en cours s'en charge, et finit ses Envois.
+        let now = now_secs();
+        if waiting
+            .iter()
+            .all(|message| is_stuck(message.received_at, now))
+        {
+            return Ok(Drained::Empty);
         }
         if started.elapsed() >= DRAIN_LIMIT {
-            bail!("des messages n'ont pas pu être lus");
+            bail!("des partages arrivent encore de tes appareils : réessaie dans une minute");
         }
         thread::sleep(Duration::from_millis(500));
     }
+}
+
+fn is_stuck(received_at: u64, now: u64) -> bool {
+    Duration::from_secs(now.saturating_sub(received_at)) >= STUCK_AGE
 }
 
 impl Sync {
@@ -1435,6 +1469,12 @@ mod tests {
     use assert_fs::TempDir;
 
     use super::{Failure, StructuredError, remove_stale_temporaries, stamp};
+
+    #[test]
+    fn only_an_old_message_is_left_behind() {
+        assert!(!super::is_stuck(1_000, 1_000 + 299));
+        assert!(super::is_stuck(1_000, 1_000 + 300));
+    }
 
     #[test]
     fn an_open_session_is_repeated_before_the_phone_believes_it_ended() {

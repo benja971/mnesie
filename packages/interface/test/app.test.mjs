@@ -91,6 +91,9 @@ test("un appareil se présente par son modèle et son navigateur", async () => {
     [`${chrome('Windows NT 10.0; Win64; x64', false)} Edg/140.0`, 'Edge sur Windows', 'browser'],
     ['inconnu', 'Navigateur', 'browser'],
   ];
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
+  assert.deepEqual(await describeDevice({ userAgent: mac, maxTouchPoints: 5 }), { name: 'Safari sur iPad', kind: 'tablet' });
+  assert.deepEqual(await describeDevice({ userAgent: mac, maxTouchPoints: 0 }), { name: 'Safari sur Mac', kind: 'browser' });
   for (const [userAgent, name, kind] of cases) assert.deepEqual(await describeDevice({ userAgent }), { name, kind });
   // Chrome sur Android ne donne son modèle qu'à qui le demande.
   const userAgentData = { getHighEntropyValues: async () => ({ model: 'Pixel 9' }) };
