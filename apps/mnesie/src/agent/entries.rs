@@ -1098,6 +1098,37 @@ impl SharedSource {
             | Self::Page { url } => url,
         }
     }
+
+    /// Jusqu'où la visite de ce lien peut aller. `l.instagram.com` et certaines adresses de
+    /// `LinkedIn` renvoient vers n'importe quel site : seule la forme exacte d'un post compte.
+    pub(super) fn reach(&self) -> Reach {
+        const POSTS: [&str; 7] = [
+            "https://www.instagram.com/",
+            "https://www.linkedin.com/posts/",
+            "https://www.linkedin.com/feed/update/",
+            "https://www.linkedin.com/pulse/",
+            "https://linkedin.com/posts/",
+            "https://linkedin.com/feed/update/",
+            "https://linkedin.com/pulse/",
+        ];
+        match self {
+            Self::YouTube { .. } => Reach::Platform,
+            Self::Instagram { url, .. } | Self::LinkedIn { url }
+                if POSTS.iter().any(|post| url.starts_with(post))
+                    && !url.to_ascii_lowercase().contains("%2f") =>
+            {
+                Reach::Platform
+            }
+            Self::Instagram { .. } | Self::LinkedIn { .. } | Self::Page { .. } => Reach::Anywhere,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// Un post ou un profil, lu chez sa plateforme seulement.
+    Platform,
+    Anywhere,
 }
 
 /// Reconnaît un lien partagé, ou dit en français pourquoi il est refusé. Ne lit
