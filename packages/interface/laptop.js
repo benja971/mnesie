@@ -43,6 +43,7 @@ export const openLaptop = () => {
   let readAt = 0;
   let describedAt = 0;
   const seen = {};
+  /** @type {LaptopState} */
   const state = { kind: 'laptop', entries: [], themes: [], sends: [], details: [], setup: null, assistants: { known: [], sessions: [] }, online: true, loaded: false };
 
   // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.

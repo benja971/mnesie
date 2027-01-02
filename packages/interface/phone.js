@@ -136,7 +136,7 @@ const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode
 
 /**
  * Chiffre puis range un message : il partira dès que le réseau le permet.
- * @param {{ type: string, [field: string]: unknown }} message
+ * @param {ToLaptop} message
  * @param {string} [id]
  * @param {string[]} [alongside]
  * @param {(store: Stores) => unknown} [change]
@@ -153,6 +153,7 @@ const queue = async (message, id = crypto.randomUUID(), alongside = [], change =
   return id;
 };
 
+/** @returns {PhoneSend} */
 const newSend = (id, known) => ({ id, entry_id: null, state: 'waiting_network', sent_at: Date.now() / 1000, ...known });
 
 const PART_BYTES = 2 ** 20;
@@ -270,10 +271,11 @@ export const flush = () =>
 
 const STATES = { queued: 'queued', running: 'capturing', done: 'done', failed: 'failed' };
 
-/** @param {{ mime?: string, data?: string }} image */
+/** @param {{ mime: string, data: string }} image */
 const toBlob = ({ mime, data }) =>
   new Blob([Uint8Array.from(atob(data), (character) => character.charCodeAt(0))], { type: mime });
 
+/** @type {{ [Type in keyof FromLaptop]: (store: Stores, message: FromLaptop[Type]) => Promise<void> }} */
 const APPLY = {
   share_status: async (store, message) => {
     // Un Envoi parti d'un autre appareil arrive avec son lien.
@@ -334,7 +336,10 @@ const APPLY = {
 
 // Un PC éteint n'annonce pas la fin de ses sessions : après ce délai, le téléphone ne les dit plus en cours.
 const LIVE_MS = 3_600_000;
-/** @param {{ known: any[], sessions: any[], updated_at?: string }} [received] */
+/**
+ * @param {Assistants & { updated_at?: string }} [received]
+ * @returns {Assistants}
+ */
 export const assistantsFrom = ({ known, sessions, updated_at: date } = { known: [], sessions: [] }) => {
   const isOld = Date.now() - Date.parse(date) > LIVE_MS;
   return { known, sessions: sessions.map((session) => ({ ...session, ended_at: session.ended_at ?? (isOld ? session.seen_at : null) })) };
@@ -444,6 +449,7 @@ export const openPhone = () => {
   let timer;
   const images = new Map();
   const progress = { after: 0, unreadable: 0 };
+  /** @type {PhoneState} */
   const state = { kind: 'phone', entries: [], themes: [], sends: [], assistants: assistantsFrom(), online: navigator.onLine, loaded: false };
 
   const load = async () => {
