@@ -101,7 +101,7 @@ le Référentiel, les manifests ou les logs.
 
 ### Helper local à geste explicite
 
-Le helper [`scripts/instagram-visible-permalinks.js`](../../scripts/instagram-visible-permalinks.js)
+Le helper [`apps/mnesie/scripts/instagram-visible-permalinks.js`](../../apps/mnesie/scripts/instagram-visible-permalinks.js)
 est déclenché manuellement par l'utilisateur dans l'onglet actif. Il extrait
 seulement les permaliens de publications déjà rendus dans le DOM, les normalise
 et les copie pour relecture dans le presse-papiers. Il ne demande ni permission

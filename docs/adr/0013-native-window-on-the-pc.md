@@ -4,7 +4,7 @@
 
 accepted
 
-`desktop/` contient `mnesie-desktop`, un programme Rust qui ouvre l'app dans sa propre fenêtre, avec GTK 4 et WebKitGTK 6. Il affiche la page de `mnesie serve` : les écrans restent ceux de `app/`, comme le décide l'ADR 0012. Le paquet Nix `desktop` y ajoute l'icône et l'entrée du lanceur.
+`apps/desktop/` contient `mnesie-desktop`, un programme Rust qui ouvre l'app dans sa propre fenêtre, avec GTK 4 et WebKitGTK 6. Il affiche la page de `mnesie serve` : les écrans restent ceux de `packages/interface/`, comme le décide l'ADR 0012. Le paquet Nix `desktop` y ajoute l'icône et l'entrée du lanceur.
 
 ## Considered Options
 

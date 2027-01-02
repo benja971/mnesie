@@ -6,12 +6,12 @@ accepted
 
 L'app du téléphone ne recevait rien hors de l'écran. Entre le 30 décembre 2026 et le 1er janvier 2027, la fiche était prête sur le PC en moins de 5 minutes pour 18 partages sur 19, et sur le téléphone pour un seul.
 
-Un partage part toujours du téléphone : il sait donc quand une fiche va arriver. Deux tâches de `JobScheduler` suffisent, dans `android/src/dev/niddam/mnesie/InboxJob.java` :
+Un partage part toujours du téléphone : il sait donc quand une fiche va arriver. Deux tâches de `JobScheduler` suffisent, dans `apps/android/src/dev/niddam/mnesie/InboxJob.java` :
 
 - **Après un partage**, quand l'app quitte l'écran, une tâche prioritaire (`setExpedited`) écoute le relais jusqu'à la fiche. Elle s'arrête après 2 minutes si aucun PC ne prend le partage, et après 10 minutes dans tous les cas.
 - **Toutes les 30 minutes**, une requête demande si quelque chose attend : la fiche d'un partage fait PC éteint, ou un ajout fait sur le PC. En veille, Android regroupe ces vérifications et les espace.
 
-La tâche ouvre `app/background.html` dans un composant web sans écran. Seule l'app web a la clé, et ce code applique déjà les messages : il n'y a pas de second déchiffrement en Java.
+La tâche ouvre `packages/interface/background.html` dans un composant web sans écran. Seule l'app web a la clé, et ce code applique déjà les messages : il n'y a pas de second déchiffrement en Java.
 
 ## Considered Options
 

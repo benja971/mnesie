@@ -1,0 +1,7 @@
+*
+!apps/relay/Cargo.toml
+!apps/relay/Cargo.lock
+!apps/relay/src
+!packages/interface
+packages/interface/test
+packages/interface/version.mjs

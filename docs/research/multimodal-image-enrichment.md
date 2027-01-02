@@ -28,7 +28,7 @@ La sélection actuelle de Mnésie est déjà une stratégie de **couverture**, n
 une simple extraction à une frame par seconde : elle prend une Frame toutes les
 dix secondes, ajoute les changements de scène, conserve les timestamps réels,
 évite seulement les Frames temporellement proches et enlève les écrans quasi
-unis ([`src/frames.rs`](../../src/frames.rs)). Elle préserve donc un échantillon
+unis ([`apps/mnesie/src/frames.rs`](../../apps/mnesie/src/frames.rs)). Elle préserve donc un échantillon
 temporel et les coupures visuelles. Elle ne prouve toutefois pas qu'un texte ou
 un détail qui apparaît brièvement entre deux échantillons sera retenu.
 
@@ -73,7 +73,7 @@ décrit les sorties hOCR et TSV. Le TSV expose notamment mot, boîte
 
 Mnésie possède déjà ce contrat pour une image importée : l'extraction
 `image-ocr` conserve des régions typées et leur provenance
-([test d'intégration](../../tests/cli.rs)). Il faut l'étendre aux Frames, sans
+([test d'intégration](../../apps/mnesie/tests/cli.rs)). Il faut l'étendre aux Frames, sans
 convertir les régions en simple texte sans localisation. Tesseract distingue
 également le moteur et les données de langue installées ; les deux doivent être
 enregistrés dans la provenance
@@ -155,7 +155,7 @@ implicite.
 La sélection actuelle de Frames a déjà démontré localement qu'une comparaison
 de pixels ou SSIM seule ne séparait pas de façon fiable les changements
 sémantiquement utiles des redondances visuelles
-([raisonnement et mesures dans `merge_and_write`](../../src/frames.rs)). Cela
+([raisonnement et mesures dans `merge_and_write`](../../apps/mnesie/src/frames.rs)). Cela
 renforce la conclusion : ne pas ajouter un seuil visuel global destructif. Un
 index multimodal peut aider à ordonner les candidats, mais son score ne doit
 jamais faire disparaître les preuves de couverture.

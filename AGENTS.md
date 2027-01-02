@@ -44,9 +44,11 @@ changelog vit uniquement dans le corps de chaque release GitHub.
 
 - `CODING_STANDARDS.md` : règles de jugement pour la review. Les dépendances passent `cargo deny`
   (`deny.toml`) et `cargo machete`.
-- `desktop/` est une crate à part, avec le shell `nix develop .#desktop`. Ses lints complètent ceux
+- `apps/` contient ce qui se lance, `packages/` ce que plusieurs apps partagent. Aucun autre code à la
+  racine.
+- `apps/desktop/` est une crate à part, avec le shell `nix develop .#desktop`. Ses lints complètent ceux
   du CLI ; les reprendre dans toute nouvelle crate.
-- Lints clippy stricts dans `Cargo.toml` (`[lints.clippy]`) : `pedantic`/`nursery` en `deny`, plus
+- Lints clippy stricts dans `apps/mnesie/Cargo.toml` (`[lints.clippy]`) : `pedantic`/`nursery` en `deny`, plus
   anti-panic explicite (`unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, etc.).
   `anyhow` + `.context(...)` à chaque point d'échec, jamais de raccourci qui paniquerait.
 - Un module se nomme `src/foo.rs`, jamais `src/foo/mod.rs` (style pré-2018) : c'est une règle de

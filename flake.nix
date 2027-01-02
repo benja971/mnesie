@@ -28,9 +28,9 @@
       };
       webScripts = pkgs.runCommand "mnesie-web-scripts" { } ''
         mkdir -p "$out"
-        cp ${./scripts/page-renderer.mjs} "$out/page-renderer.mjs"
-        cp ${./scripts/binary-acquirer.mjs} "$out/binary-acquirer.mjs"
-        cp ${./scripts/web-safety.mjs} "$out/web-safety.mjs"
+        cp ${./apps/mnesie/scripts/page-renderer.mjs} "$out/page-renderer.mjs"
+        cp ${./apps/mnesie/scripts/binary-acquirer.mjs} "$out/binary-acquirer.mjs"
+        cp ${./apps/mnesie/scripts/web-safety.mjs} "$out/web-safety.mjs"
       '';
       appimage = pkgs.callPackage ./packaging/appimage.nix {
         inherit webScripts mkHelpers mnesie desktop;
@@ -53,7 +53,7 @@
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
           export MNESIE_PAGE_RENDERER_MODULE="${webScripts}/page-renderer.mjs"
           export MNESIE_BINARY_ACQUIRER_MODULE="${webScripts}/binary-acquirer.mjs"
-          exec node ${./scripts/page-renderer.test.mjs}
+          exec node ${./apps/mnesie/scripts/page-renderer.test.mjs}
         '';
       };
       # À lancer à la racine du dépôt, après `cargo build`.
@@ -63,8 +63,8 @@
         text = ''
           export NODE_PATH="${pkgs.playwright-test}/lib/node_modules"
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
-          node app/version.mjs --check
-          exec node --test --test-timeout=90000 --test-force-exit app/test/search.test.mjs app/test/app.test.mjs
+          node packages/interface/version.mjs --check
+          exec node --test --test-timeout=90000 --test-force-exit packages/interface/test/search.test.mjs packages/interface/test/app.test.mjs
         '';
       };
       binaryAcquirer = pkgs.writeShellApplication {
@@ -82,13 +82,20 @@
         ];
       };
       helpers = mkHelpers [ pageRenderer binaryAcquirer lightpanda ];
-      cargoManifest = (pkgs.lib.importTOML ./Cargo.toml).package;
+      cargoManifest = (pkgs.lib.importTOML ./apps/mnesie/Cargo.toml).package;
       mnesie = pkgs.rustPlatform.buildRustPackage {
         pname = cargoManifest.name;
         version = cargoManifest.version;
         src = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./app ./src ./tests ];
+          fileset = pkgs.lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./apps/mnesie/Cargo.toml
+            ./apps/mnesie/src
+            ./apps/mnesie/tests
+            ./packages/interface
+          ];
         };
         cargoLock.lockFile = ./Cargo.lock;
         nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -102,7 +109,7 @@
           }
         '';
       };
-      desktopManifest = (pkgs.lib.importTOML ./desktop/Cargo.toml).package;
+      desktopManifest = (pkgs.lib.importTOML ./apps/desktop/Cargo.toml).package;
       desktopLibraries = [
         pkgs.gtk4
         pkgs.webkitgtk_6_0
@@ -119,15 +126,15 @@
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
-            ./desktop/Cargo.toml
-            ./desktop/Cargo.lock
-            ./desktop/src
-            ./desktop/data
-            ./app/icons
+            ./apps/desktop/Cargo.toml
+            ./apps/desktop/Cargo.lock
+            ./apps/desktop/src
+            ./apps/desktop/data
+            ./packages/interface/icons
           ];
         };
-        sourceRoot = "source/desktop";
-        cargoLock.lockFile = ./desktop/Cargo.lock;
+        sourceRoot = "source/apps/desktop";
+        cargoLock.lockFile = ./apps/desktop/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 pkgs.desktop-file-utils ];
         buildInputs = desktopLibraries;
         # Le pilote du système peut dépendre d'une glibc plus récente que celle du paquet, qui ne
@@ -142,8 +149,8 @@
         postInstall = ''
           install -Dm644 data/dev.niddam.mnesie.desktop -t "$out/share/applications"
           desktop-file-validate "$out/share/applications/dev.niddam.mnesie.desktop"
-          install -Dm644 ../app/icons/icon.svg "$out/share/icons/hicolor/scalable/apps/dev.niddam.mnesie.svg"
-          install -Dm644 ../app/icons/icon-512.png "$out/share/icons/hicolor/512x512/apps/dev.niddam.mnesie.png"
+          install -Dm644 ../../packages/interface/icons/icon.svg "$out/share/icons/hicolor/scalable/apps/dev.niddam.mnesie.svg"
+          install -Dm644 ../../packages/interface/icons/icon-512.png "$out/share/icons/hicolor/512x512/apps/dev.niddam.mnesie.png"
         '';
       };
       # À lancer à la racine du dépôt, après `cargo build`.
@@ -168,7 +175,7 @@
           export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
           export MNESIE_DESKTOP_BIN="''${MNESIE_DESKTOP_BIN:-${desktop}/bin/mnesie-desktop}"
           exec dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf -- \
-            node --test desktop/test/window.test.mjs
+            node --test apps/desktop/test/window.test.mjs
         '';
       };
     in {

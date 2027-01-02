@@ -18,11 +18,11 @@ Essayé sur Ubuntu 24.04, avec Rust stable et Node 22 :
 sudo apt install curl ffmpeg poppler-utils qrencode tesseract-ocr tesseract-ocr-fra tesseract-ocr-spa
 npm install --no-save playwright
 npx playwright install firefox chromium
-export PATH="$PWD/scripts/bin:$PATH"
+export PATH="$PWD/apps/mnesie/scripts/bin:$PATH"
 ```
 
-`scripts/bin` contient les deux commandes que `mnesie` appelle pour lire le web. Ensuite, selon ce que
-tu veux essayer :
+`apps/mnesie/scripts/bin` contient les deux commandes que `mnesie` appelle pour lire le web. Ensuite,
+selon ce que tu veux essayer :
 
 - **Instagram, LinkedIn et YouTube** : un [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) récent. Celui
   des distributions est souvent trop vieux.
@@ -56,11 +56,12 @@ Pour essayer à la main sans toucher à ta bibliothèque, lance `mnesie` avec un
 
 ### L'app
 
-Les fichiers de `app/` sont inclus dans `mnesie` : relance `cargo build` après un changement.
+Les fichiers de `packages/interface/` sont inclus dans `mnesie` : relance `cargo build` après un
+changement.
 
 ```bash
-NODE_PATH="$PWD/node_modules" node --test --test-force-exit app/test/search.test.mjs app/test/app.test.mjs
-node app/version.mjs
+NODE_PATH="$PWD/node_modules" node --test --test-force-exit packages/interface/test/search.test.mjs packages/interface/test/app.test.mjs
+node packages/interface/version.mjs
 ```
 
 La seconde commande met à jour l'empreinte de l'app. Sans elle, les téléphones gardent l'ancienne
@@ -70,19 +71,19 @@ version, et la CI refuse le changement. Avec Nix, `mnesie-app-test` lance les m�
 
 ```bash
 sudo apt install libgtk-4-dev libwebkitgtk-6.0-dev
-cd desktop && cargo build
+cd apps/desktop && cargo build
 ```
 
-Avec `mnesie serve` à côté, `desktop/target/debug/mnesie-desktop` ouvre la fenêtre. Son test pilote la
-vraie fenêtre et demande Nix : après `cargo build` à la racine,
+Avec `mnesie serve` à côté, `apps/desktop/target/debug/mnesie-desktop` ouvre la fenêtre. Son test
+pilote la vraie fenêtre et demande Nix : après `cargo build` à la racine,
 `nix develop .#desktop -c mnesie-desktop-test`. Ses captures d'écran vont dans `target/desktop/`.
 
 ### Le reste
 
-- **Relais** : `cd relay && cargo test`. Voir [son README](relay/README.md).
-- **Android** : un JDK 17 et le SDK Android. Voir [son README](android/README.md).
+- **Relais** : `cd apps/relay && cargo test`. Voir [son README](apps/relay/README.md).
+- **Android** : un JDK 17 et le SDK Android. Voir [son README](apps/android/README.md).
 - **Site** : `cd site && npm ci && npm run dev`. L'essai est `npm run build && npm test`, et la mise en
-  ligne est dans [site/host](site/host/README.md).
+  ligne est dans [apps/site/host](apps/site/host/README.md).
 - **AppImage** : `nix build .#appimage`, puis `packaging/appimage/test.sh result` l'essaie dans six
   distributions. Voir l'[ADR 0014](docs/adr/0014-appimage-from-the-nix-packages.md).
 

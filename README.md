@@ -44,7 +44,7 @@ Dans l'app du PC, clique sur « Relier un appareil », puis vise le QR code avec
 page propose d'installer [l'APK](https://github.com/benja971/mnesie/releases/latest/download/mnesie.apk),
 pour Android 13 ou plus récent. Mnésie apparaît ensuite dans le menu « Partager ».
 
-Les messages passent par le relais du projet, ou par [le tien](relay/host/README.md).
+Les messages passent par le relais du projet, ou par [le tien](apps/relay/host/README.md).
 
 ### Claude Code
 
@@ -88,7 +88,20 @@ flowchart LR
 ```
 
 Le service est en Rust. L'app est en JavaScript sans framework ni étape de build, la même sur le PC,
-Android et le web. [L'architecture](docs/architecture.md) dit où trouver quoi dans le code.
+Android et le web.
+
+```
+apps/
+  mnesie/      la commande, le service et le serveur MCP
+  desktop/     la fenêtre du PC
+  android/     l'app Android
+  relay/       le relais chiffré
+  site/        le site vitrine
+packages/
+  interface/   les écrans, communs au PC, à Android et au web
+```
+
+[L'architecture](docs/architecture.md) dit où trouver quoi dans le code.
 
 ## Essayer le code
 
@@ -98,7 +111,7 @@ Avec Rust, Node et `ffmpeg`, sans toucher à ta configuration ni rien installer 
 git clone https://github.com/benja971/mnesie.git && cd mnesie
 npm install --no-save playwright && npx playwright install chromium
 cargo build
-node app/test/demo.mjs /tmp/demo
+node packages/interface/test/demo.mjs /tmp/demo
 XDG_DATA_HOME=/tmp/demo XDG_CONFIG_HOME=/tmp/demo/config ./target/debug/mnesie serve
 ```
 
@@ -110,7 +123,7 @@ L'app s'ouvre sur `http://localhost:8420`, avec des reels inventés.
 - **Se servir de Mnésie** : [l'app du PC et ses raccourcis](docs/guide/pc.md),
   [relier un appareil](docs/guide/relier-un-appareil.md), [Claude Code](docs/guide/claude-code.md),
   [la ligne de commande](docs/guide/ligne-de-commande.md), [installer avec Nix](docs/guide/nix.md).
-- **Héberger** : [son relais](relay/host/README.md).
+- **Héberger** : [son relais](apps/relay/host/README.md).
 - **Comprendre et modifier** : [architecture](docs/architecture.md),
   [contribuer](CONTRIBUTING.md), [toute la documentation](docs/README.md).
 
