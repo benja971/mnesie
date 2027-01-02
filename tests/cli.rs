@@ -4278,15 +4278,17 @@ fn knowledge_search_returns_complete_statements_with_minimal_provenance() {
     assert!(published["knowledge_core"]["statements"][0]["anchors"].is_array());
 
     assert!(search_knowledge(&env, "absente introuvable").is_empty());
-    // Un seul mot sur trois : un résultat faible vaut mieux qu'une page vide.
-    let weak = &search_knowledge(&env, "ecole absente introuvable")[0]["why"];
+    // Un seul mot sur trois ne dit rien du sujet.
+    assert!(search_knowledge(&env, "ecole absente introuvable").is_empty());
+    // Deux mots sur cinq : un résultat faible vaut mieux qu'une page vide.
+    let weak = &search_knowledge(&env, "ecole mobile absente introuvable perdue")[0]["why"];
     assert_eq!(weak["fallback"], true);
     assert_eq!(weak["words"][0]["query"], "ecole");
     assert_eq!(weak["words"][0]["found"], "école");
     assert_eq!(weak["words"][0]["how"], "exact");
     assert_eq!(
         weak["missing"],
-        serde_json::json!(["absente", "introuvable"])
+        serde_json::json!(["absente", "introuvable", "perdue"])
     );
     env.command()
         .args(["knowledge", "search", "!!!"])
