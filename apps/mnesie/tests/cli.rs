@@ -4427,6 +4427,7 @@ case "$body" in
   *'"temperature":0.3'*) answer=curl-retry ;;
   *'"name":"readings"'*) answer=curl-readings ;;
   *'"name":"detail"'*) answer=curl-detail ;;
+  *'"nombre"'*) if [ -e "$here/curl-trial" ]; then answer=curl-trial; fi ;;
 esac
 copy "$here/$answer" "$output"
 if [ -e "$here/curl-http-status" ]; then read -r http < "$here/curl-http-status" || true; printf '%s' "$http"; fi
@@ -11357,8 +11358,7 @@ fn a_card_already_kept_is_described_on_request_once_the_ai_is_fixed() {
     fs::write(env.bin_dir.join("curl-status"), "0").expect("statut");
     fs::remove_file(env.bin_dir.join("curl-http-status")).expect("statut HTTP");
     let answer = model_answer("stop", &json!({"nombre": 47}));
-    let described = fs::read_to_string(env.bin_dir.join("curl-response")).expect("réponse");
-    fs::write(env.bin_dir.join("curl-response"), answer).expect("réponse");
+    fs::write(env.bin_dir.join("curl-trial"), answer).expect("réponse");
     std::thread::sleep(Duration::from_secs(1));
     let current = serve.request("/api/setup", &[])["setup"]["ai"]["current"].clone();
     let trial = ask(
@@ -11366,7 +11366,6 @@ fn a_card_already_kept_is_described_on_request_once_the_ai_is_fixed() {
         &json!({"service": current["service"], "base_url": current["base_url"], "model": current["model"]}),
     );
     assert_eq!(trial["state"], "works", "{trial}");
-    fs::write(env.bin_dir.join("curl-response"), described).expect("réponse");
     until(&|| state() == Value::Null);
     assert_eq!(asked(), 2);
     drop(phone);
