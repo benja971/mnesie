@@ -8,14 +8,17 @@ import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
 import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
-import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
+import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { relayPage } from './relay-page.js';
-import { scanPairing } from './scan.js';
 import { rereadOffer, versionsBlock } from './reread.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
+import { compact, DEVICE, setRender, setSource, source } from './app-state.js';
+import { day, dayGroup, moment } from './dates.js';
+import { devicesPage, forgetInvitation, phones } from './devices.js';
+import { offerApp, pairScreen } from './pairing.js';
 
 const VIEWS = {
   Dashboard: 'Dashboards',
@@ -41,11 +44,6 @@ const ADDERS = {
   'Un assistant': (entry) => Boolean(entry.added_by),
 };
 const LOADING = 'Lecture de la bibliothèque…';
-
-const compact = matchMedia('(max-width: 820px)');
-const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
-  ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
-  : { this: 'cet appareil', This: 'Cet appareil', name: 'appareil', isBrowser: false };
 // Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
 const VIEW_KEY = 'mnesie-view';
 const savedView = () => {
@@ -64,7 +62,6 @@ const saveView = (view) => {
 };
 const ui = { theme: null, filter: null, adder: null, view: savedView(), query: '', link: '', picked: new Set() };
 const drafts = new Map();
-let source;
 let index;
 let indexed;
 let pending = false;
@@ -81,33 +78,6 @@ let openedFromHome = false;
 const route = () => {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   return { name: name || 'bibliotheque', id: decodeURIComponent(rest.join('/')) };
-};
-
-const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' });
-const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' });
-const month = new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' });
-
-const daysAgo = (date) => {
-  const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
-  return Math.round((midnight(new Date()) - midnight(date)) / 86_400_000);
-};
-const dayGroup = (seconds) => {
-  const date = new Date(seconds * 1000);
-  const days = daysAgo(date);
-  if (days <= 0) return "Aujourd'hui";
-  if (days === 1) return 'Hier';
-  if (days < 7) return 'Cette semaine';
-  const name = month.format(date);
-  return name[0].toUpperCase() + name.slice(1);
-};
-const moment = (seconds) => {
-  const date = new Date(seconds * 1000);
-  const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);
-  if (minutes < 1) return "À l'instant";
-  if (minutes < 60) return `Il y a ${minutes} min`;
-  const days = daysAgo(date);
-  if (days <= 0) return time.format(date);
-  return days === 1 ? `Hier, ${time.format(date)}` : day.format(date);
 };
 const openLabel = (entry) => (entry.platform && entry.platform !== 'instagram' ? "Voir l'original" : KINDS[kindOf(entry)].open);
 const themeTag = (entry) => entry.theme !== 'Autre' && entry.theme;
@@ -136,7 +106,6 @@ const sendSummary = () =>
 
 const helpers = () => source.state.assistants.known.filter((assistant) => assistant.is_connected);
 const liveSessions = () => source.state.assistants.sessions.filter(isLive);
-const phones = () => source.state.setup?.devices ?? [];
 
 const laptopStatus = () => {
   const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
@@ -478,33 +447,6 @@ const emptyLibrary = () => {
     'Les fiches arrivent dès que ton PC est allumé et connecté.',
     h('button', { class: 'pill', type: 'button', onclick: () => source.resync() }, 'Redemander la bibliothèque'),
   );
-};
-
-// Un champ et son bouton, d'un seul tenant.
-const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmit, oninput }) => {
-  const button = h('button', { class: 'pill primary', type: 'submit', disabled: !value }, action);
-  const input = h('input', {
-    id,
-    type: 'text',
-    inputmode: 'url',
-    autocomplete: 'off',
-    autocapitalize: 'off',
-    spellcheck: 'false',
-    placeholder,
-    value,
-    'data-id': id,
-    oninput: () => {
-      button.disabled = !input.value.trim();
-      oninput?.(input.value);
-    },
-  });
-  const submit = async (event) => {
-    event.preventDefault();
-    button.disabled = true;
-    await onsubmit(input);
-    button.disabled = !input.value.trim();
-  };
-  return h('form', { class: 'bar', novalidate: true, onsubmit: submit }, icon(picture, 17), h('label', { class: 'sr', for: id }, label), input, button);
 };
 
 // Des puces sur une seule ligne, qui défile. Un fondu et, à la souris, une flèche montrent la suite.
@@ -1421,201 +1363,7 @@ const shareSheet = (id) => {
   );
 };
 
-/* Paramètres, sur le PC */
-
-let invitation = null;
-let inviteError = '';
-
-const phoneName = (name) => name.replace(/^appareil-(\d+)$/, 'Appareil $1').replace(/^./, (first) => first.toUpperCase());
-const sentence = (text) => `${text.replace(/^./, (first) => first.toUpperCase()).replace(/\.$/, '')}.`;
-
-const showInvitation = (next) => {
-  invitation = next;
-  const [button, code] = ['.inviter > .pill', '.invitation .code'];
-  morph(render, next ? { from: button, to: code } : { from: code, to: button });
-};
-
-const invitedDevice = () => phones().find(({ id, seen_at: seen }) => id === invitation.name && seen);
-
-const welcomed = (device) =>
-  h(
-    'section',
-    { class: 'welcomed', role: 'status' },
-    h('span', { class: 'badge on' }, icon('check', 17)),
-    h('div', {}, h('h2', {}, `${device.name ?? phoneName(device.id)} est relié`), h('p', {}, 'Tes fiches y arrivent.'), h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé')),
-  );
-
-const invited = () =>
-  h(
-    'section',
-    { class: 'invitation' },
-    h('img', { class: 'code', src: `data:image/svg+xml,${encodeURIComponent(invitation.qr_code)}`, alt: "QR code d'appairage" }),
-    h(
-      'div',
-      {},
-      h('h2', {}, 'Scanne ce code'),
-      h('p', {}, "Vise-le avec l'appareil photo de ton téléphone ou de ta tablette. Mnésie s'y ouvre, et tes fiches arrivent. Sans l'app, la page propose de l'installer."),
-      h('p', {}, 'Pour un autre ordinateur, ouvre plutôt le lien dans son navigateur.'),
-      h(
-        'div',
-        { class: 'invitation-acts' },
-        h(
-          'button',
-          {
-            class: 'pill',
-            type: 'button',
-            onclick: async () => {
-              try {
-                await copyText(invitation.link);
-                toast('Lien copié');
-              } catch (error) {
-                toast(`Le lien n'est pas copié : ${error.message}`, { failed: true });
-              }
-            },
-          },
-          icon('link', 13),
-          'Copier le lien',
-        ),
-        h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé'),
-      ),
-      h('p', { class: 'muted' }, 'Ce code ouvre ta bibliothèque à qui le scanne. Ne le partage pas.'),
-    ),
-  );
-
-const inviter = () => {
-  const { relay } = source.state.setup;
-  const output = h('output', { class: 'failed' }, inviteError);
-  const button = h('button', { class: 'pill primary large', type: 'submit' }, 'Afficher le QR code');
-  const submit = async (event) => {
-    event.preventDefault();
-    output.textContent = '';
-    button.disabled = true;
-    button.ariaBusy = 'true';
-    button.textContent = 'Un instant…';
-    try {
-      const received = await source.invite();
-      inviteError = '';
-      showInvitation(received);
-    } catch (error) {
-      inviteError = sentence(error.message);
-      output.textContent = inviteError;
-      button.disabled = false;
-      button.ariaBusy = null;
-      button.textContent = 'Afficher le QR code';
-    }
-  };
-  return h(
-    'form',
-    { class: 'inviter', onsubmit: submit },
-    h('h2', {}, phones().length ? 'Relier un autre appareil' : 'Retrouve tes fiches sur tes autres appareils'),
-    h('p', {}, 'Et envoie à Mnésie ce que tu croises, depuis le menu Partager.'),
-    h('p', {}, 'Un téléphone, une tablette ou un autre ordinateur.'),
-    button,
-    output,
-    h('p', { class: 'muted' }, `Les fiches passent, chiffrées, par ${relay.is_public ? 'le relais du projet' : new URL(relay.url).host}, qui ne peut pas les lire.`),
-    h('a', { class: 'other', href: '#/parametres/relais' }, 'Voir ou changer le relais'),
-  );
-};
-
-const DEVICE_KINDS = { phone: ['phone', 'Téléphone'], tablet: ['phone', 'Tablette'], browser: ['page', 'Navigateur'] };
-const dayAndMonth = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
-const clockTime = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const seenText = ({ seen_at: seen, added_at: added }) => {
-  if (!seen) return added ? 'En attente du scan' : 'Dernier passage inconnu';
-  const date = new Date(seen * 1000);
-  const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);
-  // Un appareil ouvert se signale toutes les cinq minutes.
-  if (minutes < 6) return "Actif à l'instant";
-  if (minutes < 60) return `Vu il y a ${minutes} min`;
-  const day = ["aujourd'hui", 'hier'][daysAgo(date)] ?? `le ${dayAndMonth.format(date)}`;
-  return `Vu ${day} à ${clockTime.format(date)}`;
-};
-
-let naming = null;
-const stopNaming = () => {
-  naming = null;
-  render();
-};
-
-const deviceForm = (id, name) => {
-  const keep = h('button', { class: 'pill primary', type: 'submit' }, 'Garder');
-  const submit = async (event) => {
-    event.preventDefault();
-    const wanted = String(new FormData(event.target).get('name')).trim();
-    if (!wanted || wanted === name) return stopNaming();
-    keep.disabled = true;
-    try {
-      await source.renameDevice(id, wanted);
-      stopNaming();
-    } catch (error) {
-      keep.disabled = false;
-      toast(sentence(error.message), { failed: true });
-    }
-  };
-  const leave = (event) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    stopNaming();
-  };
-  return h('form', { class: 'naming', onsubmit: submit, onkeydown: leave }, h('input', { class: 'field', name: 'name', value: name, 'aria-label': "Nom de l'appareil", maxlength: 40, autocomplete: 'off' }), keep);
-};
-
-/**
- * Une ligne de la liste. `about` : ce qu'on en sait, une ligne par texte.
- * @param {{ id: string, name: string, picture: string, about: string[], isHere?: boolean, act?: HTMLElement }} device
- */
-const deviceRow = ({ id, name, picture, about, isHere, act }) => {
-  const badge = h('span', { class: `badge ${isHere ? 'on' : ''}` }, icon(picture, 17));
-  if (naming === id) return h('li', {}, badge, deviceForm(id, name));
-  const rename = () => {
-    naming = id;
-    render();
-    /** @type {HTMLInputElement} */ (document.querySelector('.naming input')).select();
-  };
-  return h(
-    'li',
-    {},
-    badge,
-    h('span', { class: 'grow' }, h('strong', {}, name, h('button', { class: 'rename', type: 'button', 'aria-label': `Renommer ${name}`, onclick: rename }, icon('note', 13))), about.map((line) => h('span', { class: 'meta' }, line))),
-    act,
-  );
-};
-
-const hereRow = () => deviceRow({ id: 'laptop', name: source.state.setup.here ?? 'Ce PC', picture: 'laptop', about: ['Cet appareil, qui garde ta bibliothèque'], isHere: true });
-
-const phoneRow = (device) => {
-  const { id, kind, added_at: added } = device;
-  const name = device.name ?? phoneName(id);
-  const [picture, type] = DEVICE_KINDS[kind] ?? ['phone'];
-  const remove = h(
-    'button',
-    {
-      class: 'pill',
-      type: 'button',
-      'data-id': `device-${id}`,
-      onclick: async () => {
-        if (!remove.dataset.sure) {
-          remove.dataset.sure = 'true';
-          remove.textContent = 'Confirmer le retrait';
-          return;
-        }
-        remove.disabled = true;
-        try {
-          await source.revoke(id);
-          if (invitation?.name === id) invitation = null;
-          toast(`${name} retiré`);
-          render();
-        } catch (error) {
-          remove.disabled = false;
-          toast(sentence(error.message), { failed: true });
-        }
-      },
-    },
-    'Retirer',
-  );
-  const about = [[type, seenText(device)].filter(Boolean).join(' · '), added ? `${device.seen_at ? 'Relié' : 'Ajouté'} le ${dayAndMonth.format(new Date(added * 1000))}` : "Date d'ajout inconnue"];
-  return deviceRow({ id, name, picture, about, act: remove });
-};
+/* Paramètres */
 
 const startupSetting = () => {
   const isOn = source.state.setup.opens_with_session;
@@ -1637,9 +1385,6 @@ const startupSetting = () => {
     h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('strong', { id: 'startup' }, 'Ouvrir Mnésie au démarrage du PC'), h('p', { class: 'muted', id: 'startup-more' }, "La fenêtre s'ouvre avec ta session.")), toggle),
   );
 };
-
-const devicesPage = () =>
-  h('div', { class: 'settings assistants' }, h('div', { class: 'phones' }, invitation ? (invitedDevice() ? welcomed(invitedDevice()) : invited()) : inviter(), phones().length > 0 && h('section', { class: 'who' }, h('h2', {}, 'Tes appareils'), h('ul', {}, hereRow(), phones().map(phoneRow)))));
 
 const openedSessions = new Set();
 const assistants = () => assistantParts({ source, dayGroup, thumbnail, entryLink, laptopStatus, rerender: render, opened: openedSessions, isApart: !compact.matches });
@@ -1664,7 +1409,7 @@ const settingsPages = () =>
   [
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
-    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: () => (invitation = null) }) },
+    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: forgetInvitation }) },
     { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi(), source)) },
     {
       id: 'assistants',
@@ -1708,96 +1453,6 @@ const sessionsScreen = () => {
     [compact.matches && h('a', { class: 'round', href: '#/parametres/assistants', 'aria-label': 'Retour' }, icon('back')), 'Sessions'],
     h('a', { class: 'pill', href: '#/parametres/assistants' }, 'Assistants'),
     journal ? h('div', { class: 'scroll', 'data-scroll': 'sessions' }, h('div', { class: 'settings assistants' }, journal)) : empty('Aucune session', "Connecte un assistant dans les Paramètres. Tu verras ici ce qu'il cherche et ce qu'il ajoute."),
-  );
-};
-
-/* Lien d'appairage ouvert par l'appareil photo d'Android */
-
-const APP_PACKAGE = 'dev.niddam.mnesie';
-const APP_FILE = 'https://github.com/benja971/mnesie/releases/latest/download/mnesie.apk';
-const APP_MISSING = 'app=absente';
-
-// Le nom du paquet réserve ce lien à Mnésie : une autre app ne peut pas recevoir la clé.
-const appLink = () => {
-  const here = `${location.origin}/${location.hash}`;
-  const missing = `${location.origin}/?${APP_MISSING}${location.hash}`;
-  const extra = (name, value) => `S.${name}=${encodeURIComponent(value)}`;
-  return `intent://relier/#Intent;scheme=mnesie;package=${APP_PACKAGE};${extra('link', here)};${extra('browser_fallback_url', missing)};end`;
-};
-
-// Rend la main si la personne préfère ce navigateur à l'app.
-const offerApp = () =>
-  new Promise((stay) => {
-    const isMissing = location.search.includes(APP_MISSING);
-    const open = h('a', { class: `pill large ${isMissing ? '' : 'primary'}`, href: appLink() }, "Ouvrir dans l'app");
-    const install = h('a', { class: `pill large ${isMissing ? 'primary' : ''}`, href: APP_FILE }, "Installer l'app");
-    document.body.replaceChildren(
-      h(
-        'main',
-        { class: 'gate' },
-        h(
-          'div',
-          { class: 'pairing offer' },
-          h('img', { src: '/icons/icon.svg', alt: '' }),
-          h('h1', {}, 'Relie cet appareil à ton PC'),
-          isMissing && h('p', { role: 'status' }, "L'app n'est pas encore sur cet appareil."),
-          isMissing ? [install, open] : [open, install],
-          h('p', {}, "Une fois l'app installée, reviens ici et touche «\u00a0Ouvrir dans l'app\u00a0», ou scanne de nouveau le code."),
-          h('button', { class: 'plain', type: 'button', onclick: stay }, 'Continuer dans ce navigateur'),
-        ),
-      ),
-    );
-  });
-
-/* Appairage, dans l'app Android */
-
-const pairScreen = () => {
-  const output = h('output', { class: 'failed', role: 'status' });
-  const open = (link) => {
-    // Un autre relais a son propre site : son lien ne marche pas ici.
-    if (android ? !android.pair(link) : !isPairingLink(link) || new URL(link).origin !== location.origin) return false;
-    location.href = link;
-    // Même adresse qu'avant : seul le fragment change, la page ne se rechargerait pas.
-    if (new URL(link).origin === location.origin) location.reload();
-    return true;
-  };
-  const camera = h('video', { class: 'scanner', muted: true, playsinline: true, hidden: true });
-  const start = h(
-    'button',
-    {
-      class: 'pill primary large',
-      type: 'button',
-      onclick: async () => {
-        output.textContent = '';
-        start.hidden = true;
-        camera.hidden = false;
-        try {
-          await scanPairing(camera, open);
-        } catch {
-          camera.hidden = true;
-          start.hidden = false;
-          output.textContent = "La caméra n'est pas accessible. Autorise-la, ou colle le lien.";
-        }
-      },
-    },
-    'Scanner le QR code',
-  );
-  const connect = (input) => {
-    output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Mnésie.";
-  };
-  const link = entryBar({ id: 'pairing', label: DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien', placeholder: DEVICE.isBrowser ? 'Colle le lien affiché' : 'Ou colle le lien', picture: 'link', action: 'Relier', onsubmit: connect, oninput: () => (output.textContent = '') });
-  return h(
-    'div',
-    { class: 'pairing' },
-    h('img', { src: '/icons/mnesie.svg', alt: '' }),
-    h('h1', {}, DEVICE.isBrowser ? 'Connecte ce navigateur' : 'Relie cet appareil à ton PC'),
-    h(
-      'ol',
-      {},
-      h('li', {}, h('p', {}, h('span', {}, 'Sur ton PC, ouvre Mnésie et clique sur « Relier un appareil ». Sans la fenêtre : ', h('code', {}, `mnesie device pair ${DEVICE.name}`)))),
-      h('li', {}, h('p', {}, DEVICE.isBrowser ? 'Copie le lien, et colle-le ici.' : 'Scanne le QR code affiché.'), !DEVICE.isBrowser && [camera, start], link, output),
-    ),
-    DEVICE.isBrowser && h('p', { class: 'aside' }, 'Tu es sur ce PC ? ', h('a', { href: 'http://localhost:8420' }, 'localhost:8420'), ' marche sans connexion, et lit les vidéos.'),
   );
 };
 
@@ -2202,6 +1857,7 @@ const followCaret = () => {
 };
 
 const start = async () => {
+  setRender(render);
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
   window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
@@ -2213,10 +1869,10 @@ const start = async () => {
     return;
   }
   if (await pairing()) {
-    source = openPhone();
+    setSource(openPhone());
     registerWorker();
   } else if (!android && (await isLaptop())) {
-    source = openLaptop();
+    setSource(openLaptop());
   } else {
     document.body.replaceChildren(h('main', { class: 'gate' }, pairScreen()));
     return;
