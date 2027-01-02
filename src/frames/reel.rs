@@ -47,6 +47,9 @@ const FADE: usize = 5;
 const MIN_FADE: f64 = 1.0;
 /// [`SHARP`], pour la somme de ces images.
 const SHARP_FADE: f64 = 20.0;
+/// Mouvement à partir duquel un écran peut être pris en pleine animation. Il laisse alors sa
+/// place à une image du même écran deux fois plus calme.
+const ANIMATED: f64 = 1.0;
 /// Bruit de compression d'une image fixe.
 const NOISE: f64 = 0.1;
 /// Au-delà, une image qui se répète est gardée : elle situe la suite de la vidéo.
@@ -176,11 +179,17 @@ fn chosen(pictures: &[Picture], interval: f64, params: FrameExtractionParams) ->
     let window = f64::from(params.dedup_window_secs);
     let mut kept: Vec<usize> = Vec::new();
     for position in settled(pictures) {
-        if !kept
-            .iter()
-            .any(|other| is_repeated(pictures, *other, position, memory))
-        {
-            kept.push(position);
+        let same = kept
+            .iter_mut()
+            .rfind(|other| is_repeated(pictures, **other, position, memory));
+        match same {
+            None => kept.push(position),
+            Some(other) => {
+                let moving = unrest(pictures, *other);
+                if moving >= ANIMATED && unrest(pictures, position) * 2.0 <= moving {
+                    *other = position;
+                }
+            }
         }
     }
     let regular = (0_u32..)
@@ -407,6 +416,19 @@ mod tests {
         // 6 lignes de carreaux sur 16 font 37 %, 7 en font 43.
         assert_eq!(kept(&gestures(6)).len(), 1);
         assert!(kept(&gestures(7)).len() > 1);
+    }
+
+    #[test]
+    fn a_screen_caught_while_it_appears_is_taken_once_complete() {
+        let screen = |pause| {
+            let mut images = repeated((9.0, 0), 4);
+            images.extend(repeated((pause, 0), 2));
+            images.extend(repeated((3.0, 1), 4));
+            images.extend(repeated((0.5, 1), 5));
+            kept(&images)
+        };
+        assert_eq!(screen(1.0), [13]);
+        assert_eq!(screen(0.9), [4]);
     }
 
     #[test]
