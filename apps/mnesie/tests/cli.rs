@@ -813,6 +813,24 @@ fn wait_for_agent_job(env: &TestEnv, job_id: &str) -> Value {
     .expect("Job JSON valide")
 }
 
+/// Un Job est terminé un instant avant son Worker, qui demande encore la suite, comme le détail.
+fn wait_for_worker_exit(job_id: &str) {
+    let is_running = || {
+        fs::read_dir("/proc")
+            .expect("processus")
+            .filter_map(|process| fs::read_to_string(process.ok()?.path().join("cmdline")).ok())
+            .any(|command| command.contains(&format!("capture-worker\0--job-id\0{job_id}")))
+    };
+    let started = Instant::now();
+    while is_running() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "le Worker de {job_id} tourne encore"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn structured_derive_provider(output: &Value) -> String {
     format!(
         r#"#!/bin/sh
@@ -4867,11 +4885,11 @@ fn an_ai_on_this_pc_answers_one_request_at_a_time() {
 
 #[test]
 fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
-    let jobs = |env: &TestEnv| {
-        fs::read_dir(env.xdg_data.join("mnesie/v2/jobs"))
-            .expect("Jobs")
-            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
-            .filter(|job| job.contains("\"kind\": \"detail\""))
+    let details = |env: &TestEnv, description: &Value| {
+        wait_for_worker_exit(description["job_id"].as_str().expect("Job"));
+        all_jobs(env)
+            .iter()
+            .filter(|(_, job)| job["operation"]["recipe"]["kind"] == "detail")
             .count()
     };
     let description = test_description().replace("souvenir", "conseils");
@@ -4880,7 +4898,7 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     configure_remote_derive(&env, "0", &remote_response_of("stop", "conseils"));
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
-    assert_eq!(jobs(&env), 1);
+    assert_eq!(details(&env, &finished), 1);
 
     let env = TestEnv::new("ai-ollama-detail");
     configure_ai(
@@ -4890,7 +4908,7 @@ fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
     );
     let finished = run_remote_derive(&env, &create_text_capture(&env));
     assert_eq!(finished["state"], "succeeded", "{finished}");
-    assert_eq!(jobs(&env), 0);
+    assert_eq!(details(&env, &finished), 0);
 }
 
 #[test]
