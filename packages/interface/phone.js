@@ -31,10 +31,12 @@ const result = (request) =>
     request.onerror = () => reject(request.error);
   });
 
+/** @typedef {(name: string) => IDBObjectStore} Stores Une table de la base, par son nom. */
+
 /**
  * Rend la main une fois l'écriture sur le disque : l'accusé de réception en dépend.
  * @param {string[]} names
- * @param {(store: (name: string) => IDBObjectStore) => unknown} work
+ * @param {(store: Stores) => unknown} work
  */
 const write = async (names, work) => {
   const transaction = (await database()).transaction(names, 'readwrite', { durability: 'strict' });
@@ -137,7 +139,7 @@ const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode
  * @param {{ type: string, [field: string]: unknown }} message
  * @param {string} [id]
  * @param {string[]} [alongside]
- * @param {(store: (name: string) => IDBObjectStore) => unknown} [change]
+ * @param {(store: Stores) => unknown} [change]
  */
 const queue = async (message, id = crypto.randomUUID(), alongside = [], change = () => {}) => {
   const known = await pairing();
