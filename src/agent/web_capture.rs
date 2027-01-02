@@ -39,7 +39,7 @@ impl Acquisition for WebAcquisition<'_> {
         let deadline = UNIX_EPOCH
             .checked_add(Duration::from_secs(
                 self.job
-                    .created_at
+                    .started_at()
                     .saturating_add(self.job.policy.snapshot.limits.duration_limit_secs),
             ))
             .context("calculating safe-web Policy deadline")?;
