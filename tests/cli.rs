@@ -52,22 +52,17 @@ fn write_executable(dir: &Path, name: &str, script: &str) {
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
 /// conservation d'artefacts (`-an`/`-vn`/copie, écrit un octet au dernier
 /// argument - `wait_for_file` exige une taille non nulle, comme le ferait un
-/// vrai `ffmpeg`), extraction de Frames (reconnue à la présence de `-map`,
-/// écrit une seule Frame et une ligne `showinfo`), comparaison des images (reconnue à
-/// `scdet`, aucun changement), et filtre couleur unie (reconnu à
+/// vrai `ffmpeg`), comparaison des images (reconnue à `scdet`, ne donne rien, donc
+/// une seule Frame est extraite), et filtre couleur unie (reconnu à
 /// `signalstats`, annonce toujours un large écart de luminance : aucune
 /// Frame de ces tests n'est censée être filtrée).
 const FAKE_FFMPEG: &str = r#"#!/bin/sh
 set -eu
 last=""
-has_map=0
 has_signalstats=0
 has_scdet=0
 for arg in "$@"; do
   last="$arg"
-  if [ "$arg" = "-map" ]; then
-    has_map=1
-  fi
   case "$arg" in
     *signalstats*) has_signalstats=1 ;;
     *scdet*) has_scdet=1 ;;
@@ -78,10 +73,6 @@ if [ "$has_signalstats" = "1" ]; then
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
 elif [ "$has_scdet" = "1" ]; then
   exit 0
-elif [ "$has_map" = "1" ]; then
-  dir="${last%/*}"
-  printf 'x' > "$dir/frame-000001.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
 elif [ "${last##*.}" = "wav" ]; then
   # Un WAV 16 kHz mono de deux échantillons.
   printf 'RIFF\050\000\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\076\000\000\000\175\000\000\002\000\020\000data\004\000\000\000\001\000\001\000' > "$last"
