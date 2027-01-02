@@ -95,20 +95,35 @@ const KNOWLEDGE_DETAIL_BOOST: f32 = 0.5;
 /// `STOP_WORDS` de `app/search.js` garde la même liste.
 const KNOWLEDGE_STOP_WORDS: &[&str] = &[
     // Articles, pronoms et déterminants.
-    "a", "an", "au", "aux", "ca", "ce", "ceci", "cela", "celle", "celles", "celui", "ces", "cet", "cette", "ceux", "ci", "des", "dont", "du", "elle", "elles", "he", "his", "i", "il", "ils", "it", "its", "je", "la", "laquelle", "le", "lequel", "les", "lesquelles", "lesquels", "leur", "leurs", "lui", "ma", "me", "mes", "moi", "mon", "my", "nos", "notre", "nous", "on", "our", "quel", "quelle", "quelles", "quelqu", "quelque", "quelquechose", "quelques", "quels", "qui", "quoi", "sa", "se", "ses", "she", "soi", "ta", "te", "tes", "that", "the", "their", "them", "these", "they", "this", "those", "toi", "ton", "tu", "un", "une", "vos", "votre", "vous", "we", "what", "which", "who", "y", "you", "your",
+    "a an au aux ca ce ceci cela celle celles celui ces cet cette ceux ci des dont du elle elles he",
+    "his i il ils it its je la laquelle le lequel les lesquelles lesquels leur leurs lui ma me mes",
+    "moi mon my nos notre nous on our plusieurs quel quelle quelles quelqu quelque quelquechose",
+    "quelques quels qui quoi rien sa se ses she soi ta te tes that the their them these they this",
+    "those toi ton tu un une vos votre vous we what which who y you your",
     // Lettres élidées, et contractions anglaises.
-    "c", "d", "j", "jusqu", "l", "ll", "lorsqu", "m", "n", "puisqu", "qu", "re", "s", "t", "ve",
+    "c d j jusqu l ll lorsqu m n puisqu qu re s t ve",
     // Liaisons.
-    "ainsi", "alors", "and", "as", "at", "aussi", "avec", "because", "by", "chez", "comme", "comment", "dans", "de", "depuis", "donc", "en", "et", "for", "from", "how", "if", "in", "into", "is", "lorsque", "mais", "ni", "of", "or", "ou", "par", "parce", "pour", "pourquoi", "puis", "puisque", "quand", "que", "si", "so", "sur", "than", "then", "to", "vers", "when", "where", "why", "with",
+    "ainsi alors and as at aussi avec because by chez comme comment dans de depuis donc en et for",
+    "from how if in into is lorsque mais ni of or ou par parce pour pourquoi puis puisque quand que",
+    "si so sur than then to vers when where why with",
     // Adverbes.
-    "all", "any", "assez", "beaucoup", "bien", "deja", "encore", "here", "ici", "jamais", "just", "ne", "not", "pas", "peu", "plus", "plutot", "presque", "some", "souvent", "tellement", "there", "too", "toujours", "tous", "tout", "toute", "toutes", "tres", "trop", "very", "voici", "voila", "vraiment",
+    "all any assez beaucoup bien dedans deja dessus encore here ici jamais just ne not pas peu plus",
+    "plutot presque some souvent tellement there too toujours tous tout toute toutes tres trop very",
+    "voici voila vraiment",
     // Être, avoir et auxiliaires.
-    "am", "are", "avaient", "avais", "avait", "avez", "avoir", "avons", "be", "been", "being", "can", "could", "did", "do", "does", "es", "est", "etaient", "etais", "etait", "etant", "etes", "etiez", "etions", "etre", "faire", "fais", "faisais", "faisait", "fait", "fallait", "faut", "had", "has", "have", "having", "ont", "peut", "peuvent", "peux", "pouvais", "pouvait", "sera", "serait", "seront", "should", "soient", "soit", "sommes", "sont", "suis", "va", "vais", "veut", "veux", "vont", "was", "were", "will", "would",
+    "am are avaient avais avait avez avoir avons be been being can could did do does es est etaient",
+    "etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut get had",
+    "has have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit",
+    "sommes sont suis va vais veut veux vont was were will would",
     // Hésitations et mots vagues.
-    "bah", "ben", "bref", "chose", "choses", "euh", "hein", "heu", "hum", "machin", "something", "stuff", "thing", "things", "truc", "trucs",
+    "bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs",
     // Ce que dit la personne de son souvenir.
-    "aimais", "cherchais", "cherche", "crois", "disais", "pensais", "rappelle", "sais", "savais", "souviens", "trouvais", "voulais",
+    "aimais cherchais cherche crois disais disait pensais rappelle sais savais souviens trouvais",
+    "voulais",
 ];
+/// Dès trois mots utiles, un seul mot trouvé ne dit rien du sujet.
+const KNOWLEDGE_LONG_QUERY: usize = 3;
+const KNOWLEDGE_LONG_QUERY_MATCHES: usize = 2;
 /// « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
 const KNOWLEDGE_BEFORE_HAVE: &[&str] = &["j", "l", "n", "y"];
 /// Préfixes de mise en forme des Fiches : les indexer ferait correspondre
@@ -4750,15 +4765,18 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    // Une Source qui contient la moitié des mots passe toujours devant. Les autres
-    // suivent : un souvenir imprécis ne donne pas une page vide.
+    let needed = if words.len() < KNOWLEDGE_LONG_QUERY {
+        1
+    } else {
+        KNOWLEDGE_LONG_QUERY_MATCHES
+    };
+    matches.retain(|(_, _, one)| one.ranked.why.words.len() >= needed);
+    // Les points seuls classent : une phrase complète contient toujours des mots absents
+    // de la bonne Fiche, qui ne doit pas passer derrière pour autant.
     matches.sort_unstable_by(
         |(left_score, left_date, left), (right_score, right_date, right)| {
-            left.ranked
-                .why
-                .fallback
-                .cmp(&right.ranked.why.fallback)
-                .then_with(|| right_score.total_cmp(left_score))
+            right_score
+                .total_cmp(left_score)
                 .then_with(|| right.facts.published_at.cmp(&left.facts.published_at))
                 .then_with(|| right_date.cmp(left_date))
                 .then_with(|| {
@@ -4914,6 +4932,13 @@ fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> Option
     })
 }
 
+fn is_stop_word(token: &str) -> bool {
+    KNOWLEDGE_STOP_WORDS
+        .iter()
+        .flat_map(|line| line.split(' '))
+        .any(|word| word == token)
+}
+
 /// Mots utiles d'une Requête. Une Requête faite seulement de mots vides les garde.
 fn knowledge_words(query: &str, stemmer: &KnowledgeStemmer) -> Vec<KnowledgeWord> {
     let words = || {
@@ -4921,8 +4946,14 @@ fn knowledge_words(query: &str, stemmer: &KnowledgeStemmer) -> Vec<KnowledgeWord
             .into_iter()
             .map(|token| stemmer.word(token))
     };
+    let mut before = None;
     let useful = words()
-        .filter(|word| !KNOWLEDGE_STOP_WORDS.contains(&word.exact.as_str()))
+        .filter(|word| {
+            let previous = before.replace(word.exact.clone());
+            let is_have = word.exact == "ai"
+                && previous.is_some_and(|letter| KNOWLEDGE_BEFORE_HAVE.contains(&letter.as_str()));
+            !is_have && !is_stop_word(&word.exact)
+        })
         .collect::<Vec<_>>();
     if useful.is_empty() {
         words().collect()

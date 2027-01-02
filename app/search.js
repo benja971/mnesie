@@ -14,14 +14,14 @@ const B = 0.75;
 // Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens. Un mot
 // qui a aussi un sujet n'y est pas : « son », « font », « sans », « about », « été ».
 // `KNOWLEDGE_STOP_WORDS` de `src/agent.rs` garde la même liste.
-const STOP_WORDS = new Set(
+export const STOP_WORDS = new Set(
   [
     // Articles, pronoms et déterminants.
     'a an au aux ca ce ceci cela celle celles celui ces cet cette ceux ci des dont du elle elles he',
     'his i il ils it its je la laquelle le lequel les lesquelles lesquels leur leurs lui ma me mes',
-    'moi mon my nos notre nous on our quel quelle quelles quelqu quelque quelquechose quelques quels',
-    'qui quoi sa se ses she soi ta te tes that the their them these they this those toi ton tu un une',
-    'vos votre vous we what which who y you your',
+    'moi mon my nos notre nous on our plusieurs quel quelle quelles quelqu quelque quelquechose',
+    'quelques quels qui quoi rien sa se ses she soi ta te tes that the their them these they this',
+    'those toi ton tu un une vos votre vous we what which who y you your',
     // Lettres élidées, et contractions anglaises.
     'c d j jusqu l ll lorsqu m n puisqu qu re s t ve',
     // Liaisons.
@@ -29,20 +29,24 @@ const STOP_WORDS = new Set(
     'from how if in into is lorsque mais ni of or ou par parce pour pourquoi puis puisque quand que',
     'si so sur than then to vers when where why with',
     // Adverbes.
-    'all any assez beaucoup bien deja encore here ici jamais just ne not pas peu plus plutot presque',
-    'some souvent tellement there too toujours tous tout toute toutes tres trop very voici voila',
-    'vraiment',
+    'all any assez beaucoup bien dedans deja dessus encore here ici jamais just ne not pas peu plus',
+    'plutot presque some souvent tellement there too toujours tous tout toute toutes tres trop very',
+    'voici voila vraiment',
     // Être, avoir et auxiliaires.
     'am are avaient avais avait avez avoir avons be been being can could did do does es est etaient',
-    'etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut had has',
-    'have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit sommes',
-    'sont suis va vais veut veux vont was were will would',
+    'etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut get had',
+    'has have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit',
+    'sommes sont suis va vais veut veux vont was were will would',
     // Hésitations et mots vagues.
     'bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs',
     // Ce que dit la personne de son souvenir.
-    'aimais cherchais cherche crois disais pensais rappelle sais savais souviens trouvais voulais',
+    'aimais cherchais cherche crois disais disait pensais rappelle sais savais souviens trouvais',
+    'voulais',
   ].flatMap((line) => line.split(' ')),
 );
+// Dès trois mots utiles, un seul mot trouvé ne dit rien du sujet.
+const LONG_QUERY = 3;
+const LONG_QUERY_MATCHES = 2;
 // « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
 const BEFORE_HAVE = new Set(['j', 'l', 'n', 'y']);
 
@@ -228,6 +232,7 @@ const rank = (index, document, words, phrase) => {
     whole,
     // La CLI compare des scores en simple précision : même arrondi, mêmes égalités.
     score: Math.fround(points.reduce((sum, value) => sum + value, whole)),
+    kept: matched >= (words.length < LONG_QUERY ? 1 : LONG_QUERY_MATCHES),
     fallback: matched < Math.ceil(words.length / 2),
   };
 };
@@ -296,12 +301,12 @@ export const search = (index, query, limit = 20) => {
   const phrase = rawTokens(query).map(fold);
   if (!phrase.length || !index.documents.length) return [];
   const words = queryWords(query);
-  // Une fiche qui contient la moitié des mots passe toujours devant. Les autres
-  // suivent : un souvenir imprécis ne donne pas une page vide.
+  // Les points seuls classent : une phrase complète contient toujours des mots absents
+  // de la bonne fiche, qui ne doit pas passer derrière pour autant.
   return index.documents
     .map((document) => rank(index, document, words, phrase))
-    .filter(({ score }) => score > 0)
-    .sort((left, right) => left.fallback - right.fallback || right.score - left.score || newestFirst(left.entry, right.entry))
+    .filter(({ kept }) => kept)
+    .sort((left, right) => right.score - left.score || newestFirst(left.entry, right.entry))
     .slice(0, limit)
     .map((found) => ({
       entry: found.entry,
