@@ -83,6 +83,8 @@ const SEARCH_INDEX_VERSION: u8 = 4;
 const KNOWLEDGE_INDEX_VERSION: u8 = 5;
 const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
+/// Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
+const KNOWLEDGE_CLOSE_PHRASE_BOOST: f32 = 1.0;
 const KNOWLEDGE_EXACT_BOOST: f32 = 2.0;
 const KNOWLEDGE_TERMS_BOOST: f32 = 0.5;
 /// Le nom d'un compte retrouve ses posts, sans passer devant leur sujet.
@@ -91,13 +93,45 @@ const KNOWLEDGE_PEOPLE_BOOST: f32 = 0.5;
 const KNOWLEDGE_SCREEN_BOOST: f32 = 0.5;
 /// Une règle cite des mots de passage : elle retrouve une Source sans passer devant son sujet.
 const KNOWLEDGE_DETAIL_BOOST: f32 = 0.5;
-/// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens.
+/// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens. Un mot
+/// qui a aussi un sujet n'y est pas : « son », « font », « sans », « about », « été ».
+/// `STOP_WORDS` de `app/search.js` garde la même liste.
 const KNOWLEDGE_STOP_WORDS: &[&str] = &[
-    "a", "an", "and", "au", "aux", "avec", "ce", "ces", "cette", "d", "dans", "de", "des", "du",
-    "en", "est", "et", "for", "in", "is", "l", "la", "le", "les", "ma", "mes", "mon", "my", "of",
-    "on", "or", "ou", "par", "pour", "qu", "que", "qui", "s", "sur", "the", "to", "un", "une",
-    "with",
+    // Articles, pronoms et déterminants.
+    "a an au aux ca ce ceci cela celle celles celui ces cet cette ceux ci des dont du elle elles he",
+    "his i il ils it its je la laquelle le lequel les lesquelles lesquels leur leurs lui ma me mes",
+    "moi mon my nos notre nous on our plusieurs quel quelle quelles quelqu quelque quelquechose",
+    "quelques quels qui quoi rien sa se ses she soi ta te tes that the their them these they this",
+    "those toi ton tu un une vos votre vous we what which who y you your",
+    // Lettres élidées, et contractions anglaises.
+    "c d j jusqu l ll lorsqu m n puisqu qu re s t ve",
+    // Liaisons.
+    "ainsi alors and as at aussi avec because by chez comme comment dans de depuis donc en et for",
+    "from how if in into is lorsque mais ni of or ou par parce pour pourquoi puis puisque quand que",
+    "si so sur than then to vers when where why with",
+    // Adverbes.
+    "all any assez beaucoup bien dedans deja dessus encore here ici jamais just ne not pas peu plus",
+    "plutot presque some souvent tellement there too toujours tous tout toute toutes tres trop very",
+    "voici voila vraiment",
+    // Être, avoir et auxiliaires.
+    "aie aient ait am are auraient aurais aurait avaient avais avait avez avoir avons be been being",
+    "can could did do does es est etaient etais etait etant etes etiez etions etre faire fais faisais",
+    "faisait fait fallait fasse faut fera ferait get had has have having ont peut peuvent peux",
+    "pouvais pouvait puisse sera serais serait seront should soient sois soit sommes sont suis va",
+    "vais veut veux vont was were will would",
+    // Hésitations et mots vagues.
+    "bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs",
+    // Forme de la demande, qui n'est pas son sujet.
+    "example examples exemple exemples",
+    // Ce que dit la personne de son souvenir.
+    "aimais cherchais cherche crois disais disait pensais rappelle sais savais souviens trouvais",
+    "voulais",
 ];
+/// Dès trois mots utiles, un seul mot trouvé ne dit rien du sujet.
+const KNOWLEDGE_LONG_QUERY: usize = 3;
+const KNOWLEDGE_LONG_QUERY_MATCHES: usize = 2;
+/// « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
+const KNOWLEDGE_BEFORE_HAVE: &[&str] = &["j", "l", "n", "y"];
 /// Préfixes de mise en forme des Fiches : les indexer ferait correspondre
 /// presque toutes les Sources à « source » ou « outils ».
 /// Énoncé ajouté par la recherche pour la note de la personne, absente de la Fiche.
@@ -883,6 +917,7 @@ struct KnowledgeFields {
 
 /// Un mot de Requête : sa forme exacte et ses racines, comparées chacune au
 /// champ indexé de la même façon.
+#[derive(Clone)]
 struct KnowledgeWord {
     typed: String,
     exact: String,
@@ -949,7 +984,7 @@ enum MatchKind {
     Related,
 }
 
-/// The whole query, word for word.
+/// Searched words that follow each other in the post as in the query.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 struct PhraseMatch {
     found: bool,
@@ -4701,8 +4736,7 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
     let stemmer = KnowledgeStemmer::default();
-    let words = knowledge_words(query, &stemmer);
-    let tokens = knowledge_tokens(query);
+    let (words, pairs) = knowledge_words(query, &stemmer);
     let searcher = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
@@ -4731,10 +4765,10 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
         .iter()
         .map(|word| points(&knowledge_word_query(&fields, word)))
         .collect::<Result<Vec<_>>>()?;
-    let by_phrase = knowledge_phrase_query(&fields, &tokens)
-        .map(|query| points(&query))
-        .transpose()?
-        .unwrap_or_default();
+    let by_pair = pairs
+        .iter()
+        .map(|pair| points(&knowledge_phrase_query(&fields, pair)))
+        .collect::<Result<Vec<_>>>()?;
     let addresses = by_word
         .iter()
         .flat_map(HashMap::keys)
@@ -4754,9 +4788,12 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
                 .iter()
                 .map(|points| points.get(&address).copied())
                 .collect::<Vec<_>>();
-            let phrase = by_phrase.get(&address).copied();
-            let score = word_points.iter().flatten().sum::<f64>() + phrase.unwrap_or_default();
-            let why = explain(&source.texts, &words, &word_points, phrase, &stemmer);
+            let paired = by_pair
+                .iter()
+                .filter_map(|points| points.get(&address))
+                .sum::<f64>();
+            let score = word_points.iter().flatten().sum::<f64>() + paired;
+            let why = explain(&source.texts, &words, &word_points, paired, &stemmer);
             let result = knowledge_result_for(source.candidates, &words, &stemmer)?;
             #[expect(
                 clippy::as_conversions,
@@ -4774,15 +4811,18 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    // Une Source qui contient la moitié des mots passe toujours devant. Les autres
-    // suivent : un souvenir imprécis ne donne pas une page vide.
+    let needed = if words.len() < KNOWLEDGE_LONG_QUERY {
+        1
+    } else {
+        KNOWLEDGE_LONG_QUERY_MATCHES
+    };
+    matches.retain(|(_, _, one)| one.ranked.why.words.len() >= needed);
+    // Les points seuls classent : une phrase complète contient toujours des mots absents
+    // de la bonne Fiche, qui ne doit pas passer derrière pour autant.
     matches.sort_unstable_by(
         |(left_score, left_date, left), (right_score, right_date, right)| {
-            left.ranked
-                .why
-                .fallback
-                .cmp(&right.ranked.why.fallback)
-                .then_with(|| right_score.total_cmp(left_score))
+            right_score
+                .total_cmp(left_score)
                 .then_with(|| right.facts.published_at.cmp(&left.facts.published_at))
                 .then_with(|| right_date.cmp(left_date))
                 .then_with(|| {
@@ -4802,7 +4842,7 @@ fn explain(
     texts: &[(entries::Origin, String)],
     words: &[KnowledgeWord],
     points: &[Option<f64>],
-    phrase: Option<f64>,
+    paired: f64,
     stemmer: &KnowledgeStemmer,
 ) -> Why {
     let tokens = texts
@@ -4848,8 +4888,8 @@ fn explain(
         words: matched,
         missing,
         phrase: PhraseMatch {
-            found: phrase.is_some(),
-            points: phrase.unwrap_or_default(),
+            found: paired > 0.0,
+            points: paired,
         },
     }
 }
@@ -4924,35 +4964,76 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Boole
 }
 
 /// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
-fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> Option<BoostQuery> {
-    (tokens.len() > 1).then(|| {
-        BoostQuery::new(
+fn knowledge_phrase_query(fields: &KnowledgeFields, pair: &[KnowledgeWord]) -> DisjunctionMaxQuery {
+    let phrase = |field: Field,
+                  form: fn(&KnowledgeWord) -> &str,
+                  boost: f32|
+     -> Box<dyn tantivy::query::Query> {
+        Box::new(BoostQuery::new(
             Box::new(PhraseQuery::new(
-                tokens
-                    .iter()
-                    .map(|token| Term::from_field_text(fields.text, token))
+                pair.iter()
+                    .map(|word| Term::from_field_text(field, form(word)))
                     .collect(),
             )),
-            KNOWLEDGE_PHRASE_BOOST,
-        )
-    })
+            boost,
+        ))
+    };
+    DisjunctionMaxQuery::new(vec![
+        phrase(fields.text, |word| &word.exact, KNOWLEDGE_PHRASE_BOOST),
+        phrase(
+            fields.text_french,
+            |word| &word.french,
+            KNOWLEDGE_CLOSE_PHRASE_BOOST,
+        ),
+        phrase(
+            fields.text_english,
+            |word| &word.english,
+            KNOWLEDGE_CLOSE_PHRASE_BOOST,
+        ),
+    ])
 }
 
-/// Mots utiles d'une Requête. Une Requête faite seulement de mots vides les garde.
-fn knowledge_words(query: &str, stemmer: &KnowledgeStemmer) -> Vec<KnowledgeWord> {
-    let words = || {
-        knowledge_raw_tokens(query)
-            .into_iter()
-            .map(|token| stemmer.word(token))
+fn is_stop_word(token: &str) -> bool {
+    KNOWLEDGE_STOP_WORDS
+        .iter()
+        .flat_map(|line| line.split(' '))
+        .any(|word| word == token)
+}
+
+/// Mots utiles d'une Requête, puis chaque paire de mots utiles qui se suivent, avec les mots
+/// vides qui les séparent. Une Requête faite seulement de mots vides les garde.
+fn knowledge_words(
+    query: &str,
+    stemmer: &KnowledgeStemmer,
+) -> (Vec<KnowledgeWord>, Vec<Vec<KnowledgeWord>>) {
+    let all = knowledge_raw_tokens(query)
+        .into_iter()
+        .map(|token| stemmer.word(token))
+        .collect::<Vec<_>>();
+    let is_have = |position: usize| {
+        all.get(position).is_some_and(|word| word.exact == "ai")
+            && position
+                .checked_sub(1)
+                .and_then(|before| all.get(before))
+                .is_some_and(|word| KNOWLEDGE_BEFORE_HAVE.contains(&word.exact.as_str()))
     };
-    let useful = words()
-        .filter(|word| !KNOWLEDGE_STOP_WORDS.contains(&word.exact.as_str()))
+    let mut useful = all
+        .iter()
+        .enumerate()
+        .filter(|(position, word)| !is_stop_word(&word.exact) && !is_have(*position))
         .collect::<Vec<_>>();
     if useful.is_empty() {
-        words().collect()
-    } else {
-        useful
+        useful = all.iter().enumerate().collect();
     }
+    let pairs = useful
+        .iter()
+        .zip(useful.iter().skip(1))
+        .filter_map(|((first, _), (second, _))| {
+            all.get(*first..=*second).map(<[KnowledgeWord]>::to_vec)
+        })
+        .collect();
+    let words = useful.into_iter().map(|(_, word)| word.clone()).collect();
+    (words, pairs)
 }
 
 /// Racines déjà calculées : un mot revient des centaines de fois dans la bibliothèque.
