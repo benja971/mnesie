@@ -33,9 +33,33 @@ pub enum AgentErrorCode {
     /// Une nouvelle tentative échouerait de la même façon.
     YoutubeRefused,
     YoutubeNotReady,
+    AiAddressRefused,
+    AiKeyMissing,
+    AiKeyRefused,
+    AiCreditExhausted,
+    AiRateLimited,
+    AiModelUnknown,
+    AiAnswerInvalid,
+    AiAnswerRefused,
+    AiUnreachable,
+    AiTooSlow,
 }
 
 impl AgentErrorCode {
+    /// Ce qui peut mal se passer avec l'IA choisie par la personne.
+    const AI: [Self; 10] = [
+        Self::AiAddressRefused,
+        Self::AiKeyMissing,
+        Self::AiKeyRefused,
+        Self::AiCreditExhausted,
+        Self::AiRateLimited,
+        Self::AiModelUnknown,
+        Self::AiAnswerInvalid,
+        Self::AiAnswerRefused,
+        Self::AiUnreachable,
+        Self::AiTooSlow,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidDeriveTarget => "invalid_derive_target",
@@ -66,6 +90,16 @@ impl AgentErrorCode {
             Self::ProfileUnavailable => "instagram_profile_unavailable",
             Self::YoutubeRefused => "youtube_video_refused",
             Self::YoutubeNotReady => "youtube_video_not_ready",
+            Self::AiAddressRefused => "ai_address_refused",
+            Self::AiKeyMissing => "ai_key_missing",
+            Self::AiKeyRefused => "ai_key_refused",
+            Self::AiCreditExhausted => "ai_credit_exhausted",
+            Self::AiRateLimited => "ai_rate_limited",
+            Self::AiModelUnknown => "ai_model_unknown",
+            Self::AiAnswerInvalid => "ai_answer_invalid",
+            Self::AiAnswerRefused => "ai_answer_refused",
+            Self::AiUnreachable => "ai_unreachable",
+            Self::AiTooSlow => "ai_too_slow",
         }
     }
 
@@ -89,12 +123,29 @@ impl AgentErrorCode {
             _ => None,
         }
     }
+
+    /// Le code écrit en tête de l'erreur d'un Provider qui appelle un modèle. Ses autres
+    /// messages peuvent le précéder.
+    pub fn from_ai_error(messages: &str) -> Option<Self> {
+        messages.lines().rev().find_map(|line| {
+            let (code, _) = line.split_once(':')?;
+            Self::AI
+                .into_iter()
+                .find(|candidate| candidate.as_str() == code)
+        })
+    }
 }
 
 #[derive(Debug)]
 pub struct CodedError {
     pub(super) code: AgentErrorCode,
     message: String,
+}
+
+impl CodedError {
+    pub const fn code(&self) -> AgentErrorCode {
+        self.code
+    }
 }
 
 impl Display for CodedError {

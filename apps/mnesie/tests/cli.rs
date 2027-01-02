@@ -4367,6 +4367,7 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
+printf 'appel\n' >> "$here/curl-calls"
 while [ -e "$here/curl-gate" ]; do :; done
 answer=curl-response
 read -r body < "$here/curl-body" || true
@@ -4378,6 +4379,7 @@ case "$body" in
   *'"name":"detail"'*) answer=curl-detail ;;
 esac
 copy "$here/$answer" "$output"
+if [ -e "$here/curl-http-status" ]; then read -r http < "$here/curl-http-status" || true; printf '%s' "$http"; fi
 read -r status < "$here/curl-status" || true
 exit "$status"
 "#;
@@ -4429,6 +4431,11 @@ fn model_answer(finish_reason: &str, content: &Value) -> String {
 }
 
 fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
+    let job_id = start_remote_derive(env, capture_id);
+    wait_for_agent_job(env, &job_id)
+}
+
+fn start_remote_derive(env: &TestEnv, capture_id: &str) -> String {
     let created: Value = serde_json::from_slice(
         &env.command()
             .args([
@@ -4448,12 +4455,32 @@ fn run_remote_derive(env: &TestEnv, capture_id: &str) -> Value {
             .stdout,
     )
     .expect("Job de Derive distant JSON valide");
-    wait_for_agent_job(
-        env,
-        created["job"]["job_id"]
-            .as_str()
-            .expect("identifiant de Job"),
+    created["job"]["job_id"]
+        .as_str()
+        .expect("identifiant de Job")
+        .to_string()
+}
+
+/// Décrit une Source et rend le titre de sa Fiche.
+fn described_title(env: &TestEnv) -> Value {
+    let capture_id = create_text_capture(env);
+    let finished = run_remote_derive(env, &capture_id);
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    let derivative = env
+        .xdg_data
+        .join("mnesie/v2/captures")
+        .join(&capture_id)
+        .join("derivatives")
+        .join(
+            finished["derive_id"]
+                .as_str()
+                .expect("identifiant de Dérivé"),
+        );
+    let card: Value = serde_json::from_str(
+        &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
     )
+    .expect("Fiche JSON valide");
+    card["knowledge_core"]["title"].clone()
 }
 
 #[test]
@@ -4461,28 +4488,8 @@ fn a_damaged_answer_is_repaired_or_asked_again() {
     let env = TestEnv::new("remote-derive-retry");
     let damaged = remote_response("stop").replace("Bibliothèque de", "Bibliothèque试探 de");
     configure_remote_derive(&env, "0", &damaged);
-    let title = |env: &TestEnv| {
-        let capture_id = create_text_capture(env);
-        let finished = run_remote_derive(env, &capture_id);
-        assert_eq!(finished["state"], "succeeded", "{finished}");
-        let derivative = env
-            .xdg_data
-            .join("mnesie/v2/captures")
-            .join(&capture_id)
-            .join("derivatives")
-            .join(
-                finished["derive_id"]
-                    .as_str()
-                    .expect("identifiant de Dérivé"),
-            );
-        let card: Value = serde_json::from_str(
-            &fs::read_to_string(derivative.join("content")).expect("lecture de la Fiche"),
-        )
-        .expect("Fiche JSON valide");
-        card["knowledge_core"]["title"].clone()
-    };
     // Sans correction, les lettres étrangères partent seules.
-    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+    assert_eq!(described_title(&env), "Bibliothèque de graphiques Nivo");
 
     let env = TestEnv::new("remote-derive-repaired");
     configure_remote_derive(&env, "0", &damaged);
@@ -4490,13 +4497,16 @@ fn a_damaged_answer_is_repaired_or_asked_again() {
         "finish_reason": "stop", "message": {"content": "Bibliothèque libre de graphiques Nivo"},
     }]});
     fs::write(env.bin_dir.join("curl-repair"), repaired.to_string()).expect("réponse");
-    assert_eq!(title(&env), "Bibliothèque libre de graphiques Nivo");
+    assert_eq!(
+        described_title(&env),
+        "Bibliothèque libre de graphiques Nivo"
+    );
 
     // Une réponse sans fin est redemandée aussi.
     let env = TestEnv::new("remote-derive-endless");
     configure_remote_derive(&env, "0", &remote_response("length"));
     fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
-    assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+    assert_eq!(described_title(&env), "Bibliothèque de graphiques Nivo");
     let asked: Value =
         serde_json::from_slice(&fs::read(env.bin_dir.join("curl-body")).expect("seconde demande"))
             .expect("demande JSON");
@@ -4628,6 +4638,439 @@ fn a_compatible_server_receives_a_chat_request_without_reasoning() {
     assert_eq!(schema["name"], "description");
     assert_eq!(schema["strict"], true);
     assert_eq!(schema["schema"]["additionalProperties"], false);
+}
+
+/// Remplace le réglage du serveur compatible par un autre service.
+fn configure_ai(env: &TestEnv, section: &str, response: &str) {
+    env.write_config(&env.work_dir);
+    fs::write(env.work_dir.join("llm.key"), "clef-de-test\n").expect("écriture de la clé de test");
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let base = fs::read_to_string(&config).expect("lecture de la configuration de test");
+    fs::write(&config, format!("{base}\n[remote_derive]\n{section}\n"))
+        .expect("écriture de la configuration de test");
+    env.install_binary("curl", FAKE_REMOTE_CURL);
+    fs::write(env.bin_dir.join("curl-status"), "0").expect("écriture du statut");
+    fs::write(env.bin_dir.join("curl-response"), response).expect("écriture de la réponse");
+}
+
+fn key_setting(env: &TestEnv) -> String {
+    format!(
+        "api_key_file = \"{}\"",
+        env.work_dir.join("llm.key").display()
+    )
+}
+
+fn test_description() -> String {
+    let answer: Value = serde_json::from_str(&remote_response("stop")).expect("réponse de test");
+    answer["choices"][0]["message"]["content"]
+        .as_str()
+        .expect("texte")
+        .to_string()
+}
+
+/// La demande reçue par le service et les arguments de `curl`, après une Fiche réussie.
+fn request_for_a_card(env: &TestEnv) -> (Value, String) {
+    assert_eq!(described_title(env), "Bibliothèque de graphiques Nivo");
+    let body =
+        serde_json::from_slice(&fs::read(env.bin_dir.join("curl-body")).expect("demande envoyée"))
+            .expect("demande JSON");
+    let arguments =
+        fs::read_to_string(env.bin_dir.join("curl-arguments")).expect("arguments de curl");
+    assert!(!arguments.contains("clef-de-test"), "{arguments}");
+    (body, arguments)
+}
+
+#[test]
+fn openai_describes_a_source_without_the_settings_its_models_refuse() {
+    let env = TestEnv::new("ai-openai");
+    let key = key_setting(&env);
+    configure_ai(
+        &env,
+        &format!("service = \"openai\"\nmodel = \"gpt-6-luna\"\n{key}"),
+        &remote_response("stop"),
+    );
+    let (body, arguments) = request_for_a_card(&env);
+
+    assert!(arguments.ends_with("https://api.openai.com/v1/chat/completions\n"));
+    assert_eq!(body["model"], "gpt-6-luna");
+    assert_eq!(body["reasoning_effort"], "none");
+    assert_eq!(body["max_completion_tokens"], 2_500);
+    for refused in ["temperature", "max_tokens", "chat_template_kwargs"] {
+        assert!(body.get(refused).is_none(), "{refused}");
+    }
+    let sent = fs::read_to_string(env.bin_dir.join("curl-stdin")).expect("entrée de curl");
+    assert_eq!(
+        sent.trim(),
+        "header = \"Authorization: Bearer clef-de-test\""
+    );
+}
+
+#[test]
+fn anthropic_describes_a_source_through_its_own_api() {
+    let env = TestEnv::new("ai-anthropic");
+    let key = key_setting(&env);
+    let answer = json!({
+        "type": "message",
+        "stop_reason": "end_turn",
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "x"},
+            {"type": "text", "text": test_description()},
+        ],
+    });
+    configure_ai(
+        &env,
+        &format!("service = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n{key}"),
+        &answer.to_string(),
+    );
+    let (body, arguments) = request_for_a_card(&env);
+
+    assert!(arguments.ends_with("https://api.anthropic.com/v1/messages\n"));
+    assert!(arguments.contains("anthropic-version: 2026-10-21\n"));
+    assert_eq!(body["model"], "claude-haiku-5-5");
+    assert!(body["max_tokens"].as_u64() > Some(2_500));
+    for refused in ["temperature", "response_format", "chat_template_kwargs"] {
+        assert!(body.get(refused).is_none(), "{refused}");
+    }
+    assert_eq!(body["messages"][0]["content"][0]["type"], "text");
+    let format = &body["output_config"]["format"];
+    assert_eq!(format["type"], "json_schema");
+    assert_eq!(format["schema"]["additionalProperties"], false);
+    assert!(!format.to_string().contains("maxItems"), "{format}");
+    assert_eq!(
+        format["schema"]["properties"]["outils"]["description"],
+        "40 éléments au plus."
+    );
+    let sent = fs::read_to_string(env.bin_dir.join("curl-stdin")).expect("entrée de curl");
+    assert_eq!(sent.trim(), "header = \"x-api-key: clef-de-test\"");
+}
+
+#[test]
+fn ollama_describes_a_source_on_this_pc_without_a_key() {
+    let env = TestEnv::new("ai-ollama");
+    configure_ai(
+        &env,
+        "service = \"ollama\"\nmodel = \"qwen3-vl:8b\"",
+        &ollama_answer(&test_description()),
+    );
+    let (body, arguments) = request_for_a_card(&env);
+
+    assert!(arguments.ends_with("http://127.0.0.1:11434/api/chat\n"));
+    assert!(arguments.contains("--proto\n=http\n"));
+    assert_eq!(body["model"], "qwen3-vl:8b");
+    assert_eq!(body["stream"], false);
+    assert_eq!(body["think"], false);
+    assert_eq!(body["truncate"], false);
+    assert_eq!(body["options"]["num_predict"], 2_500);
+    assert_eq!(body["options"]["num_ctx"], 8_192);
+    assert_eq!(body["format"]["properties"]["outils"]["maxItems"], 40);
+    let sent = fs::read_to_string(env.bin_dir.join("curl-stdin")).expect("entrée de curl");
+    assert_eq!(sent.trim(), "");
+}
+
+fn ollama_answer(content: &str) -> String {
+    json!({
+        "done": true,
+        "done_reason": "stop",
+        "message": {"role": "assistant", "content": content},
+    })
+    .to_string()
+}
+
+#[test]
+fn an_ai_on_this_pc_answers_one_request_at_a_time() {
+    let env = TestEnv::new("ai-ollama-queue");
+    configure_ai(
+        &env,
+        "service = \"ollama\"\nmodel = \"qwen3-vl:8b\"",
+        &ollama_answer(&test_description()),
+    );
+    let gate = env.bin_dir.join("curl-gate");
+    fs::write(&gate, "").expect("fermeture du modèle");
+    let calls = || {
+        fs::read_to_string(env.bin_dir.join("curl-calls")).map_or(0, |calls| calls.lines().count())
+    };
+    // Un Envoi n'attend pas une Fiche demandée à la main : leurs deux Jobs avancent ensemble.
+    let capture_id = create_text_capture(&env);
+    let by_hand = start_remote_derive(&env, &capture_id);
+    let source = env.work_dir.join("envoi.txt");
+    fs::write(&source, "Un nouveau contenu partagé.").expect("écriture de l'Envoi");
+    let sent = start_described_batch(&env, source.to_str().expect("chemin"), "safe-local@1");
+    let asking = || {
+        fs::read_dir(env.xdg_data.join("mnesie/v2/jobs"))
+            .expect("Jobs")
+            .filter_map(|entry| fs::read(entry.ok()?.path()).ok())
+            .filter_map(|job| serde_json::from_slice::<Value>(&job).ok())
+            .filter(|job| {
+                job["state"] == "running"
+                    && job["operation"]["provider"] == "mnesie-remote-derive"
+                    && job["operation"]["kind"] == "derive"
+            })
+            .count()
+    };
+    let started = Instant::now();
+    while calls() == 0 || asking() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(30), "{}", asking());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(calls(), 1);
+    fs::remove_file(&gate).expect("ouverture du modèle");
+    for job in [&by_hand, &sent] {
+        let finished = wait_for_agent_job(&env, job);
+        assert_eq!(finished["state"], "succeeded", "{finished}");
+    }
+    assert_eq!(calls(), 2);
+}
+
+#[test]
+fn an_ai_on_this_pc_writes_a_detail_only_on_request() {
+    let jobs = |env: &TestEnv| {
+        fs::read_dir(env.xdg_data.join("mnesie/v2/jobs"))
+            .expect("Jobs")
+            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+            .filter(|job| job.contains("\"kind\": \"detail\""))
+            .count()
+    };
+    let description = test_description().replace("souvenir", "conseils");
+
+    let env = TestEnv::new("ai-compatible-detail");
+    configure_remote_derive(&env, "0", &remote_response_of("stop", "conseils"));
+    let finished = run_remote_derive(&env, &create_text_capture(&env));
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert_eq!(jobs(&env), 1);
+
+    let env = TestEnv::new("ai-ollama-detail");
+    configure_ai(
+        &env,
+        "service = \"ollama\"\nmodel = \"qwen3-vl:8b\"",
+        &ollama_answer(&description),
+    );
+    let finished = run_remote_derive(&env, &create_text_capture(&env));
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert_eq!(jobs(&env), 0);
+}
+
+#[test]
+fn http_is_pinned_to_the_address_found_on_this_pc_and_refused_on_the_internet() {
+    let env = TestEnv::new("ai-http");
+    configure_ai(
+        &env,
+        "base_url = \"http://localhost:8000/v1\"\nmodel = \"vision\"",
+        &remote_response("stop"),
+    );
+    let (_, arguments) = request_for_a_card(&env);
+    assert!(arguments.contains("--proto\n=http\n"), "{arguments}");
+    assert!(
+        arguments.contains("--resolve\nlocalhost:8000:"),
+        "{arguments}"
+    );
+    assert!(arguments.contains("--noproxy\nlocalhost\n"), "{arguments}");
+
+    for (label, address) in [
+        ("ai-http-public", "http://8.8.8.8/v1"),
+        ("ai-http-user", "https://moi:secret@llm.example/v1"),
+        ("ai-http-ftp", "ftp://192.168.1.2/v1"),
+    ] {
+        let env = TestEnv::new(label);
+        configure_ai(
+            &env,
+            &format!("base_url = \"{address}\"\nmodel = \"vision\""),
+            &remote_response("stop"),
+        );
+        let capture_id = create_text_capture(&env);
+        let finished = run_remote_derive(&env, &capture_id);
+        assert_eq!(finished["state"], "failed", "{finished}");
+        assert_eq!(
+            finished["error"]["code"], "ai_address_refused",
+            "{finished}"
+        );
+        assert!(!env.bin_dir.join("curl-arguments").exists());
+    }
+}
+
+#[test]
+fn a_service_with_its_own_address_never_sends_its_key_elsewhere() {
+    let env = TestEnv::new("ai-fixed-address");
+    let key = key_setting(&env);
+    configure_ai(
+        &env,
+        &format!(
+            "service = \"openai\"\nbase_url = \"https://llm.example/v1\"\nmodel = \"gpt-6-luna\"\n{key}"
+        ),
+        &remote_response("stop"),
+    );
+    let capture_id = create_text_capture(&env);
+    let finished = run_remote_derive(&env, &capture_id);
+    assert_eq!(finished["state"], "failed", "{finished}");
+    assert!(!env.bin_dir.join("curl-arguments").exists());
+}
+
+#[test]
+fn a_failed_call_says_what_the_person_can_fix() {
+    for (label, curl_status, http_status, response, expected) in [
+        ("key", "22", "401", "clef-de-test", "ai_key_refused"),
+        ("billing", "22", "402", "", "ai_credit_exhausted"),
+        (
+            "balance",
+            "22",
+            "400",
+            "Your credit balance is too low",
+            "ai_credit_exhausted",
+        ),
+        (
+            "quota",
+            "22",
+            "429",
+            "{\"error\":{\"code\":\"credit_balance_exhausted\"}}",
+            "ai_credit_exhausted",
+        ),
+        ("rate", "22", "429", "slow_down", "ai_rate_limited"),
+        ("model", "22", "404", "", "ai_model_unknown"),
+        ("slow", "28", "000 0.012000", "", "ai_too_slow"),
+        ("asleep", "28", "000 0.000000", "", "ai_unreachable"),
+        ("name", "6", "000", "", "ai_unreachable"),
+        ("closed", "7", "000", "", "ai_unreachable"),
+    ] {
+        let env = TestEnv::new(&format!("ai-cause-{label}"));
+        let key = key_setting(&env);
+        configure_ai(
+            &env,
+            &format!("service = \"openai\"\nmodel = \"gpt-6-luna\"\n{key}"),
+            response,
+        );
+        fs::write(env.bin_dir.join("curl-status"), curl_status).expect("statut de curl");
+        fs::write(env.bin_dir.join("curl-http-status"), http_status).expect("statut HTTP");
+        let capture_id = create_text_capture(&env);
+        let finished = run_remote_derive(&env, &capture_id);
+        assert_eq!(finished["state"], "failed", "{finished}");
+        assert_eq!(finished["error"]["code"], expected, "{label} : {finished}");
+        assert!(!finished.to_string().contains("clef-de-test"), "{finished}");
+    }
+}
+
+#[test]
+fn only_a_request_the_service_did_not_process_is_sent_again_at_once() {
+    for (label, curl_status, http_status, expected) in [
+        ("closed", "7", "000", 2),
+        ("busy", "22", "503", 2),
+        ("overloaded", "22", "529", 2),
+        // Le service a pu travailler, et facturer.
+        ("slow", "28", "000", 1),
+        ("broken", "22", "500", 1),
+        ("gateway", "22", "504", 1),
+        // Réessayer aussitôt n'y change rien.
+        ("rate", "22", "429", 1),
+        ("key", "22", "401", 1),
+    ] {
+        let env = TestEnv::new(&format!("ai-retry-{label}"));
+        let key = key_setting(&env);
+        configure_ai(
+            &env,
+            &format!("service = \"openai\"\nmodel = \"gpt-6-luna\"\n{key}"),
+            "",
+        );
+        fs::write(env.bin_dir.join("curl-status"), curl_status).expect("statut de curl");
+        fs::write(env.bin_dir.join("curl-http-status"), http_status).expect("statut HTTP");
+        let finished = run_remote_derive(&env, &create_text_capture(&env));
+        assert_eq!(finished["state"], "failed", "{finished}");
+        let calls = fs::read_to_string(env.bin_dir.join("curl-calls")).expect("appels");
+        assert_eq!(calls.lines().count(), expected, "{label}");
+        let arguments =
+            fs::read_to_string(env.bin_dir.join("curl-arguments")).expect("arguments de curl");
+        assert!(!arguments.contains("--retry"), "{arguments}");
+    }
+}
+
+#[test]
+fn an_answer_that_is_refused_or_has_another_shape_is_not_published() {
+    let wrong_theme = remote_response("stop").replace("Dashboard", "Cuisine");
+    let refusal = json!({"choices": [{
+        "finish_reason": "stop", "message": {"content": null, "refusal": "Non."},
+    }]});
+    for (label, response, expected) in [
+        ("shape", wrong_theme, "ai_answer_invalid"),
+        ("refusal", refusal.to_string(), "ai_answer_refused"),
+    ] {
+        let env = TestEnv::new(&format!("ai-answer-{label}"));
+        let key = key_setting(&env);
+        configure_ai(
+            &env,
+            &format!("service = \"openai\"\nmodel = \"gpt-6-luna\"\n{key}"),
+            &response,
+        );
+        let capture_id = create_text_capture(&env);
+        let finished = run_remote_derive(&env, &capture_id);
+        assert_eq!(finished["error"]["code"], expected, "{finished}");
+        let capture = inspect_agent_capture(&env, &capture_id);
+        assert_eq!(capture["derivatives"].as_array().map(Vec::len), Some(0));
+    }
+}
+
+#[test]
+fn an_answer_cut_or_refused_by_anthropic_or_ollama_is_not_published() {
+    let anthropic = |stop: &str| {
+        json!({"stop_reason": stop, "content": [{"type": "text", "text": test_description()}]})
+            .to_string()
+    };
+    let cut = ollama_answer(&test_description()).replace("\"stop\"", "\"length\"");
+    for (service, label, response, expected) in [
+        (
+            "anthropic",
+            "cut",
+            anthropic("max_tokens"),
+            "derive_provider_failed",
+        ),
+        (
+            "anthropic",
+            "refusal",
+            anthropic("refusal"),
+            "ai_answer_refused",
+        ),
+        (
+            "anthropic",
+            "shape",
+            anthropic("schema_enforcement_failed"),
+            "ai_answer_invalid",
+        ),
+        ("ollama", "cut", cut, "derive_provider_failed"),
+    ] {
+        let env = TestEnv::new(&format!("ai-{service}-{label}"));
+        let key = key_setting(&env);
+        configure_ai(
+            &env,
+            &format!("service = \"{service}\"\nmodel = \"modele\"\n{key}"),
+            &response,
+        );
+        let finished = run_remote_derive(&env, &create_text_capture(&env));
+        assert_eq!(finished["state"], "failed", "{service} {label}");
+        assert_eq!(finished["error"]["code"], expected, "{finished}");
+    }
+}
+
+#[test]
+fn a_missing_key_is_named_before_any_call() {
+    for (label, setting, key) in [
+        ("none", false, None),
+        ("lost", true, None),
+        ("empty", true, Some("\n")),
+    ] {
+        let env = TestEnv::new(&format!("ai-key-{label}"));
+        let path = key_setting(&env);
+        let setting = if setting { path.as_str() } else { "" };
+        configure_ai(
+            &env,
+            &format!("service = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n{setting}"),
+            "",
+        );
+        let file = env.work_dir.join("llm.key");
+        match key {
+            Some(key) => fs::write(file, key).expect("clé vide"),
+            None => fs::remove_file(file).expect("clé effacée"),
+        }
+        let finished = run_remote_derive(&env, &create_text_capture(&env));
+        assert_eq!(finished["error"]["code"], "ai_key_missing", "{finished}");
+        assert!(!env.bin_dir.join("curl-arguments").exists());
+    }
 }
 
 #[test]
@@ -8284,6 +8727,10 @@ fn let_retry_delay_pass(env: &TestEnv) {
 
 /// Lance un lot vers le modèle distant et attend sa fin.
 fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Value {
+    wait_for_agent_job(env, &start_described_batch(env, source, capture_policy))
+}
+
+fn start_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> String {
     let created: Value = serde_json::from_slice(
         &env.command()
             .args(["knowledge", "batch", "--source", source])
@@ -8297,7 +8744,10 @@ fn run_described_batch(env: &TestEnv, source: &str, capture_policy: &str) -> Val
             .stdout,
     )
     .expect("Job de lot JSON valide");
-    wait_for_agent_job(env, created["job"]["job_id"].as_str().expect("Job parent"))
+    created["job"]["job_id"]
+        .as_str()
+        .expect("Job parent")
+        .to_string()
 }
 
 const REEL: &str = "https://www.instagram.com/p/post-1/";

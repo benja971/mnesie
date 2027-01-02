@@ -68,8 +68,7 @@ mod web_capture;
 mod youtube_capture;
 mod youtube_post;
 
-use error::CodedError;
-pub use error::{AgentErrorCode, coded_error};
+pub use error::{AgentErrorCode, CodedError, coded_error};
 use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 
 /// État d'une Capability sans objet pour ce média.
@@ -6485,6 +6484,11 @@ fn captures_dir() -> Result<PathBuf> {
     let directory = repository_dir()?.join("captures");
     fs::create_dir_all(&directory).with_context(|| format!("creating {}", directory.display()))?;
     Ok(directory)
+}
+
+/// Verrou tenu pendant une demande à une IA de ce PC.
+pub fn ai_lock_path() -> Result<PathBuf> {
+    Ok(repository_dir()?.join("ai.lock"))
 }
 
 fn job_path(job_id: &str) -> Result<PathBuf> {
