@@ -293,7 +293,8 @@ try {
   step('un partage reçu app fermée arrive aussi');
   await kill();
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
-  assert.equal((await relay.next()).text, `${LINK}deux`);
+  const second = await relay.next();
+  assert.equal(second.text, `${LINK}deux`);
 
   step('la fiche arrive app fermée, téléphone en veille profonde');
   const received = (what) => until(what, () => relay.waiting('tablette') === 0);
@@ -305,7 +306,9 @@ try {
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}trois -n ${ACTIVITY}`);
   const followed = await relay.next();
   assert.equal(followed.text, `${LINK}trois`);
-  const status = (state, more) => relay.send('tablette', { type: 'share_status', share_id: followed.id, state, updated_at: new Date().toISOString(), ...more });
+  const status = (state, more, id = followed.id) => relay.send('tablette', { type: 'share_status', share_id: id, state, updated_at: new Date().toISOString(), ...more });
+  // Sans réponse du PC, l'app attendrait aussi les partages précédents.
+  for (const { id } of [share, second]) await status('done', {}, id);
   // Débranché, Android applique ses limites de veille.
   shell('dumpsys battery unplug');
   shell('input keyevent HOME');
