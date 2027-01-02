@@ -47,7 +47,8 @@ Les tests n'ont besoin ni du modèle de transcription ni d'un compte. Ils rempla
 `parakeet-cli` par de faux programmes. Certains cherchent l'adresse de sites publics : il leur faut un
 DNS qui répond.
 
-La CI lance aussi `cargo machete` et `cargo deny check`, fournis par `nix develop`.
+La CI lance aussi `cargo machete` et `cargo deny check`, fournis par `nix develop`. Un Rust plus récent
+que celui de Nix peut signaler, avec clippy, des lignes que tu n'as pas touchées : seule la CI compte.
 
 Pour essayer à la main sans toucher à ta bibliothèque, lance `mnesie` avec un autre
 `XDG_DATA_HOME` et un autre `XDG_CONFIG_HOME`.

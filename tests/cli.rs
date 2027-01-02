@@ -8393,6 +8393,30 @@ fn a_dictated_note_is_tidied_and_its_original_can_come_back() {
 }
 
 #[test]
+fn the_phone_learns_which_machine_reads_for_this_pc() {
+    let (env, _relay, phone) = described_sync_env("sync-settings", "0");
+    let hosts = || {
+        sync_once(&env);
+        of_type(&phone.receive(), "settings")
+            .iter()
+            .map(|message| message["model_host"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hosts(), [json!("llm.example")]);
+    assert!(hosts().is_empty(), "rien de nouveau : rien n'est renvoyé");
+
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let content = fs::read_to_string(&config).expect("configuration");
+    let (before, remote) = content
+        .split_once("[remote_derive]")
+        .expect("modèle distant");
+    let (_, relay) = remote.split_once("[relay]").expect("Relais");
+    let local = format!("{before}[relay]{relay}");
+    fs::write(&config, local).expect("configuration");
+    assert_eq!(hosts(), [Value::Null]);
+}
+
+#[test]
 fn a_tidied_note_reaches_the_phone_without_waiting_for_the_relay() {
     let (env, _relay, phone) = described_sync_env("sync-dictation-news", "0");
     tidy_notes_into(&env, "Quatre colonnes");

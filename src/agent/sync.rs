@@ -27,7 +27,7 @@ use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
 };
-use crate::config::Config;
+use crate::config::{Config, RemoteDeriveConfig, config_file_path};
 use crate::model::Download;
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
@@ -423,6 +423,8 @@ struct Sent {
     /// Capture dont vient la miniature, par Entrée.
     thumbnails: BTreeMap<String, String>,
     statuses: BTreeMap<String, String>,
+    /// Dernier réglage de ce PC envoyé.
+    settings: Option<Value>,
     /// La liste complète a été annoncée après le premier envoi.
     complete: bool,
 }
@@ -550,7 +552,11 @@ impl Sync {
         self.phones_modified = relay::phones_modified()?;
         // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
         // tour suivant.
-        let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
+        let stamp = stamp(
+            &repository_dir()?,
+            &relay::directory()?,
+            &config_file_path()?,
+        )?;
         // Relire toute la bibliothèque à chaque tour userait la batterie.
         if !self.is_busy() && self.published.as_ref() == Some(&stamp) {
             return Ok(());
@@ -920,7 +926,10 @@ impl Sync {
             Ok(Delivery::Delivered)
         };
         // « Terminé » part après la fiche : le téléphone peut alors l'ouvrir.
-        let mut delivery = statuses(&mut outbox, false)?;
+        let mut delivery = outbox.settings()?;
+        if delivery == Delivery::Delivered {
+            delivery = statuses(&mut outbox, false)?;
+        }
         if delivery == Delivery::Delivered {
             delivery = outbox.library(entries)?;
         }
@@ -933,10 +942,11 @@ impl Sync {
 
 /// Une Capture, une Dérivation ou une note est publiée par un renommage : la date
 /// de son dossier change.
-fn stamp(repository: &Path, relay: &Path) -> Result<Stamp> {
+fn stamp(repository: &Path, relay: &Path, config: &Path) -> Result<Stamp> {
     let captures = repository.join("captures");
     let mut paths = vec![
         relay.join("phones.json"),
+        config.to_path_buf(),
         repository.join("annotations"),
         repository.join("additions"),
         repository.join("removed"),
@@ -1029,6 +1039,24 @@ impl Outbox<'_> {
         let delivery = self.deliver("share_status", status)?;
         if delivery == Delivery::Delivered {
             self.sent.statuses.insert(id.to_string(), digest);
+            self.save()?;
+        }
+        Ok(delivery)
+    }
+
+    /// Dit au téléphone qui reçoit ce que ce PC fait lire à un modèle.
+    fn settings(&mut self) -> Result<Delivery> {
+        let host = Config::load()?
+            .remote_derive
+            .as_ref()
+            .and_then(RemoteDeriveConfig::host);
+        let settings = json!({"model_host": host});
+        if self.sent.settings.as_ref() == Some(&settings) {
+            return Ok(Delivery::Delivered);
+        }
+        let delivery = self.deliver("settings", settings.clone())?;
+        if delivery == Delivery::Delivered {
+            self.sent.settings = Some(settings);
             self.save()?;
         }
         Ok(delivery)
@@ -1254,7 +1282,8 @@ mod tests {
     fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
         let repository = TempDir::new().unwrap();
         let relay = TempDir::new().unwrap();
-        let read = || stamp(repository.path(), relay.path()).unwrap();
+        let config = relay.path().join("config.toml");
+        let read = || stamp(repository.path(), relay.path(), &config).unwrap();
         let old = SystemTime::now() - Duration::from_mins(1);
         let mut previous = read();
         assert_eq!(previous, read());
@@ -1276,6 +1305,9 @@ mod tests {
             previous = read();
         }
         fs::write(relay.path().join("phones.json"), "[]").unwrap();
+        assert_ne!(previous, read());
+        previous = read();
+        fs::write(&config, "").unwrap();
         assert_ne!(previous, read());
     }
 

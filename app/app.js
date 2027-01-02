@@ -1259,6 +1259,12 @@ const wantsTidy = () => {
   }
 };
 
+const tidyExplanation = (host) => {
+  if (host === null) return "Ton PC n'a pas de modèle pour le faire : ta note restera telle quelle.";
+  const model = host ? `à ${host}, le modèle réglé sur ton PC` : 'au modèle réglé sur ton PC';
+  return `Ta note est envoyée ${model}, qui enlève les hésitations. Ce que tu as dit reste gardé.`;
+};
+
 const tidySetting = () => {
   const toggle = h('button', {
     class: 'switch',
@@ -1280,7 +1286,7 @@ const tidySetting = () => {
   return h(
     'div',
     { class: 'setting' },
-    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, 'Ta note part chez Qwen, chez Weaverize, qui enlève les hésitations. Ce que tu as dit reste gardé.')),
+    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, tidyExplanation(source.state.modelHost))),
     toggle,
   );
 };

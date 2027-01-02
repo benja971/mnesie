@@ -1264,6 +1264,13 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await shareFromAndroid(page, 'https://www.instagram.com/reel/DICTEE/');
     const tidy = page.getByRole('switch', { name: 'Nettoyer ma dictée' });
     assert.equal(await tidy.getAttribute('aria-checked'), 'false');
+    // Où part la note se lit avant d'allumer, et suit le réglage du PC.
+    const explained = page.locator('#tidy-more');
+    assert.match(await explained.innerText(), /envoyée au modèle réglé sur ton PC/);
+    for (const [host, text] of [[null, /restera telle quelle/], ['llm.example', /envoyée à llm\.example, le modèle réglé sur ton PC/]]) {
+      await relay.send('phone-1', { type: 'settings', model_host: host, updated_at: date() });
+      await explained.filter({ hasText: text }).waitFor();
+    }
     await tidy.click();
     await page.getByRole('textbox').fill('euh trois, non pardon quatre colonnes');
     await shot(page, 'telephone-dictee');

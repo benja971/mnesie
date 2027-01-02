@@ -68,7 +68,7 @@ une description des images et des synonymes.
 
 **Ce qui sort du PC.** Sans API ni appareil relié : les demandes aux sites que tu captures, et le
 téléchargement du modèle depuis Hugging Face. Avec une API, elle reçoit la légende, les paroles et
-quelques images de chaque contenu, 40 au plus. Claude Code reçoit les fiches et les images qu'il lit.
+quelques images de chaque contenu, 40 au plus, et tes notes dictées si tu demandes à les nettoyer. Claude Code reçoit les fiches et les images qu'il lit.
 [Ce que voit chaque machine](https://mnesie.benjamin-niddam.dev/fonctionnement.html).
 
 ## Comment c'est fait

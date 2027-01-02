@@ -279,6 +279,10 @@ const APPLY = {
       store('thumbnails').put({ blob: toBlob(image), covers: posts, updated_at: date }, id);
     }
   },
+  settings: async (store, { model_host: host, updated_at: date }) => {
+    const known = await result(store('meta').get('settings'));
+    if (isNewer(date, known?.updated_at)) store('meta').put({ model_host: host, updated_at: date }, 'settings');
+  },
   library: async (store, { record_ids: ids, updated_at: date }) => {
     const kept = new Set(ids);
     for (const id of await result(store('records').getAllKeys())) {
@@ -394,7 +398,7 @@ export const openPhone = () => {
   const state = { kind: 'phone', entries: [], themes: [], sends: [], online: navigator.onLine, loaded: false };
 
   const load = async () => {
-    const [records, sends, heard] = await Promise.all([all('records'), all('sends'), get('meta', 'heard_at')]);
+    const [records, sends, heard, settings] = await Promise.all([all('records'), all('sends'), get('meta', 'heard_at'), get('meta', 'settings')]);
     state.entries = records
       .filter(({ record }) => record)
       .map(({ record, local }) => ({ ...record, ...local?.change }))
@@ -402,6 +406,8 @@ export const openPhone = () => {
     state.themes = ['Dashboard', 'Liste', 'Interface', "Design avec l'IA", 'Conseil SaaS', 'Agents et outils IA', 'Outils et open source', 'Autre'];
     state.sends = sends.filter((send) => !send.forgotten).sort((left, right) => right.sent_at - left.sent_at);
     state.heardAt = heard;
+    // `undefined` : le PC ne l'a pas encore dit. `null` : il n'a pas de modèle distant.
+    state.modelHost = settings?.model_host;
     state.unreadable = progress.unreadable;
     state.loaded = true;
     changed();
