@@ -5,7 +5,10 @@ import { android } from './phone.js';
 import { isPairingLink } from './relay.js';
 import { scanPairing } from './scan.js';
 
-// Un champ et son bouton, d'un seul tenant.
+/**
+ * Un champ et son bouton, d'un seul tenant.
+ * @param {{ id: string, label: string, placeholder: string, picture: string, action: string, value?: string, onsubmit: (input: HTMLInputElement) => unknown, oninput?: (value: string) => void }} bar
+ */
 const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmit, oninput }) => {
   const button = h('button', { class: 'pill primary', type: 'submit', disabled: !value }, action);
   const input = h('input', {
@@ -23,7 +26,7 @@ const entryBar = ({ id, label, placeholder, picture, action, value = '', onsubmi
       oninput?.(input.value);
     },
   });
-  const submit = async (event) => {
+  const submit = /** @param {SubmitEvent} event */ async (event) => {
     event.preventDefault();
     button.disabled = true;
     await onsubmit(input);
@@ -40,11 +43,11 @@ const APP_MISSING = 'app=absente';
 const appLink = () => {
   const here = `${location.origin}/${location.hash}`;
   const missing = `${location.origin}/?${APP_MISSING}${location.hash}`;
-  const extra = (name, value) => `S.${name}=${encodeURIComponent(value)}`;
+  const extra = /** @param {string} name @param {string} value */ (name, value) => `S.${name}=${encodeURIComponent(value)}`;
   return `intent://relier/#Intent;scheme=mnesie;package=${APP_PACKAGE};${extra('link', here)};${extra('browser_fallback_url', missing)};end`;
 };
 
-// Rend la main si la personne préfère ce navigateur à l'app.
+/** Rend la main si la personne préfère ce navigateur à l'app. */
 export const offerApp = () =>
   new Promise((stay) => {
     const isMissing = location.search.includes(APP_MISSING);
@@ -70,7 +73,7 @@ export const offerApp = () =>
 
 export const pairScreen = () => {
   const output = h('output', { class: 'failed', role: 'status' });
-  const open = (link) => {
+  const open = /** @param {string} link */ (link) => {
     // Un autre relais a son propre site : son lien ne marche pas ici.
     if (android ? !android.pair(link) : !isPairingLink(link) || new URL(link).origin !== location.origin) return false;
     location.href = link;
@@ -99,7 +102,7 @@ export const pairScreen = () => {
     },
     'Scanner le QR code',
   );
-  const connect = (input) => {
+  const connect = /** @param {HTMLInputElement} input */ (input) => {
     output.textContent = open(input.value.trim()) ? '' : "Ce lien n'est pas un lien d'appairage de Mnésie.";
   };
   const link = entryBar({ id: 'pairing', label: DEVICE.isBrowser ? "Lien d'appairage" : 'Ou colle le lien', placeholder: DEVICE.isBrowser ? 'Colle le lien affiché' : 'Ou colle le lien', picture: 'link', action: 'Relier', onsubmit: connect, oninput: () => (output.textContent = '') });

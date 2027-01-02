@@ -3,10 +3,13 @@ const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' 
 export const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' });
 const month = new Intl.DateTimeFormat('fr', { month: 'long', year: 'numeric' });
 
+/** @param {Date} date */
 export const daysAgo = (date) => {
+  /** @param {Date} value */
   const midnight = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   return Math.round((midnight(new Date()) - midnight(date)) / 86_400_000);
 };
+/** @param {number} seconds */
 export const dayGroup = (seconds) => {
   const date = new Date(seconds * 1000);
   const days = daysAgo(date);
@@ -16,6 +19,7 @@ export const dayGroup = (seconds) => {
   const name = month.format(date);
   return name[0].toUpperCase() + name.slice(1);
 };
+/** @param {number} seconds */
 export const moment = (seconds) => {
   const date = new Date(seconds * 1000);
   const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);

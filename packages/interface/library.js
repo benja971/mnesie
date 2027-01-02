@@ -14,7 +14,10 @@ import { goBack, route } from './route.js';
 import { showAdder } from './sends.js';
 import { inProgress, knownAi, laptopStatus, modelNotice, sendSummary } from './status.js';
 
-// Filtre ou trie la liste affichée, qui repart du haut.
+/**
+ * Filtre ou trie la liste affichée, qui repart du haut.
+ * @param {Partial<typeof ui>} change
+ */
 export const refine = (change) => {
   const move = wantsMotion() ? rearrange() : null;
   Object.assign(ui, change);
@@ -39,10 +42,14 @@ const emptyLibrary = () => {
   return empty(
     source.state.heardAt ? 'Rien pour le moment' : 'En attente de ton PC',
     'Les fiches arrivent dès que ton PC est allumé et connecté.',
-    h('button', { class: 'pill', type: 'button', onclick: () => source.resync() }, 'Redemander la bibliothèque'),
+    h('button', { class: 'pill', type: 'button', onclick: () => /** @type {() => Promise<void>} */ (source.resync)() }, 'Redemander la bibliothèque'),
   );
 };
 
+/**
+ * @param {Entry} entry
+ * @param {string} [current]
+ */
 const row = (entry, current) =>
   h(
     'div',
@@ -64,6 +71,10 @@ const row = (entry, current) =>
     quick({ entry }, ['claude', 'image', 'link']),
   );
 
+/**
+ * @param {Entry} entry
+ * @param {string} [current]
+ */
 const tile = (entry, current) =>
   h(
     'div',
@@ -79,11 +90,16 @@ const tile = (entry, current) =>
 
 // Sur le PC, les filtres sont la ligne du haut.
 const kinds = () => {
-  const kind = (name) =>
+  const kind = (/** @type {string | null} */ name) =>
     h('button', { class: 'kind', type: 'button', 'data-id': `kind-${name}`, 'aria-pressed': String(ui.filter === name), onclick: () => ui.filter !== name && refine({ filter: name }) }, name ?? 'Tout');
   return strip('kinds', { role: 'group', 'aria-label': 'Filtrer' }, [kind(null), usefulFilters().map(kind)]);
 };
 
+/**
+ * @param {string} label
+ * @param {boolean} isChosen
+ * @param {Parameters<typeof refine>[0]} change
+ */
 const option = (label, isChosen, change) =>
   h('button', { class: 'nav', type: 'button', 'aria-pressed': String(isChosen), onclick: () => refine(change) }, icon('check'), label);
 
@@ -116,31 +132,33 @@ const filterMenu = () => {
 const themeChips = () => {
   const themes = knownThemes();
   if (!themes.length && !ui.theme) return null;
-  const chip = (theme, label) =>
+  const chip = (/** @type {string | null} */ theme, /** @type {string} */ label) =>
     h('button', { class: 'chip', type: 'button', 'data-id': label, 'aria-pressed': String(ui.theme === theme), onclick: () => refine({ theme }) }, label);
   return h('div', { class: 'themes' }, strip('themes', { role: 'group', 'aria-label': 'Thème' }, [chip(null, 'Tout'), themes.map((theme) => chip(theme, VIEWS[theme]))]));
 };
 
+/** @param {'list' | 'grid'} view */
 const showView = (view) => {
   if (ui.view === view) return;
   saveView(view);
   // La première fiche s'affiche sans être choisie. La grille la perdrait.
-  const card = document.querySelector('.split > .card');
-  if (card && !compact.matches && route().name !== 'reel') history.replaceState(null, '', entryLink({ id: card.dataset.entry }));
+  const card = /** @type {HTMLElement | null} */ (document.querySelector('.split > .card'));
+  if (card && !compact.matches && route().name !== 'reel') history.replaceState(null, '', entryLink({ id: /** @type {string} */ (card.dataset.entry) }));
   refine({ view });
 };
 const viewSwitch = () => {
-  const [other, label] = ui.view === 'grid' ? ['list', 'Afficher en liste'] : ['grid', 'Afficher en grille'];
+  const [other, label] = /** @type {['list' | 'grid', string]} */ ( ui.view === 'grid' ? ['list', 'Afficher en liste'] : ['grid', 'Afficher en grille']);
   // WebKitGTK garde l'infobulle d'avant le clic tant que la souris ne bouge pas : elle vaut pour les deux.
   return h('button', { class: 'round', type: 'button', 'data-id': 'view', 'aria-label': label, title: 'Liste ou grille', onclick: () => showView(other) }, icon(other));
 };
 
 // Dans l'en-tête plutôt que dans la fiche, pour que le titre garde sa largeur de la vue en liste.
-const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', title: 'Fermer la fiche (Échap)', onclick: (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('fold'));
+const closeCard = () => h('a', { class: 'round shut', href: '#/bibliotheque', 'aria-label': 'Fermer la fiche', title: 'Fermer la fiche (Échap)', onclick: /** @param {MouseEvent} event */ (event) => (event.preventDefault(), goBack('#/bibliotheque')) }, icon('fold'));
 
 // Une fenêtre étroite du PC n'a pas la colonne de gauche.
 const settingsLink = () => h('a', { class: 'round', href: '#/parametres', 'aria-label': 'Paramètres' }, icon('settings'));
 
+/** @param {string} [selected] */
 export const library = (selected) => {
   const entries = visibleEntries();
   const isGrid = ui.view === 'grid';
@@ -159,7 +177,7 @@ export const library = (selected) => {
     modelNotice(),
     aiInvitation(source, knownAi(), render),
     source.state.setup && !phones().length && h('a', { class: 'banner only-phone', href: '#/parametres/appareils' }, icon('phone'), h('span', {}, 'Relier un appareil')),
-    unreadable > 0 && h('p', { class: 'banner' }, h('span', { class: 'notice' }, `${plural(unreadable, 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`)),
+    /** @type {number} */ (unreadable) > 0 && h('p', { class: 'banner' }, h('span', { class: 'notice' }, `${plural(/** @type {number} */ (unreadable), 'message')} du PC illisible ici. Relie de nouveau ${DEVICE.this}.`)),
     summary && h('button', { class: 'banner only-phone', type: 'button', onclick: () => showAdder() }, inProgress().length ? progress(0.6) : h('i', { class: 'dot' }), h('span', { class: 'grow' }, summary), icon('forward', 13)),
     isGrid ? entries.length > 0 && h('div', { class: 'tiles' }, entries.map((entry) => tile(entry, opened?.id))) : rows(),
     !source.state.entries.length && emptyLibrary(),

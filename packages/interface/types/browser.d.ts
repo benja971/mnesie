@@ -47,3 +47,29 @@ interface FetchEvent extends ExtendableEvent {
 interface SyncEvent extends ExtendableEvent {
   tag: string;
 }
+
+/** La fenêtre du PC (WebKitGTK) : voir `apps/desktop`. Absente d'un navigateur. */
+declare var webkit: { messageHandlers?: Partial<Record<'files' | 'mnesie' | 'frame' | 'copy', { postMessage: (message: unknown) => any }>> } | undefined;
+
+/** Posé par `keepNotes`, appelé par la fenêtre du PC. */
+declare var saveNotes: (() => Promise<unknown>) | undefined;
+
+/** Le pont de l'app Android : voir `apps/android/src/dev/niddam/mnesie/Bridge.java`. */
+interface AndroidBridge {
+  pair: (link: string) => boolean;
+  keep: (id: string, envelope: string) => void;
+  delivered: (id: string) => void;
+  received: (retry: boolean) => void;
+  shares: () => string;
+  shareRead: (id: string) => void;
+  readPart: (id: string, offset: number, length: number) => string;
+  follow: () => void;
+  insets: () => string;
+  showKeyboard: () => void;
+  copy: (text: string) => boolean;
+  tap: () => void;
+  leave: () => void;
+}
+
+/** Dans l'app Android seulement. */
+declare var MnesieAndroid: AndroidBridge | undefined;

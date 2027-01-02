@@ -13,6 +13,10 @@ import { mainButton, moreButton } from './quick-actions.js';
 import { versionsBlock } from './reread.js';
 import { view } from './viewer.js';
 
+/**
+ * @param {string} title
+ * @param {string | null} [text]
+ */
 const longText = (title, text) => {
   if (!text) return null;
   const body = h('p', { class: 'clamp' }, text);
@@ -34,20 +38,28 @@ const longText = (title, text) => {
   return block(title, body, more);
 };
 
-/** Un texte souvent faux, replié avec un avertissement. */
+/**
+ * Un texte souvent faux, replié avec un avertissement.
+ * @param {string} title
+ * @param {string} warning
+ * @param {string | null} [text]
+ */
 const folded = (title, warning, text) =>
   text && h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), title), h('p', { class: 'from' }, warning), h('p', { class: 'said' }, text)));
 
+/** @param {Entry} entry */
 const transcript = (entry) => {
   const [title, warning] = noise(entry) ?? [];
   return title ? folded(title, warning, entry.transcript) : longText(transcriptTitle(entry), entry.transcript);
 };
 
+/** @param {Entry} entry */
 const screenText = (entry) =>
   // La partie détaillée a déjà une meilleure lecture des mêmes images.
   !entry.detail?.screens.length &&
   folded(ORIGINS.screen, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.', entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n'));
 
+/** @param {Entry} entry */
 const themeField = (entry) => {
   const select = h(
     'select',
@@ -58,6 +70,7 @@ const themeField = (entry) => {
   return select;
 };
 
+/** @param {Entry} entry */
 const cover = (entry) => {
   const isProfile = kindOf(entry) === 'profile';
   // L'image d'un compte ne s'agrandit pas : elle mène à son profil.
@@ -77,6 +90,7 @@ const cover = (entry) => {
     : h('div', { class: 'cover' }, content);
 };
 
+/** @param {Entry} entry */
 export const card = (entry) => {
   const link = webLink(entry.url);
   const names = headings(entry);
@@ -116,8 +130,10 @@ export const card = (entry) => {
   );
 };
 
+/** @param {string} id */
 export const detail = (id) => {
   const entry = source.state.entries.find((candidate) => candidate.id === id);
+  /** @param {MouseEvent} event */
   const back = (event) => {
     event.preventDefault();
     if (history.length > 1) history.back();

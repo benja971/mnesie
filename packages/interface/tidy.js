@@ -12,6 +12,7 @@ export const wantsTidy = () => {
   }
 };
 
+/** @param {string | null | undefined} host */
 const tidyExplanation = (host) => {
   if (host === null) return "Ton PC n'a pas de modèle pour le faire : ta note restera telle quelle.";
   const model = host ? `à ${host}, le modèle réglé sur ton PC` : 'au modèle réglé sur ton PC';

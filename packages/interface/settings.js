@@ -13,12 +13,12 @@ import { helpers, knownAi, laptopStatus, liveSessions } from './status.js';
 import { tidySetting } from './tidy.js';
 
 const startupSetting = () => {
-  const isOn = source.state.setup.opens_with_session;
+  const isOn = /** @type {Setup} */ (source.state.setup).opens_with_session;
   const change = async () => {
     const wanted = toggle.getAttribute('aria-checked') !== 'true';
     toggle.setAttribute('aria-checked', String(wanted));
     try {
-      await source.openWithSession(wanted);
+      await /** @type {LaptopSource} */ (source).openWithSession(wanted);
     } catch (error) {
       toggle.setAttribute('aria-checked', String(!wanted));
       toast(`Réglage pas enregistré : ${error.message}`, { failed: true });
@@ -33,6 +33,7 @@ const startupSetting = () => {
   );
 };
 
+/** @type {Set<string>} */
 const openedSessions = new Set();
 const assistants = () => assistantParts({ source, dayGroup, thumbnail, entryLink, laptopStatus, rerender: render, opened: openedSessions, isApart: !compact.matches });
 
@@ -49,12 +50,13 @@ const generalSettings = () =>
       typeof source.state.setup.opens_with_session === 'boolean' && startupSetting()
     : compact.matches && h('section', {}, h('h2', {}, 'Partage'), tidySetting());
 
+/** @returns {{ id: string, name: string, picture: string, about?: string, show: () => any }[]} */
 const settingsPages = () =>
-  [
+  /** @type {ReturnType<typeof settingsPages>} */ ([
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
-    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: forgetInvitation }) },
-    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi(), source)) },
+    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage(/** @type {Parameters<typeof relayPage>[0]} */ ({ source, count: phones().length, rerender: render, update, moved: forgetInvitation })) },
+    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage(/** @type {Parameters<typeof aiPage>[0]} */ ({ source, rerender: render, update })) : aiOnPhone(knownAi(), source)) },
     {
       id: 'assistants',
       name: 'Assistants',
@@ -62,11 +64,12 @@ const settingsPages = () =>
       about: helpers().length ? [helpers().map(({ name }) => name).join(', '), liveSessions().length && `${plural(liveSessions().length, 'session')} en cours`].filter(Boolean).join(' · ') : 'Aucun connecté',
       show: assistantsPage,
     },
-  ].filter(Boolean);
+  ].filter(Boolean));
 
+/** @param {string} id */
 export const settingsScreen = (id) => {
   const pages = settingsPages();
-  const back = (href) => compact.matches && h('a', { class: 'round', href, 'aria-label': 'Retour' }, icon('back'));
+  const back = /** @param {string} href */ (href) => compact.matches && h('a', { class: 'round', href, 'aria-label': 'Retour' }, icon('back'));
   const chosen = pages.find((page) => page.id === id);
   if (compact.matches) {
     if (chosen) return panel([back('#/parametres'), chosen.name], null, h('div', { class: 'scroll', 'data-scroll': `settings-${id}` }, chosen.show()));

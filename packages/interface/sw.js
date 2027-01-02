@@ -68,7 +68,10 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Le partage est écrit sur le téléphone avant toute réponse, puis envoyé.
+/**
+ * Le partage est écrit sur le téléphone avant toute réponse, puis envoyé.
+ * @param {FetchEvent} event
+ */
 const receiveShare = async (event) => {
   try {
     const form = await event.request.formData();

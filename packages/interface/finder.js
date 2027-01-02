@@ -14,17 +14,24 @@ import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
 import { adding } from './sends.js';
 
+/** @type {ReturnType<typeof buildIndex>} */
 let index;
+/** @type {Entry[] | undefined} */
 let indexed;
+/** @type {(() => void) | null} */
 export let refreshResults = null;
 // La recherche ouverte depuis la bibliothèque s'y referme.
 export let openedFromHome = false;
 
 const MAX_FOUND = 20;
 const MAX_LATEST = 8;
-// La recherche garde le choix fait dans la bibliothèque, et le montre pour qu'on puisse le retirer.
+/**
+ * La recherche garde le choix fait dans la bibliothèque, et le montre pour qu'on puisse le retirer.
+ * @param {string} query
+ */
 const found = (query) => search(currentIndex(), query, MAX_FOUND, isByChosen);
 const latest = () => source.state.entries.filter(isByChosen).slice(0, MAX_LATEST);
+/** @param {() => void} removed */
 const adderChip = (removed) => {
   if (!ui.adder) return null;
   const label = capital(byAdder());
@@ -41,6 +48,7 @@ const currentIndex = () => {
 };
 
 const suggestions = () => {
+  /** @type {Map<string, number>} */
   const counts = new Map();
   for (const entry of source.state.entries) {
     for (const term of new Set(entry.search_terms.map((value) => value.toLowerCase()))) {
@@ -50,16 +58,20 @@ const suggestions = () => {
   return [...counts].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([term]) => term);
 };
 
-// Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
-// demande sert si le champ n'était pas encore prêt à la première.
+/**
+ * Android n'ouvre pas le clavier quand la page choisit elle-même le champ. La seconde
+ * demande sert si le champ n'était pas encore prêt à la première.
+ * @param {HTMLInputElement} input
+ */
 export const startTyping = (input) => {
   input.focus({ preventScroll: true });
   input.select();
   if (!android) return;
   android.showKeyboard();
-  setTimeout(() => document.activeElement === input && android.showKeyboard(), 120);
+  setTimeout(() => document.activeElement === input && /** @type {AndroidBridge} */ (android).showKeyboard(), 120);
 };
 
+/** @param {MouseEvent} event */
 const closeFinder = (event) => {
   if (!openedFromHome) return;
   event.preventDefault();
@@ -71,6 +83,7 @@ export const finder = () => {
   const count = h('p', { class: 'sr', role: 'status' });
   const show = () => {
     const asked = ui.query.trim();
+    /** @type {(Partial<ReturnType<typeof found>[number]> & { entry: Entry })[]} */
     const shown = asked ? found(asked) : latest().map((entry) => ({ entry }));
     count.textContent = asked ? plural(shown.length, 'résultat') : '';
     tries.hidden = Boolean(asked);
@@ -108,7 +121,7 @@ export const finder = () => {
       ui.query = input.value;
       show();
     },
-    onkeydown: (event) => {
+    onkeydown: /** @param {KeyboardEvent} event */ (event) => {
       if (event.key === 'Enter') input.blur();
     },
   });
@@ -165,9 +178,9 @@ const seekTools = () => ({
   thumbnail,
   noteOf,
   // Les images se choisissent dans la fiche. Une action sans touche se fait aussi là-bas.
-  actions: (entry) => actionsFor({ entry }).filter(({ id, key }) => key && id !== 'pictures'),
+  actions: /** @param {Entry} entry */ (entry) => actionsFor({ entry }).filter(({ id, key }) => key && id !== 'pictures'),
   picks: () => pickedEntries().length,
-  isPicked: (entry) => ui.picked.has(entry.id),
+  isPicked: /** @param {Entry} entry */ (entry) => ui.picked.has(entry.id),
 });
 
 export const openFinder = () => {
@@ -179,23 +192,32 @@ export const openFinder = () => {
   }
   if (seeking) return;
   /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
-  const closed = (query) => {
+  const closed = (/** @type {string} */ query) => {
     ui.query = query;
     setSeeking(null);
   };
+  /**
+   * @param {Entry} entry
+   * @param {HTMLElement} preview
+   */
   const open = async (entry, preview) => {
     const start = preview.querySelector('.picture img')?.getBoundingClientRect();
-    seeking?.close();
+    /** @type {ReturnType<typeof openSeek> | null} */ (seeking)?.close();
     location.hash = entryLink(entry);
     showRoute();
     // L'image de l'aperçu rejoint la fiche, une fois son adresse connue.
     await source.thumbnail(entry);
-    const cover = document.querySelector('.card .cover img.thumb');
+    const cover = /** @type {HTMLImageElement | null} */ (document.querySelector('.card .cover img.thumb'));
     if (start && cover) fly(start, cover);
   };
+  /**
+   * @param {string} id
+   * @param {Entry} entry
+   * @param {{ button: HTMLElement | null, from: Element | null }} options
+   */
   const run = (id, entry, options) => {
-    if (id === 'note') seeking?.close(true);
-    return act(id, { entry }, { ...options, all: true });
+    if (id === 'note') /** @type {ReturnType<typeof openSeek> | null} */ (seeking)?.close(true);
+    return act(id, { entry }, /** @type {Parameters<typeof act>[2]} */ ({ ...options, all: true }));
   };
   setSeeking(openSeek({ ...seekTools(), open, run }, ui.query, closed));
 };
@@ -204,21 +226,27 @@ export const openFinder = () => {
 // fenêtre, dans un navigateur, elle reste une page.
 const smallWindow = () => globalThis.webkit?.messageHandlers?.mnesie;
 export const aloneFinder = () => {
-  const goTo = (address) => (smallWindow() ? smallWindow().postMessage(address) : (location.hash = address));
+  const goTo = (/** @type {string} */ address) => (smallWindow() ? /** @type {NonNullable<ReturnType<typeof smallWindow>>} */ (smallWindow()).postMessage(address) : (location.hash = address));
   const leave = () => {
     ui.picked.clear();
     // Sans adresse à montrer, la fenêtre s'efface.
     smallWindow()?.postMessage('');
   };
-  const run = (id, entry, options) => (id === 'note' ? goTo(`#/noter/${entry.id}`) : act(id, { entry }, { ...options, all: true }));
-  setSeeking(seekBox({ ...seekTools(), open: (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true }));
-  return seeking.box;
+  /**
+   * @param {string} id
+   * @param {Entry} entry
+   * @param {{ button: HTMLElement | null, from: Element | null }} options
+   */
+  const run = (id, entry, options) => (id === 'note' ? goTo(`#/noter/${entry.id}`) : act(id, { entry }, /** @type {Parameters<typeof act>[2]} */ ({ ...options, all: true })));
+  setSeeking(seekBox({ ...seekTools(), open: /** @param {Entry} entry */ (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true }));
+  return /** @type {ReturnType<typeof seekBox>} */ (seeking).box;
 };
 
 export const forgetResults = () => {
   refreshResults = null;
 };
 
+/** @param {boolean} isFromHome */
 export const setOpenedFromHome = (isFromHome) => {
   openedFromHome = isFromHome;
 };

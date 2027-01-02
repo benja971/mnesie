@@ -10,8 +10,13 @@ import { attached, sendPack } from './pictures.js';
 import { route } from './route.js';
 import { viewing } from './viewer.js';
 
+/** @typedef {{ entry: Entry }} Subject */
+/** @typedef {{ id: string, key?: string, icon: string, label: string, fits: (subject: Subject) => unknown }} Action */
+
 // Une action qui ne vaut pas pour un sujet n'est pas montrée.
+/** @param {Subject} subject */
 const linkOf = ({ entry }) => webLink(entry.url);
+/** @type {Action[]} */
 export const ACTIONS = [
   { id: 'claude', key: 'C', icon: 'claude', label: 'Copier pour Claude', fits: ({ entry }) => entry },
   // Le téléphone et le site n'ont que des miniatures.
@@ -25,24 +30,36 @@ export const ACTIONS = [
   { id: 'remove', icon: 'remove', label: 'Supprimer', fits: ({ entry }) => entry && !viewing && source.remove },
 ];
 const BY_TOUCH = ['claude', 'link', 'open'];
+/** @param {Subject} subject */
 export const actionsFor = (subject) =>
   ACTIONS.filter(({ fits }) => fits(subject)).map((action) => (action.id === 'pick' && ui.picked.has(subject.entry.id) ? { ...action, label: 'Ne plus choisir' } : action));
 
+/** @param {Element | null | undefined} node */
 export const subjectOf = (node) => {
-  const id = node?.closest('[data-entry]')?.dataset.entry;
+  const id = /** @type {HTMLElement | null | undefined} */ (node?.closest('[data-entry]'))?.dataset.entry;
   const entry = id && source.state.entries.find((candidate) => candidate.id === id);
   return entry ? { entry } : null;
 };
 // Ce que vise une touche : la ligne choisie, sinon la fiche affichée.
 export const currentSubject = () => (viewing ? { entry: viewing } : (subjectOf(document.activeElement) ?? subjectOf(document.querySelector('.shell:not(.leaving) .card'))));
 
+/** @param {Entry} entry */
 export const itemClass = (entry) => `item ${ui.picked.has(entry.id) ? 'picked' : ''}`;
+/**
+ * @param {Subject} subject
+ * @param {string[]} ids
+ */
 const roundButtons = (subject, ids) =>
   ids
-    .map((id) => ACTIONS.find((action) => action.id === id))
+    .map((id) => /** @type {Action} */ (ACTIONS.find((action) => action.id === id)))
     .filter(({ fits }) => fits(subject))
     .map(({ id, key, icon: picture, label }) => h('button', { class: 'round act', type: 'button', tabindex: -1, 'data-act': id, 'aria-label': label }, icon(picture, 14), tip(label, key)));
+/** @param {Record<string, any>} [props] */
 export const moreButton = (props) => h('button', { class: 'round act', type: 'button', 'data-act': 'more', 'aria-label': 'Toutes les actions', 'aria-haspopup': 'menu', ...props }, icon('more', 14), tip('Toutes les actions'));
+/**
+ * @param {Subject} subject
+ * @param {string[]} ids
+ */
 export const quick = (subject, ids) =>
   h(
     'span',
@@ -51,7 +68,7 @@ export const quick = (subject, ids) =>
     moreButton({ tabindex: -1 }),
   );
 export const mainButton = () => h('button', { class: 'pill primary main', type: 'button', 'data-act': 'claude' }, icon('claude', 14), 'Copier pour Claude', keys('C'));
-export const pickedEntries = () => [...ui.picked].map((id) => source.state.entries.find((entry) => entry.id === id)).filter(Boolean);
+export const pickedEntries = () => /** @type {Entry[]} */ ([...ui.picked].map((id) => source.state.entries.find((entry) => entry.id === id)).filter(Boolean));
 
 export const pickBar = () => {
   const entries = pickedEntries();
@@ -68,23 +85,24 @@ export const pickBar = () => {
 };
 // Le choix change sans redessiner l'écran : la liste garde sa place et ses mouvements.
 const showPicks = () => {
-  for (const node of document.querySelectorAll('.item[data-entry]')) node.classList.toggle('picked', ui.picked.has(node.dataset.entry));
+  for (const node of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.item[data-entry]'))) node.classList.toggle('picked', ui.picked.has(/** @type {string} */ (node.dataset.entry)));
   const before = document.querySelector('.many');
-  const known = new Set([...(before?.querySelectorAll('.pile > span') ?? [])].map((node) => node.dataset.id));
+  const known = new Set([...(/** @type {NodeListOf<HTMLElement> | undefined} */ (before?.querySelectorAll('.pile > span')) ?? [])].map((node) => node.dataset.id));
   const bar = pickBar();
   if (bar && before) {
     bar.classList.add('still');
-    for (const node of bar.querySelectorAll('.pile > span')) node.classList.toggle('new', !known.has(node.dataset.id));
+    for (const node of /** @type {NodeListOf<HTMLElement>} */ (bar.querySelectorAll('.pile > span'))) node.classList.toggle('new', !known.has(node.dataset.id));
   }
   if (before && bar) before.replaceWith(bar);
   else if (bar) document.querySelector('.shell:not(.leaving) main')?.append(bar);
   else if (before) {
     before.classList.remove('many');
     before.classList.add('many-going');
-    sink(before);
+    sink(/** @type {HTMLElement} */ (before));
   }
   return bar;
 };
+/** @param {Entry} entry */
 export const togglePick = (entry) => {
   const from = document.querySelector(`.item[data-entry="${CSS.escape(entry.id)}"] img.thumb`)?.getBoundingClientRect();
   const added = !ui.picked.delete(entry.id);
@@ -94,7 +112,7 @@ export const togglePick = (entry) => {
   if (!added || !from || !bar) return;
   // L'image rejoint la pile, mesurée à sa place définitive.
   bar.classList.add('still');
-  const target = bar.querySelector(`[data-id="${CSS.escape(`pile-${entry.id}`)}"] img.thumb`);
+  const target = /** @type {HTMLImageElement | null} */ (bar.querySelector(`[data-id="${CSS.escape(`pile-${entry.id}`)}"] img.thumb`));
   if (target) source.thumbnail(entry).then(() => {
     fly(from, target, document.body);
     if (first) bar.classList.remove('still');
@@ -105,16 +123,26 @@ export const clearPicks = () => {
   showPicks();
 };
 
+/**
+ * @param {Promise<boolean | void>} copying
+ * @param {string} text
+ */
 const say = async (copying, text) => {
   // Android 13 montre lui-même ce qui vient d'être copié.
   if (!(await copying)) toast(text);
 };
+/** @param {string} address */
 const visit = (address) => h('a', { href: address, target: '_blank', rel: 'noreferrer' }).click();
+/** @param {Entry} entry */
 const writeNote = (entry) => {
   showCard(entry);
   document.getElementById('note')?.focus();
 };
 
+/**
+ * @param {Entry[]} entries
+ * @param {string} copied
+ */
 const copyPictured = async (entries, copied) => {
   let count = 0;
   /** @type {Error | null} */
@@ -132,35 +160,42 @@ const copyPictured = async (entries, copied) => {
   };
   await copyWithPictures(prepare());
   sendPack();
-  if (failure) toast(`${copied} sans image : ${failure.message}`, { failed: true });
+  if (failure) toast(`${copied} sans image : ${/** @type {Error} */ (failure).message}`, { failed: true });
   else toast(count ? `${copied} avec ${plural(count, 'image')}` : `${copied} pour Claude`);
 };
 
+/**
+ * @param {Entry} entry
+ * @param {boolean} byKey
+ */
 const choosePictures = async (entry, byKey) => {
   showCard(entry);
   // Une fiche tout juste montrée lit d'abord ses images.
   await attached(source, [entry]);
-  /** @type {Element & { toggle?: (byKey: boolean) => void }} */ (document.querySelector('.shell:not(.leaving) .card .pack'))?.toggle?.(byKey);
+  /** @type {import('./pictures.js').PackButton | null} */ (document.querySelector('.shell:not(.leaving) .card .pack'))?.toggle?.(byKey);
 };
 
+/** @param {Entry} entry */
 const showCard = (entry) => {
   if (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(entry.id)}"]`)) return;
   location.hash = entryLink(entry);
   showRoute();
 };
 
+/** @param {Entry} entry */
 const putBack = async (entry) => {
   try {
-    await source.restore(entry);
+    await /** @type {NonNullable<Source['restore']>} */ (source.restore)(entry);
     toast('Fiche remise');
   } catch (error) {
     toast(`Pas remise : ${error.message}`, { failed: true });
   }
 };
 
+/** @param {Entry} entry */
 const removeEntry = async (entry) => {
   try {
-    await source.remove(entry);
+    await /** @type {NonNullable<Source['remove']>} */ (source.remove)(entry);
   } catch (error) {
     toast(`Pas supprimée : ${error.message}`, { failed: true });
     return;
@@ -174,11 +209,11 @@ const removeEntry = async (entry) => {
 /**
  * Fait une action et dit qu'elle est faite. `all` : sur toutes les fiches choisies. Rend `true` si c'est fait.
  * @param {string} id
- * @param {any} subject
+ * @param {Subject | null} subject
  * @param {{ button?: HTMLElement, from?: Element, all?: boolean, byKey?: boolean }} [options]
  */
 export const act = async (id, subject, { button, from, all = false, byKey = false } = {}) => {
-  const entries = all && ui.picked.size ? pickedEntries() : [subject?.entry].filter(Boolean);
+  const entries = all && ui.picked.size ? pickedEntries() : /** @type {Entry[]} */ ([subject?.entry].filter(Boolean));
   try {
     if (id === 'claude') {
       const noted = entries.map((entry) => ({ ...entry, note: noteOf(entry) }));
@@ -186,15 +221,15 @@ export const act = async (id, subject, { button, from, all = false, byKey = fals
       if (source.pictures) await copyPictured(noted, copied);
       else await say(copyText(brief(noted)), `${copied} pour Claude`);
     } else if (id === 'link') {
-      const links = entries.length ? entries.map(({ url }) => webLink(url)).filter(Boolean) : [linkOf(subject)];
+      const links = entries.length ? entries.map(({ url }) => webLink(url)).filter(Boolean) : [linkOf(/** @type {Subject} */ (subject))];
       await say(copyText(links.join('\n')), links.length > 1 ? `${links.length} liens copiés` : 'Lien copié');
     } else if (id === 'image') {
       const [entry] = entries;
       const shown = viewing && /** @type {HTMLImageElement | HTMLVideoElement} */ (document.querySelector('.viewer :is(video, img)'));
       const original = source.media(entry).find(({ mime }) => mime.startsWith('image/'))?.url;
-      await copyImage(shown ? (shown.tagName === 'VIDEO' ? shown : shown.src) : (original ?? (await source.thumbnail(entry))));
-      toast('Image copiée', { image: await source.thumbnail(entry), from });
-    } else if (id === 'open') visit(linkOf(subject));
+      await copyImage(/** @type {string | HTMLVideoElement} */ (shown ? (shown.tagName === 'VIDEO' ? shown : shown.src) : (original ?? (await source.thumbnail(entry)))));
+      toast('Image copiée', { image: /** @type {string} */ (await source.thumbnail(entry)), from });
+    } else if (id === 'open') visit(/** @type {string} */ (linkOf(/** @type {Subject} */ (subject))));
     else if (id === 'note') writeNote(entries[0]);
     else if (id === 'pictures') choosePictures(entries[0], byKey);
     else if (id === 'pick') togglePick(entries[0]);
@@ -208,8 +243,13 @@ export const act = async (id, subject, { button, from, all = false, byKey = fals
   }
 };
 
+/**
+ * @param {Subject} subject
+ * @param {Element | null} [node]
+ */
 export const menuItems = (subject, node) =>
-  actionsFor(subject).map((action) => ({ label: action.label, picture: action.icon, key: action.key, run: () => act(action.id, subject, { from: node?.querySelector('img.thumb') }) }));
+  actionsFor(subject).map((action) => ({ label: action.label, picture: action.icon, key: action.key, run: () => act(action.id, subject, { from: /** @type {Element | undefined} */ (node?.querySelector('img.thumb')) }) }));
+/** @param {Subject} subject */
 export const showSheet = (subject) =>
   openSheet(
     actionsFor(subject)

@@ -29,6 +29,7 @@ let pending = false;
 
 /* Navigation */
 
+/** @param {string} theme */
 const showTheme = (theme) => {
   const change = { theme: ui.theme === theme ? null : theme };
   if (isInLibrary()) refine(change);
@@ -38,6 +39,7 @@ const showTheme = (theme) => {
   }
 };
 
+/** @param {MouseEvent} event */
 const showAll = (event) => {
   const change = { theme: null, filter: null, adder: null };
   if (!isInLibrary()) {
@@ -51,6 +53,7 @@ const showAll = (event) => {
 // La fenêtre de l'app reçoit Ctrl N, qu'un navigateur garde pour lui.
 const inWindow = () => 'window' in document.documentElement.dataset;
 
+/** @param {string} screen */
 const side = (screen) => {
   const themes = knownThemes();
   const working = inProgress().length;
@@ -62,7 +65,7 @@ const side = (screen) => {
     h(
       'button',
       { class: 'nav adds', type: 'button', onclick: () => showAdder({ typing: true }) },
-      working ? progress(Math.max(...inProgress().map(({ state }) => SEND_STATES[state][1]))) : icon('plus'),
+      working ? progress(Math.max(...inProgress().map(({ state }) => /** @type {[string, number]} */ (SEND_STATES[state])[1]))) : icon('plus'),
       h('span', { class: 'grow' }, 'Ajouter un lien', sendSummary() && h('span', { class: 'sr' }, `, ${sendSummary()}`)),
       failed().length > 0 && h('i', { class: 'dot', title: `${failed().length} à revoir` }),
       keys(inWindow() ? 'Ctrl N' : 'A'),
@@ -95,12 +98,13 @@ const dock = () =>
   h(
     'div',
     { class: 'dock' },
-    h('a', { class: 'find', href: '#/recherche', onclick: (event) => (event.preventDefault(), openFinder()) }, icon('search', 19), 'Décris ce dont tu te souviens'),
+    h('a', { class: 'find', href: '#/recherche', onclick: /** @param {MouseEvent} event */ (event) => (event.preventDefault(), openFinder()) }, icon('search', 19), 'Décris ce dont tu te souviens'),
     h('button', { class: 'plus', type: 'button', 'aria-label': 'Ajouter un lien', onclick: () => showAdder({ typing: true }) }, icon('plus', 20)),
   );
 
 /* Affichage */
 
+/** @type {Record<string, (id: string) => any>} */
 const SCREENS = {
   bibliotheque: () => library(),
   reel: (id) => (compact.matches ? detail(id) : library(id)),
@@ -114,6 +118,7 @@ const SCREENS = {
   'partage-refuse': (message) => empty('Ce partage n’a pas pu être gardé', message, h('a', { class: 'pill', href: '#/bibliotheque' }, 'Ouvrir la bibliothèque')),
 };
 const PLAIN = new Set(['recherche', 'recherche-rapide', 'reel', 'parametres', 'sessions', 'appairer', 'partage', 'partage-lecture', 'partage-refuse']);
+/** @type {Map<string, number>} */
 const scrolls = new Map();
 let shown = '';
 
@@ -123,7 +128,12 @@ const place = () => {
   return { screen, id, key: `${screen}/${id}` };
 };
 
-// Rend le mouvement qui mène d'un écran à l'autre, ou `null`.
+/**
+ * Rend le mouvement qui mène d'un écran à l'autre, ou `null`.
+ * @param {string} screen
+ * @param {Element | null} leaving
+ * @param {string} id
+ */
 const motionTo = (screen, leaving, id) => {
   const before = shown.split('/')[0];
   if (!leaving || !compact.matches || !wantsMotion() || before === screen) return null;
@@ -153,15 +163,20 @@ const takeRequest = () => {
 };
 
 const keepScrolls = () => {
-  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(node.dataset.scroll, node.scrollTop);
-  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(node.dataset.strip, node.scrollLeft);
+  for (const node of document.querySelectorAll('[data-scroll]')) scrolls.set(/** @type {string} */ (node.dataset.scroll), node.scrollTop);
+  for (const node of document.querySelectorAll('.shell:not(.leaving) [data-strip]')) scrolls.set(/** @type {string} */ (node.dataset.strip), node.scrollLeft);
 };
 
+/** @param {Element} shell */
 const restoreScrolls = (shell) => {
-  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(node.dataset.scroll) ?? 0;
-  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(node.dataset.strip) ?? 0;
+  for (const node of shell.querySelectorAll('[data-scroll]')) node.scrollTop = scrolls.get(/** @type {string} */ (node.dataset.scroll)) ?? 0;
+  for (const node of shell.querySelectorAll('[data-strip]')) node.scrollLeft = scrolls.get(/** @type {string} */ (node.dataset.strip)) ?? 0;
 };
 
+/**
+ * @param {string} screen
+ * @param {string} id
+ */
 const makeShell = (screen, id) => {
   const waits = !source.state.loaded && screen !== 'partage-lecture' && !screen.startsWith('recherche') && screen !== 'reel';
   return h(
@@ -201,14 +216,14 @@ const render = () => {
     if (screen === 'recherche') {
       setOpenedFromHome(move === openSearch || (openedFromHome && shown.startsWith('reel/')));
       // Au retour d'une fiche, le clavier cacherait les résultats.
-      if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(shell.querySelector('#query'));
+      if (!move && !(compact.matches && shown.startsWith('reel/'))) startTyping(/** @type {HTMLInputElement} */ (shell.querySelector('#query')));
     }
   }
-  if (screen === 'recherche-rapide' && key !== shown) seeking.begin();
+  if (screen === 'recherche-rapide' && key !== shown) /** @type {NonNullable<typeof seeking>} */ (seeking).begin();
   shown = key;
   pending = false;
-  move?.(leaving, shell, {
-    ready: () => startTyping(shell.querySelector('#query')),
+  move?.(/** @type {HTMLElement} */ (leaving), shell, {
+    ready: () => startTyping(/** @type {HTMLInputElement} */ (shell.querySelector('#query'))),
     ended: drawPending,
   });
   request?.();
@@ -218,7 +233,7 @@ const showRoute = () => {
   if (place().key === shown && !['noter', 'envois'].includes(route().name) && !(route().name === 'recherche' && !compact.matches)) return;
   keepShare();
   // Une fiche qui s'ouvre ou se ferme à côté de la grille en change les colonnes.
-  const isGrid = ({ screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);
+  const isGrid = (/** @type {{ screen: string }} */ { screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);
   const move = wantsMotion() && isGrid(place()) && isGrid({ screen: shown.split('/')[0] }) && document.querySelector('[data-scroll="list"]') ? rearrange() : null;
   render();
   move?.(drawPending);
@@ -251,7 +266,11 @@ const update = () => {
 
 /* Déplacement au clavier */
 
-/** Montre une autre fiche à droite de la liste, sans redessiner la liste. */
+/**
+ * Montre une autre fiche à droite de la liste, sans redessiner la liste.
+ * @param {Entry} entry
+ * @param {{ keep?: boolean }} [options]
+ */
 const follow = (entry, { keep = false } = {}) => {
   const items = [...document.querySelectorAll('.split .item > a')];
   const next = items.find((node) => node.dataset.id === entry.id);
@@ -261,11 +280,12 @@ const follow = (entry, { keep = false } = {}) => {
   shown = place().key;
   before?.removeAttribute('aria-current');
   next.setAttribute('aria-current', 'true');
-  if (before?.matches('.row')) glide(before.parentElement, next.parentElement);
+  if (before?.matches('.row')) glide(/** @type {HTMLElement} */ (before.parentElement), /** @type {HTMLElement} */ (next.parentElement));
   closePack();
-  document.querySelector('.split > .card').replaceWith(card(entry));
+  /** @type {HTMLElement} */ (document.querySelector('.split > .card')).replaceWith(card(entry));
 };
 
+/** @param {string} key */
 const move = (key) => {
   const nodes = [...document.querySelectorAll('.shell:not(.leaving) :is(.row, .result, .tile)')];
   if (!nodes.length) return false;
@@ -273,11 +293,12 @@ const move = (key) => {
   const at = nodes.findIndex((node) => (held ? held === node || held.contains(node) : node.hasAttribute('aria-current')));
   const isGrid = nodes[0].matches('.tile');
   if (!isGrid && !key.endsWith('Up') && !key.endsWith('Down')) return false;
-  const top = (node) => node.parentElement.offsetTop;
+  /** @param {Element} node */
+  const top = (node) => /** @type {HTMLElement} */ (node.parentElement).offsetTop;
   const columns = isGrid ? nodes.filter((node) => top(node) === top(nodes[0])).length : 1;
-  const step = { ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1 }[key];
+  const step = /** @type {number} */ (/** @type {Record<string, number>} */ ({ ArrowDown: columns, ArrowUp: -columns, ArrowRight: 1, ArrowLeft: -1 })[key]);
   if (at === 0 && step < 0 && nodes[0].matches('.result')) {
-    document.getElementById('query').focus();
+    /** @type {HTMLElement} */ (document.getElementById('query')).focus();
     return true;
   }
   const next = nodes[at < 0 ? (step < 0 ? nodes.length - 1 : 0) : at + step];
@@ -365,8 +386,8 @@ const listenToKeys = () => {
     const action = isAll ? ACTIONS.find((candidate) => candidate.key?.toLowerCase() === key) : subject && actionsFor(subject).find((candidate) => candidate.key?.toLowerCase() === key);
     if (!action || event.repeat || (viewing && ['note', 'pick', 'pictures'].includes(action.id))) return;
     event.preventDefault();
-    const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(subject.entry.id)}"]`) ?? activeElement?.closest('.item'));
-    act(action.id, subject, { all: isAll, byKey: true, button: place?.querySelector(`[data-act="${action.id}"]`), from: place?.querySelector('img.thumb') });
+    const place = viewing ? document.querySelector('.viewer') : isAll ? document.querySelector('.many') : (document.querySelector(`.shell:not(.leaving) .card[data-entry="${CSS.escape(/** @type {NonNullable<typeof subject>} */ (subject).entry.id)}"]`) ?? activeElement?.closest('.item'));
+    act(action.id, subject, { all: isAll, byKey: true, button: /** @type {HTMLElement | undefined} */ (place?.querySelector(`[data-act="${action.id}"]`)), from: /** @type {Element | undefined} */ (place?.querySelector('img.thumb')) });
   });
   document.addEventListener('click', (event) => {
     const menu = /** @type {HTMLDetailsElement} */ (document.querySelector('.menu[open]'));
@@ -376,8 +397,8 @@ const listenToKeys = () => {
     if (button && !button.closest('.seek')) {
       const node = button.closest('.item, .card, .deck');
       const subject = viewing ? { entry: viewing } : subjectOf(button);
-      if (button.dataset.act === 'more') openMenu(menuItems(subject, node), button);
-      else act(button.dataset.act, subject, { button, from: node?.querySelector('img.thumb'), all: Boolean(button.closest('.many')) });
+      if (button.dataset.act === 'more') openMenu(menuItems(/** @type {NonNullable<typeof subject>} */ (subject), node), button);
+      else act(/** @type {string} */ (button.dataset.act), subject, { button, from: /** @type {Element | undefined} */ (node?.querySelector('img.thumb')), all: Boolean(button.closest('.many')) });
       return;
     }
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -390,7 +411,7 @@ const listenToKeys = () => {
     } else if (item.closest('.split')) {
       event.preventDefault();
       follow(entry);
-      item.querySelector('.row, .tile').focus({ preventScroll: true });
+      /** @type {HTMLElement} */ (item.querySelector('.row, .tile')).focus({ preventScroll: true });
     }
   });
   document.addEventListener('contextmenu', (event) => {
@@ -403,7 +424,7 @@ const listenToKeys = () => {
       return;
     }
     // La touche Menu n'a pas de position : le menu s'ouvre sous la ligne.
-    openMenu(menuItems(subject, node), event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : node);
+    openMenu(menuItems(subject, node), event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : /** @type {Element} */ (node));
   });
   const catchUp = () => setTimeout(() => pending && !isBusy() && update());
   document.addEventListener('focusout', catchUp);
@@ -423,8 +444,14 @@ const registerWorker = async () => {
   await navigator.serviceWorker.register('/sw.js', { type: 'module' });
 };
 
+/**
+ * @param {string} title
+ * @param {string} [text]
+ * @param {any} [action]
+ */
 const gate = (title, text, action) => document.body.replaceChildren(h('main', { class: 'gate' }, empty(title, text, action)));
 
+/** @param {Event} [event] */
 const openShares = async (event) => {
   const target = await readAndroidShares();
   if (!target) {
@@ -432,13 +459,13 @@ const openShares = async (event) => {
     if (event && route().name === 'partage-lecture') location.replace('#/bibliotheque');
     return;
   }
-  source.push();
+  /** @type {() => Promise<void>} */ (source.push)();
   location.replace(target);
 };
 
 const followAndroidBars = () => {
   const apply = () => {
-    const { top, bottom } = JSON.parse(android.insets());
+    const { top, bottom } = JSON.parse(/** @type {AndroidBridge} */ (android).insets());
     document.documentElement.style.setProperty('--top', `${top}px`);
     document.documentElement.style.setProperty('--bottom', `${bottom}px`);
   };
@@ -450,7 +477,7 @@ const followAndroidBars = () => {
 // dit alors de combien, et ce qui est en bas remonte d'autant.
 const followKeyboard = () => {
   const { style, classList } = document.documentElement;
-  const view = window.visualViewport;
+  const view = /** @type {VisualViewport} */ (window.visualViewport);
   let tallest = innerHeight;
   let width = innerWidth;
   const apply = () => {
@@ -463,9 +490,12 @@ const followKeyboard = () => {
   view?.addEventListener('scroll', apply);
 };
 
-// Le curseur d'une zone de texte n'a pas de position lisible : une copie coupée au curseur la donne.
+/**
+ * Le curseur d'une zone de texte n'a pas de position lisible : une copie coupée au curseur la donne.
+ * @param {HTMLTextAreaElement} field
+ */
 const caretBottom = (field) => {
-  const copy = field.cloneNode();
+  const copy = /** @type {HTMLTextAreaElement} */ (field.cloneNode());
   copy.value = field.value.slice(0, field.selectionEnd);
   copy.style.cssText = `position: absolute; visibility: hidden; width: ${field.offsetWidth}px; min-height: 0; max-height: none`;
   field.after(copy);
@@ -474,9 +504,18 @@ const caretBottom = (field) => {
   return bottom;
 };
 
+/**
+ * @param {HTMLTextAreaElement} field
+ * @param {Element} sheet
+ */
 const showCaret = (field, sheet) => {
   const line = parseFloat(getComputedStyle(field).lineHeight);
   const bottom = caretBottom(field);
+  /**
+   * @param {number} now
+   * @param {number} top
+   * @param {number} end
+   */
   const nearest = (now, top, end) => Math.min(Math.max(now, end), top);
   field.scrollTop = nearest(field.scrollTop, bottom - line, bottom - field.clientHeight);
   const end = field.getBoundingClientRect().top + field.clientTop + bottom - field.scrollTop - sheet.getBoundingClientRect().top + sheet.scrollTop;
@@ -491,7 +530,7 @@ const followCaret = () => {
     [width, height] = [innerWidth, innerHeight];
     const field = document.activeElement;
     const sheet = field?.closest('.sheet');
-    if (isTighter && sheet && field.matches('textarea')) showCaret(field, sheet);
+    if (isTighter && sheet && /** @type {Element} */ (field).matches('textarea')) showCaret(/** @type {HTMLTextAreaElement} */ (field), sheet);
   });
 };
 
@@ -528,7 +567,7 @@ const start = async () => {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !document.querySelector('.alone')) return;
     document.querySelector('.toast')?.remove();
-    seeking.begin();
+    /** @type {NonNullable<typeof seeking>} */ (seeking).begin();
   });
   window.addEventListener('hashchange', showRoute);
   render();

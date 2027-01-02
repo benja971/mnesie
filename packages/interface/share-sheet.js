@@ -14,9 +14,11 @@ let saveShare = async () => {};
 // Sans « Terminé », la note part quand même : app quittée, geste retour, autre partage.
 export const keepShare = () => saveShare().catch((error) => toast(`Note pas enregistrée : ${error.message}`, { failed: true }));
 
+/** @param {string} id */
 export const shareSheet = (id) => {
   const send = source.state.sends.find((candidate) => candidate.id === id);
-  const kept = send?.known && source.state.entries.find((entry) => entry.id === send.entry_id);
+  const kept = /** @type {Entry | undefined} */ (send?.known && source.state.entries.find((entry) => entry.id === send.entry_id));
+  /** @type {string | null} */
   let theme = kept ? kept.theme : null;
   const chips = source.state.themes
     .filter((name) => name !== 'Autre')
@@ -36,16 +38,17 @@ export const shareSheet = (id) => {
       ),
     );
   const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' }, kept?.note ?? '');
+  /** @type {{ note: string, theme: string | null, dictated?: boolean }} */
   let saved = { note: kept?.note ?? '', theme: kept?.theme ?? null };
   saveShare = async () => {
     const before = saved;
     const written = { note: note.value.trim(), theme: theme ?? before.theme, dictated: wantsTidy() };
     const isNewNote = written.note !== before.note || (before.dictated ?? written.dictated) !== written.dictated;
-    const change = { ...(isNewNote && { note: written.note, ...(written.note && written.dictated && { dictated: true }) }), ...(written.theme !== before.theme && { theme: written.theme }) };
+    const change = /** @type {Change} */ ({ ...(isNewNote && { note: written.note, ...(written.note && written.dictated && { dictated: true }) }), ...(written.theme !== before.theme && { theme: written.theme }) });
     if (!Object.keys(change).length) return;
     saved = { ...written, dictated: isNewNote ? written.dictated : before.dictated };
     try {
-      await (kept ? source.annotate(kept, change, id) : source.annotateShare(id, change));
+      await (kept ? source.annotate(kept, change, id) : /** @type {NonNullable<Source['annotateShare']>} */ (source.annotateShare)(id, change));
     } catch (error) {
       saved = before;
       throw error;

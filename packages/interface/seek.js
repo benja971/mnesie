@@ -11,21 +11,54 @@ const MORE_ORIGINS = { ...ORIGINS, title: 'Titre', author: 'Auteur', terms: 'Mot
 const HOW = { close: 'forme proche', related: 'terme associé' };
 const CLOSING = 110;
 
-/** Le texte, avec les mots de la Requête en évidence. */
+/** @typedef {{ query: string, found: string, how: string, origins?: string[] }} WordHit */
+/** @typedef {{ words?: WordHit[], missing?: string[], phrase?: { found: boolean }, fallback?: boolean }} Why */
+/** @typedef {{ entry: Entry, match?: { origin: string, text: string }, why?: Why }} Found */
+/** @typedef {{ id: string, label: string, icon: string, key?: string }} Action */
+/**
+ * @typedef {object} SeekTools
+ * @property {(query: string) => Found[]} find
+ * @property {() => Entry[]} latest
+ * @property {() => string[]} suggestions
+ * @property {() => string | null} loading
+ * @property {() => string} empty
+ * @property {(entry: Entry) => HTMLElement} thumbnail
+ * @property {(entry: Entry) => Action[]} actions
+ * @property {(id: string, entry: Entry, options: { button: HTMLElement | null, from: Element | null }) => any} run
+ * @property {(entry: Entry, preview: HTMLElement) => void} open
+ * @property {() => HTMLElement | null} chip
+ * @property {() => number} picks
+ * @property {(entry: Entry) => boolean} isPicked
+ * @property {(entry: Entry) => string | null} noteOf
+ * @property {(now?: boolean | Event) => void} leave
+ */
+
+/**
+ * Le texte, avec les mots de la Requête en évidence.
+ * @param {string} text
+ * @param {string} query
+ */
 export const marked = (text, query) => marks(text, query).map(([piece, found]) => (found ? h('mark', {}, piece) : piece));
 
-/** Où le résultat a été trouvé, en un mot. */
-export const reason = ({ match, why }) => ORIGINS[match?.origin] ?? MORE_ORIGINS[why?.words?.[0]?.origins?.[0]] ?? 'Fiche';
+/**
+ * Où le résultat a été trouvé, en un mot.
+ * @param {{ match?: { origin: string }, why?: Why }} found
+ */
+export const reason = ({ match, why }) => /** @type {Record<string, string>} */ (ORIGINS)[/** @type {string} */ (match?.origin)] ?? /** @type {Record<string, string>} */ (MORE_ORIGINS)[/** @type {string} */ (why?.words?.[0]?.origins?.[0])] ?? 'Fiche';
 
-// Le détail du classement, mot par mot. Les champs viennent de `search`, qui peut en ajouter.
+/**
+ * Le détail du classement, mot par mot. Les champs viennent de `search`, qui peut en ajouter.
+ * @param {Found} result
+ */
 const explanation = ({ why }) => {
   if (!why?.words?.length && !why?.missing?.length) return null;
+  /** @param {WordHit} hit */
   const line = ({ query, found, how, origins = [] }) =>
     h(
       'li',
       {},
       h('mark', {}, query),
-      h('span', {}, joined(origins.map((origin) => MORE_ORIGINS[origin]).filter(Boolean).join(', ') || 'Fiche', HOW[how] && `${HOW[how]}${found && found !== query ? ` : ${found}` : ''}`)),
+      h('span', {}, joined(origins.map((origin) => /** @type {Record<string, string>} */ (MORE_ORIGINS)[origin]).filter(Boolean).join(', ') || 'Fiche', /** @type {Record<string, string>} */ (HOW)[how] && `${/** @type {Record<string, string>} */ (HOW)[how]}${found && found !== query ? ` : ${found}` : ''}`)),
     );
   return h(
     'section',
@@ -36,7 +69,7 @@ const explanation = ({ why }) => {
       {},
       (why.words ?? []).map(line),
       why.phrase?.found && h('li', {}, h('span', {}, 'Des mots se suivent, dans le même ordre')),
-      why.missing?.length > 0 && h('li', { class: 'muted' }, `Pas trouvé : ${why.missing.join(', ')}`),
+      /** @type {number} */ (why.missing?.length) > 0 && h('li', { class: 'muted' }, `Pas trouvé : ${/** @type {string[]} */ (why.missing).join(', ')}`),
     ),
   );
 };
@@ -45,8 +78,11 @@ const explanation = ({ why }) => {
  * La boîte de recherche. `tools` donne les résultats et sait agir dessus :
  * `find`, `latest`, `suggestions`, `loading`, `empty`, `thumbnail`, `actions`, `run`, `open`,
  * `chip` (le filtre en cours, à retirer, ou `null`), `picks`, `isPicked`, `noteOf`, `leave`. `alone` : dans sa propre fenêtre, qui s'efface après une copie.
+ * @param {SeekTools} tools
+ * @param {{ query?: string, alone?: boolean }} [options]
  */
 export const seekBox = (tools, { query = '', alone = false } = {}) => {
+  /** @type {Found[]} */
   let results = [];
   let position = 0;
   // La recherche précédente revient sélectionnée : écrire la remplace, mais Ctrl C copie la fiche.
@@ -70,13 +106,18 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
   const chip = tools.chip();
   const asked = () => input.value.trim();
   const current = () => results[position]?.entry;
-  const options = () => [...list.querySelectorAll('[role=option]')];
+  const options = () => [.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll('[role=option]'))];
 
   const showPreview = () => {
     const result = results[position];
     preview.hidden = !result;
     if (!result) return;
     const { entry, match } = result;
+    /**
+     * @param {string} title
+     * @param {string | null | undefined} text
+     * @param {boolean} [always]
+     */
     const block = (title, text, always) => text && (always || asked()) && h('section', { class: 'block' }, h('h3', {}, title), h('p', {}, marked(text, asked())));
     const note = tools.noteOf(entry);
     const passage = match && !['summary', 'point', 'note'].includes(match.origin) && block(reason(result), excerpt(match.text, asked(), 320));
@@ -91,7 +132,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
         explanation(result),
         block('Ta note', note, true),
         block('Résumé', entry.summary, true),
-        entry.points.length > 0 && h('section', { class: 'block' }, h('h3', {}, 'À retenir'), h('ul', {}, entry.points.map((point) => h('li', {}, marked(point, asked()))))),
+        entry.points.length > 0 && h('section', { class: 'block' }, h('h3', {}, 'À retenir'), h('ul', {}, entry.points.map((/** @type {string} */ point) => h('li', {}, marked(point, asked()))))),
         !entry.summary && !passage && block('Légende', entry.caption ?? entry.text, true),
       ),
     );
@@ -100,12 +141,18 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
 
   const showFoot = () => {
     const picked = tools.picks();
+    /**
+     * @param {any} label
+     * @param {string} name
+     * @param {() => void} run
+     * @param {Record<string, any>} [extra]
+     */
     const button = (label, name, run, extra = {}) => h('button', { type: 'button', tabindex: -1, onclick: run, ...extra }, label, keys(name));
     foot.replaceChildren(
       h('span', { class: 'grow', role: 'status' }, picked ? plural(picked, 'choisie') : asked() ? (results.length ? plural(results.length, 'résultat') : 'Aucun résultat') : ''),
       ...(current()
         ? [
-            button('Ouvrir', '↵', () => tools.open(current(), preview)),
+            button('Ouvrir', '↵', () => tools.open(/** @type {Entry} */ (current()), preview)),
             button([icon('claude', 14), h('span', {}, picked ? `Copier ${plural(picked, 'fiche')}` : 'Copier pour Claude')], 'Ctrl C', () => run('claude'), { class: 'strong', 'data-act': 'claude' }),
             button('Actions', 'Ctrl K', () => showMenu(), { 'aria-haspopup': 'menu' }),
           ]
@@ -113,6 +160,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     );
   };
 
+  /** @param {number} next */
   const choose = (next) => {
     const rows = options();
     const before = rows[position];
@@ -130,6 +178,10 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     showFoot();
   };
 
+  /**
+   * @param {Found} result
+   * @param {number} rank
+   */
   const row = (result, rank) => {
     const { entry, match } = result;
     const why = asked() && match;
@@ -137,7 +189,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
       'div',
       { class: `option ${tools.isPicked(entry) ? 'picked' : ''}`, role: 'option', id: `found-${rank}`, 'aria-selected': 'false', 'data-rank': rank },
       tools.thumbnail(entry),
-      h('span', { class: 'grow' }, h('strong', {}, entry.title), h('span', { class: 'meta' }, why ? [h('i', {}, reason(result)), ' · ', marked(excerpt(match.text, asked(), 90), asked())] : joined(author(entry), length(entry.duration_secs)))),
+      h('span', { class: 'grow' }, h('strong', {}, entry.title), h('span', { class: 'meta' }, why ? [h('i', {}, reason(result)), ' · ', marked(excerpt(/** @type {NonNullable<Found['match']>} */ (match).text, asked(), 90), asked())] : joined(author(entry), length(entry.duration_secs)))),
     );
   };
 
@@ -157,6 +209,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     position = 0;
     return kept;
   };
+  /** @param {string} text */
   const ask = (text) => {
     input.value = text;
     fresh = false;
@@ -169,10 +222,11 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     choose(Math.max(0, results.findIndex(({ entry }) => entry.id === kept)));
   };
 
+  /** @param {string} id */
   const run = async (id) => {
     const entry = current();
     if (!entry) return;
-    const button = foot.querySelector(`[data-act="${id}"]`);
+    const button = /** @type {HTMLElement | null} */ (foot.querySelector(`[data-act="${id}"]`));
     const done = await tools.run(id, entry, { button, from: preview.querySelector('img') });
     if (id === 'pick') {
       options()[position].classList.toggle('picked', tools.isPicked(entry));
@@ -184,7 +238,8 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
       tools.leave();
     }
   };
-  const showMenu = (at = foot.lastChild) => {
+  /** @param {Element | { x: number, y: number }} [at] */
+  const showMenu = (at = /** @type {Element} */ (foot.lastChild)) => {
     const entry = current();
     if (!entry) return;
     openMenu(
@@ -207,17 +262,17 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
   // Un clic dans la boîte ne prend pas le curseur.
   box.addEventListener('mousedown', (event) => event.target !== input && event.preventDefault());
   list.addEventListener('click', (event) => {
-    const option = event.target.closest('[data-rank]');
+    const option = /** @type {Element} */ (event.target).closest('[data-rank]');
     if (!option) return;
     const rank = Number(option.dataset.rank);
-    if (event.target.closest('.thumb') && tools.picks()) {
+    if (/** @type {Element} */ (event.target).closest('.thumb') && tools.picks()) {
       choose(rank);
       run('pick');
-    } else if (rank === position) tools.open(current(), preview);
+    } else if (rank === position) tools.open(/** @type {Entry} */ (current()), preview);
     else choose(rank);
   });
   list.addEventListener('contextmenu', (event) => {
-    const option = event.target.closest('[data-rank]');
+    const option = /** @type {Element} */ (event.target).closest('[data-rank]');
     if (!option) return;
     event.preventDefault();
     choose(Number(option.dataset.rank));
@@ -226,7 +281,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
   box.addEventListener('keydown', (event) => {
     const key = event.key.toLowerCase();
     const control = (event.ctrlKey || event.metaKey) && !event.altKey;
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    const step = /** @type {Record<string, number>} */ ({ ArrowDown: 1, ArrowUp: -1 })[event.key];
     event.stopPropagation();
     if (event.shiftKey || (control && key === 'a')) fresh = false;
     if (event.key === 'Escape') {
@@ -236,7 +291,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
       // Le bouton répond lui-même.
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
-      if (current()) tools.open(current(), preview);
+      if (current()) tools.open(/** @type {Entry} */ (current()), preview);
     } else if (event.key === 'Tab') {
       event.preventDefault();
       (chip?.isConnected && event.target !== chip ? chip : input).focus();
@@ -249,7 +304,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     } else if (control && !event.shiftKey) {
       // Du texte choisi dans le champ se copie et se coupe comme partout.
       if (!fresh && 'cx'.includes(key) && input.selectionStart !== input.selectionEnd) return;
-      const action = current() && tools.actions(current()).find((candidate) => candidate.key.toLowerCase() === key && candidate.id !== 'note');
+      const action = current() && tools.actions(/** @type {Entry} */ (current())).find((candidate) => /** @type {string} */ (candidate.key).toLowerCase() === key && candidate.id !== 'note');
       if (!action) return;
       event.preventDefault();
       run(action.id);
@@ -265,9 +320,15 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
   return { box, begin, refresh, query: () => input.value };
 };
 
-/** La boîte par-dessus l'écran en cours. Rend de quoi la rafraîchir et la fermer. */
+/**
+ * La boîte par-dessus l'écran en cours. Rend de quoi la rafraîchir et la fermer.
+ * @param {Omit<SeekTools, 'leave'>} tools
+ * @param {string} query
+ * @param {(query: string) => void} closed
+ */
 export const openSeek = (tools, query, closed) => {
   const dialog = h('dialog', { class: 'over', 'aria-label': 'Rechercher' });
+  /** @param {boolean | Event} [now] */
   const close = (now = false) => {
     if (!dialog.open || dialog.classList.contains('leaving')) return;
     leaveMenu();

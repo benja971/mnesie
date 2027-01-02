@@ -4,7 +4,9 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
-    "strict": false,
+    "strict": true,
+    // Nos erreurs attrapées sont des `Error` : sans cette ligne, chaque `error.message` demanderait un test.
+    "useUnknownInCatchVariables": false,
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",

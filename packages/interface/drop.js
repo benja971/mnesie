@@ -3,21 +3,29 @@
 import { h } from './dom.js';
 import { settleVeil, spreadSheets } from './motion.js';
 
+/** @typedef {{ name: string, size?: number, isFolder?: boolean }} Dropped */
+
+/** @type {Record<string, string>} */
 const READ = { pdf: 'PDF', md: 'MD', markdown: 'MD', txt: 'TXT' };
 const MAX_BYTES = 50 * 1024 * 1024;
 const SHOWN = 4;
 const KINDS_READ = 'les PDF, le Markdown et le texte';
 
+/** @param {string} name */
 const extensionOf = (name) => /[^.]\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? '';
 
-/** Pourquoi ce fichier n'est pas ajouté, ou `null`. Pendant le glissement, sa taille peut manquer. */
+/**
+ * Pourquoi ce fichier n'est pas ajouté, ou `null`. Pendant le glissement, sa taille peut manquer.
+ * @param {Dropped} file
+ */
 export const refusal = ({ name, size, isFolder }) => {
   if (isFolder) return "Ce dossier ne s'ajoute pas. Dépose les fichiers qu'il contient.";
   if (!READ[extensionOf(name)]) return `Mnésie lit ${KINDS_READ}, pas ce fichier.`;
   if (size === 0) return 'Ce fichier est vide.';
-  return size > MAX_BYTES ? 'Ce fichier dépasse 50 Mo.' : null;
+  return /** @type {number} */ (size) > MAX_BYTES ? 'Ce fichier dépasse 50 Mo.' : null;
 };
 
+/** @param {Dropped[]} files */
 const words = (files) => {
   const refused = files.filter(refusal).length;
   const added = files.length - refused;
@@ -27,15 +35,20 @@ const words = (files) => {
   return [added > 1 ? title : 'Ajouter 1 fichier', `${refused > 1 ? `${refused} autres ne seront pas ajoutés` : "1 autre ne sera pas ajouté"} : Mnésie lit ${KINDS_READ}.`];
 };
 
+/** @param {Dropped} file */
 const sheet = (file) => {
   const isRefused = Boolean(refusal(file));
   const label = READ[extensionOf(file.name)] ?? extensionOf(file.name).slice(0, 4).toUpperCase();
   return h('span', { class: `paper ${isRefused ? 'no' : ''}` }, h('i'), h('i'), h('i'), label && h('b', {}, label));
 };
 
+/** @type {HTMLDivElement | null} */
 let veil = null;
 
-/** Montre le voile pour ces fichiers, ou le met à jour. */
+/**
+ * Montre le voile pour ces fichiers, ou le met à jour.
+ * @param {Dropped[]} files
+ */
 export const showVeil = (files) => {
   const [title, detail] = words(files);
   const isRefused = files.every(refusal);
@@ -51,14 +64,17 @@ export const showVeil = (files) => {
   // Au premier plan, même quand une fenêtre de l'app est ouverte.
   veil ??= h('div', { class: 'veil', popover: 'manual', role: 'status' }, h('div', { class: 'frame' }));
   veil.classList.toggle('refused', isRefused);
-  veil.firstChild.replaceChildren(...content);
+  /** @type {Element} */ (veil.firstChild).replaceChildren(.../** @type {Node[]} */ (content));
   if (!isNew) return;
   document.body.append(veil);
   veil.showPopover();
   spreadSheets(veil);
 };
 
-/** Retire le voile. `isDropped` : les feuilles rejoignent la fenêtre d'ajout. */
+/**
+ * Retire le voile. `isDropped` : les feuilles rejoignent la fenêtre d'ajout.
+ * @param {boolean} [isDropped]
+ */
 export const hideVeil = (isDropped = false) => {
   if (!veil) return;
   settleVeil(veil, isDropped);
@@ -68,6 +84,7 @@ export const hideVeil = (isDropped = false) => {
 /**
  * Écoute les dépôts. La fenêtre du PC les reçoit à la place de la page, et les annonce par
  * `mnesie-files` : voir `apps/desktop/src/files.rs`.
+ * @param {{ canDrop: () => boolean, dropped: (files: Dropped[]) => void }} handlers
  */
 export const listenToDrops = ({ canDrop, dropped }) => {
   addEventListener('mnesie-files', ({ detail: { step, files } }) => {

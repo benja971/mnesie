@@ -3,6 +3,17 @@
 import { h, icon } from './dom.js';
 import { FROM, kindOf, placeOf, plural } from './entry.js';
 
+/**
+ * @typedef {(entry: Entry, media: { mime: string, url: string }[]) => unknown} Show
+ * @typedef {{ small: string, full: string }} Picture
+ */
+
+/**
+ * @param {Entry} entry
+ * @param {{ artifact_id?: string, time_secs?: number }} item
+ * @param {Picture | '' | undefined} picture
+ * @param {Show} show
+ */
 const shot = (entry, item, picture, show) =>
   picture &&
   h(
@@ -11,6 +22,12 @@ const shot = (entry, item, picture, show) =>
     h('img', { src: picture.small, alt: '', loading: 'lazy', decoding: 'async' }),
   );
 
+/**
+ * @param {Entry} entry
+ * @param {DetailItem} item
+ * @param {Picture | '' | undefined} picture
+ * @param {Show} show
+ */
 const row = (entry, item, picture, show) =>
   h(
     'li',
@@ -21,16 +38,21 @@ const row = (entry, item, picture, show) =>
       h('p', { class: 'rule' }, item.text),
       item.values.length > 0 && h('p', { class: 'values' }, item.values.map((value) => h('code', {}, value))),
       item.reason && h('p', {}, item.reason),
-      h('p', { class: 'from' }, [FROM[item.origin], placeOf(item)].filter(Boolean).join(' · ')),
+      h('p', { class: 'from' }, [FROM[/** @type {'said' | 'written'} */ (item.origin)], placeOf(item)].filter(Boolean).join(' · ')),
     ),
     shot(entry, item, picture, show),
   );
 
-/** `show` agrandit une image de la fiche. */
+/**
+ * `show` agrandit une image de la fiche.
+ * @param {Source} source
+ * @param {Entry} entry
+ * @param {Show} show
+ */
 export const detailBlock = (source, entry, show) => {
   const { detail } = entry;
   if (detail) {
-    const picture = (item) => item.artifact_id && source.shot?.(detail.capture_id, item.artifact_id);
+    const picture = /** @param {{ artifact_id?: string }} item */ (item) => item.artifact_id && source.shot?.(detail.capture_id, item.artifact_id);
     return h(
       'section',
       { class: 'block detailed' },
@@ -62,7 +84,7 @@ export const detailBlock = (source, entry, show) => {
       'data-id': `detail-${entry.id}`,
       onclick: async () => {
         button.disabled = true;
-        await source.detail(entry).catch((error) => {
+        await /** @type {NonNullable<Source['detail']>} */ (source.detail)(entry).catch((error) => {
           button.disabled = false;
           note.textContent = `Pas demandé : ${error.message}`;
         });
