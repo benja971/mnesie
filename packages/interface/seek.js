@@ -1,5 +1,6 @@
 // La recherche du PC : une boîte par-dessus l'écran en cours, ou seule dans sa petite
-// fenêtre quand un raccourci du bureau l'ouvre. Le curseur ne quitte jamais le champ.
+// fenêtre quand un raccourci du bureau l'ouvre. Le curseur ne quitte le champ
+// que pour retirer le filtre en cours.
 import { openMenu, leaveMenu, isMenuOpen, ticked } from './actions.js';
 import { h, icon, keys } from './dom.js';
 import { ORIGINS, author, joined, length, plural } from './entry.js';
@@ -43,7 +44,7 @@ const explanation = ({ why }) => {
 /**
  * La boîte de recherche. `tools` donne les résultats et sait agir dessus :
  * `find`, `latest`, `suggestions`, `loading`, `empty`, `thumbnail`, `actions`, `run`, `open`,
- * `picks`, `isPicked`, `noteOf`, `leave`. `alone` : dans sa propre fenêtre, qui s'efface après une copie.
+ * `chip` (le filtre en cours, à retirer, ou `null`), `picks`, `isPicked`, `noteOf`, `leave`. `alone` : dans sa propre fenêtre, qui s'efface après une copie.
  */
 export const seekBox = (tools, { query = '', alone = false } = {}) => {
   let results = [];
@@ -66,6 +67,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     'aria-label': 'Rechercher dans Mnésie',
     value: query,
   });
+  const chip = tools.chip();
   const asked = () => input.value.trim();
   const current = () => results[position]?.entry;
   const options = () => [...list.querySelectorAll('[role=option]')];
@@ -201,7 +203,7 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
   });
   input.addEventListener('mousedown', () => (fresh = false));
 
-  const box = h('div', { class: 'seek' }, h('div', { class: 'ask' }, icon('search', 18), input), tries, h('div', { class: 'middle' }, list, preview), foot);
+  const box = h('div', { class: 'seek' }, h('div', { class: 'ask' }, icon('search', 18), input, chip), tries, h('div', { class: 'middle' }, list, preview), foot);
   // Un clic dans la boîte ne prend pas le curseur.
   box.addEventListener('mousedown', (event) => event.target !== input && event.preventDefault());
   list.addEventListener('click', (event) => {
@@ -230,11 +232,15 @@ export const seekBox = (tools, { query = '', alone = false } = {}) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       tools.leave();
+    } else if (event.target === chip && [' ', 'Enter'].includes(event.key)) {
+      // Le bouton répond lui-même.
     } else if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       if (current()) tools.open(current(), preview);
-    } else if (event.key === 'Tab') event.preventDefault();
-    else if (step) {
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      (chip?.isConnected && event.target !== chip ? chip : input).focus();
+    } else if (step) {
       event.preventDefault();
       if (results[position + step]) choose(position + step);
     } else if (control && !event.shiftKey && key === 'k') {
@@ -286,5 +292,5 @@ export const openSeek = (tools, query, closed) => {
   dialog.showModal();
   seek.begin();
   unroll(dialog);
-  return { refresh: seek.refresh, close };
+  return { refresh: seek.refresh, begin: seek.begin, close };
 };

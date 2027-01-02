@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ use super::{
     record_knowledge_degradation, reference_for_artifact, sha256_file, unique_id, unlock_job,
     write_job, write_json,
 };
+use crate::config::{AiService, Config};
 use crate::resource::ResourceBudget;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -943,10 +944,15 @@ fn invoke_provider(
         )
         .with_context(|| format!("running Derive Provider `{provider_name}`"))?;
     if !process.status.success() {
-        bail!(
+        let stderr = String::from_utf8_lossy(&process.stderr);
+        let message = format!(
             "Derive Provider `{provider_name}` failed: {}",
-            String::from_utf8_lossy(&process.stderr).trim()
+            stderr.trim()
         );
+        return Err(match AgentErrorCode::from_ai_error(&stderr) {
+            Some(code) => coded_error(code, message),
+            None => anyhow!(message),
+        });
     }
     serde_json::from_slice(&process.stdout).context("reading Derive Provider response")
 }
@@ -1046,6 +1052,13 @@ fn follow_with_detail(job: &Job, capture_id: &str, derive_id: &str) -> Result<()
         .snapshot
         .allowed_recipes
         .contains(&RecipeKind::Detail)
+    {
+        return Ok(());
+    }
+    // Lire jusqu'à quarante images occuperait longtemps ce PC : la personne le demande elle-même.
+    if Config::load()?
+        .remote_derive
+        .is_some_and(|ai| ai.service == AiService::Ollama)
     {
         return Ok(());
     }

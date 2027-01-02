@@ -7,13 +7,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent::CodedError;
 use crate::config::{Config, RemoteDeriveConfig};
-use crate::inference::{Attempt, Content, Part, Question, Schema, TRUNCATED, answer, complete};
+use crate::inference::{
+    Attempt, Content, Part, Question, Schema, TRUNCATED, answer, complete, settings,
+};
 use crate::local_derive::{self, Cli, Input};
 use crate::{detail_derive, frames, profile_derive};
 
@@ -105,6 +108,14 @@ struct Description {
 }
 
 pub fn run(arguments: Vec<OsString>) -> Result<()> {
+    // Le processus qui a lancé ce Provider ne reçoit que du texte : la cause passe en tête.
+    derive(arguments).map_err(|error| match error.downcast_ref::<CodedError>() {
+        Some(coded) => anyhow!("{}: {error:#}", coded.code().as_str()),
+        None => error,
+    })
+}
+
+fn derive(arguments: Vec<OsString>) -> Result<()> {
     let cli = Cli::parse_from(arguments);
     let config = Config::load()?
         .remote_derive
@@ -164,12 +175,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
                 "voice": VOICES.iter().find(|(name, _)| *name == description.son).map(|(_, voice)| voice),
             },
         }),
-        &json!({
-            "style": "remote-vision",
-            "model": config.model,
-            "max_tokens": MAX_TOKENS,
-            "temperature": 0,
-        }),
+        &settings(&config, "remote-vision", MAX_TOKENS),
     )
 }
 
