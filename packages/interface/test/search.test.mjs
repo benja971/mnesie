@@ -152,6 +152,15 @@ test("« j'ai » n'est pas « AI »", () => {
   assert.deepEqual(search(cards, "j'ai vu une carte").map(({ entry }) => entry.title), ['Cartes']);
 });
 
+test('un choix écarte des fiches avant la coupe, sans changer les points', () => {
+  const [first, second] = search(index, 'dashboard');
+  const [next, ...rest] = search(index, 'dashboard', 1, (entry) => entry.id !== first.entry.id);
+
+  assert.equal(next.entry.id, second.entry.id);
+  assert.equal(next.score, second.score);
+  assert.deepEqual(rest, []);
+});
+
 test('un mot du titre passe devant des mentions répétées', () => {
   const subject = card('Cinq palettes de couleurs', 'Chaque palette donne ses codes');
   const mention = card('Méthode de conception', 'Choisir les couleurs, tester les couleurs, documenter les couleurs');

@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -57,23 +57,59 @@ pub struct RelayConfig {
     pub token_file: PathBuf,
 }
 
-/// Accès à une API de chat compatible `OpenAI` qui lit les images.
+/// Service qui fait tourner le modèle choisi par la personne.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiService {
+    Openai,
+    Anthropic,
+    Ollama,
+    /// Tout serveur qui parle le format de chat d'`OpenAI`, comme vLLM ou `LiteLLM`. Un réglage
+    /// écrit avant le choix du service désigne un tel serveur.
+    #[default]
+    Compatible,
+}
+
+/// Accès au modèle qui décrit les Sources et lit leurs images.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteDeriveConfig {
-    /// Racine HTTPS de l'API, `/v1` compris.
-    pub base_url: String,
+    #[serde(default)]
+    pub service: AiService,
+    /// Racine de l'API, `/v1` compris pour un serveur compatible. `OpenAI` et Anthropic ont
+    /// toujours la leur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
     /// Identifiant du modèle.
     pub model: String,
     /// Fichier qui contient seulement la clé d'API.
-    pub api_key_file: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_file: Option<PathBuf>,
 }
 
 impl RemoteDeriveConfig {
+    pub fn address(&self) -> Result<Url> {
+        let fixed = match self.service {
+            AiService::Openai => Some("https://api.openai.com/v1"),
+            AiService::Anthropic => Some("https://api.anthropic.com/v1"),
+            AiService::Ollama if self.base_url.is_none() => Some("http://127.0.0.1:11434"),
+            AiService::Ollama | AiService::Compatible => None,
+        };
+        let chosen = self.base_url.as_deref();
+        // Une clé de ce service ne doit jamais partir ailleurs.
+        if fixed.is_some() && chosen.is_some() {
+            bail!("remote_derive.base_url only applies to the `ollama` and `compatible` services");
+        }
+        let address = fixed
+            .or(chosen)
+            .context("remote_derive.base_url is missing")?;
+        Url::parse(address).context("reading remote_derive.base_url")
+    }
+
     /// Machine qui reçoit les contenus, à montrer à la personne.
     pub fn host(&self) -> Result<String> {
-        let url = Url::parse(&self.base_url).context("reading remote_derive.base_url")?;
-        let host = url
+        let address = self.address()?;
+        let host = address
             .host_str()
             .context("remote_derive.base_url names no machine")?;
         Ok(host.to_string())

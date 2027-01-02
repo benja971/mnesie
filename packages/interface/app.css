@@ -117,6 +117,10 @@ main { position: relative; min-width: 0; min-height: 0; padding: 8px 8px 8px 0; 
 .menu > summary::-webkit-details-marker { display: none; }
 .menu > div { position: absolute; right: 0; top: 34px; z-index: 5; width: 220px; padding: 5px; border: 1px solid var(--line-strong); border-radius: 10px; background: #171819; box-shadow: 0 12px 32px #000a; display: flex; flex-direction: column; }
 .menu[open] > div { transform-origin: calc(100% - 14px) 0; animation: swell var(--swell), show 90ms; }
+.menu [role='group'] { display: contents; }
+.menu h2 { padding: 10px 10px 4px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.adders > summary, .only-added { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.only-added { flex: none; }
 .menu .nav .icon { visibility: hidden; }
 .menu .nav[aria-pressed='true'] .icon { visibility: visible; }
 
@@ -561,6 +565,7 @@ dialog.going { display: block; position: fixed; z-index: 40; inset: 0; margin: a
   .results { border: 0 !important; }
   .results h2 { padding: 8px 20px 6px; font-size: 14px; font-weight: 500; color: var(--accent); }
   .suggested { flex: none; padding: 8px 0 12px; }
+  .finding .only-added { margin: 6px 16px 10px; }
   .finding > .ask { flex: none; margin: 0 16px calc(20px + var(--bottom)); padding: 0 4px 0 20px; border: 1px solid #4a4c55; border-radius: 999px; background: #26262a; }
   .finding > .ask:focus-within { border-color: var(--typing); }
   .finding > .ask input { height: 56px; font-size: 16px; }

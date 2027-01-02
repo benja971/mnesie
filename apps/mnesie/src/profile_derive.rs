@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
-use crate::inference::{Content, Part, Question, Schema};
+use crate::inference::{Content, Part, Question, Schema, settings};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_TOKENS, THEMES, complete_text, image_parts, mark_visual_coverage};
 
@@ -95,12 +95,7 @@ pub fn run(config: &RemoteDeriveConfig, request: &Request, output: &Path) -> Res
                 "theme": description.theme,
             },
         }),
-        &json!({
-            "style": "remote-vision-profile",
-            "model": config.model,
-            "max_tokens": MAX_TOKENS,
-            "temperature": 0,
-        }),
+        &settings(config, "remote-vision-profile", MAX_TOKENS),
     )
 }
 
