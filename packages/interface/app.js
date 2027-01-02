@@ -33,6 +33,11 @@ const FILTERS = {
   'Avec une note': (entry) => Boolean(entry.note),
   'Sans description': (entry) => !entry.described && !isAgentNote(entry),
 };
+// Un assistant signe ce qu'il ajoute. Ce que la personne a partagé aussi est à elle.
+const ADDERS = {
+  Moi: (entry) => !entry.added_by,
+  'Un assistant': (entry) => Boolean(entry.added_by),
+};
 const LOADING = 'Lecture de la bibliothèque…';
 
 const compact = matchMedia('(max-width: 820px)');
@@ -55,7 +60,7 @@ const saveView = (view) => {
     // Le choix vaut alors jusqu'à la fermeture.
   }
 };
-const ui = { theme: null, filter: null, view: savedView(), query: '', link: '', picked: new Set() };
+const ui = { theme: null, filter: null, adder: null, view: savedView(), query: '', link: '', picked: new Set() };
 const drafts = new Map();
 let source;
 let index;
@@ -385,13 +390,13 @@ const showTheme = (theme) => {
 };
 
 const showAll = (event) => {
-  const change = { theme: null, filter: null };
+  const change = { theme: null, filter: null, adder: null };
   if (!isInLibrary()) {
     Object.assign(ui, change);
     return;
   }
   event.preventDefault();
-  if (ui.theme || ui.filter) refine(change);
+  if (ui.theme || ui.filter || ui.adder) refine(change);
 };
 
 const knownThemes = () => Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
@@ -534,9 +539,15 @@ const showPressedChip = (behavior, within = document) => {
 
 /* Bibliothèque */
 
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+const byAdder = () => `ajouté par ${ui.adder.toLowerCase()}`;
+const isByChosen = (entry) => !ui.adder || ADDERS[ui.adder](entry);
+// Sans rien d'un assistant, il n'y a rien à trier.
+const offersAdders = () => Boolean(ui.adder) || source.state.entries.some(ADDERS['Un assistant']);
+
 const visibleEntries = () =>
   source.state.entries.filter(
-    (entry) => (!ui.theme || entry.theme === ui.theme) && (!ui.filter || FILTERS[ui.filter](entry)),
+    (entry) => (!ui.theme || entry.theme === ui.theme) && (!ui.filter || FILTERS[ui.filter](entry)) && isByChosen(entry),
   );
 
 const row = (entry, current) =>
@@ -582,16 +593,32 @@ const kinds = () => {
   return strip('kinds', { role: 'group', 'aria-label': 'Filtrer' }, [kind(null), usefulFilters().map(kind)]);
 };
 
+const option = (label, isChosen, change) =>
+  h('button', { class: 'nav', type: 'button', 'aria-pressed': String(isChosen), onclick: () => refine(change) }, icon('check'), label);
+
+// Sur le PC, à côté des filtres : les deux choix s'ajoutent.
+const adderMenu = () =>
+  offersAdders() &&
+  h(
+    'details',
+    { class: 'menu adders' },
+    h('summary', { class: `pill ${ui.adder ? 'on' : ''}` }, ui.adder ? capital(byAdder()) : 'Ajouté par', icon('down', 12)),
+    h('div', {}, option('Tous', !ui.adder, { adder: null }), Object.keys(ADDERS).map((name) => option(name, ui.adder === name, { adder: name }))),
+  );
+
 const filterMenu = () => {
-  const option = (label, filter) => {
-    const isChosen = ui.filter === filter;
-    return h('button', { class: 'nav', type: 'button', 'aria-pressed': String(isChosen), onclick: () => refine({ filter: isChosen ? null : filter }) }, icon('check'), label);
-  };
+  const chosen = [ui.filter, ui.adder && byAdder()].filter(Boolean).join(', ');
   return h(
     'details',
     { class: 'menu' },
-    h('summary', { class: `round ${ui.filter ? 'on' : ''}`, 'aria-label': ui.filter ? `Filtrer : ${ui.filter}` : 'Filtrer' }, icon('filter')),
-    h('div', {}, option('Tout', null), usefulFilters().map((name) => option(name, name))),
+    h('summary', { class: `round ${chosen ? 'on' : ''}`, 'aria-label': chosen ? `Filtrer : ${chosen}` : 'Filtrer' }, icon('filter')),
+    h(
+      'div',
+      {},
+      option('Tout', !chosen, { filter: null, adder: null }),
+      usefulFilters().map((name) => option(name, ui.filter === name, { filter: ui.filter === name ? null : name })),
+      offersAdders() && h('div', { role: 'group', 'aria-label': 'Ajouté par' }, h('h2', { 'aria-hidden': 'true' }, 'Ajouté par'), Object.keys(ADDERS).map((name) => option(name, ui.adder === name, { adder: ui.adder === name ? null : name }))),
+    ),
   );
 };
 
@@ -641,14 +668,14 @@ const library = (selected) => {
     summary && h('button', { class: 'banner only-phone', type: 'button', onclick: () => showAdder() }, inProgress().length ? progress(0.6) : h('i', { class: 'dot' }), h('span', { class: 'grow' }, summary), icon('forward', 13)),
     isGrid ? entries.length > 0 && h('div', { class: 'tiles' }, entries.map((entry) => tile(entry, opened?.id))) : rows(),
     !source.state.entries.length && emptyLibrary(),
-    source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ce filtre.'),
+    source.state.entries.length > 0 && !entries.length && empty('Rien ici', 'Aucune fiche ne correspond à ces filtres.'),
   );
   const content = opened ? h('div', { class: 'split' }, list, card(opened, isGrid && closeCard())) : list;
   const hasEntries = source.state.entries.length > 0;
   if (compact.matches) return panel('Bibliothèque', [hasEntries && [viewSwitch(), filterMenu()], settingsLink()], themeChips(), content);
   const title = ui.theme ? VIEWS[ui.theme] : 'Bibliothèque';
   if (!hasEntries) return panel(title, null, content);
-  return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), viewSwitch()), content);
+  return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), adderMenu(), viewSwitch()), content);
 };
 
 /* Fiche */
@@ -984,6 +1011,18 @@ const view = (entry, media) => {
 
 /* Recherche */
 
+const MAX_FOUND = 20;
+const MAX_LATEST = 8;
+// La recherche garde le choix fait dans la bibliothèque, et le montre pour qu'on puisse le retirer.
+const found = (query) => search(currentIndex(), query, MAX_FOUND, isByChosen);
+const latest = () => source.state.entries.filter(isByChosen).slice(0, MAX_LATEST);
+const adderChip = (removed) => {
+  if (!ui.adder) return null;
+  const label = capital(byAdder());
+  const chip = h('button', { class: 'pill on only-added', type: 'button', 'aria-label': `Retirer le filtre : ${label}`, onclick: () => ((ui.adder = null), chip.remove(), removed()) }, label, icon('cross', 12));
+  return chip;
+};
+
 const currentIndex = () => {
   if (indexed !== source.state.entries) {
     indexed = source.state.entries;
@@ -1022,10 +1061,9 @@ const finder = () => {
   const results = h('div', { class: 'results' });
   const count = h('p', { class: 'sr', role: 'status' });
   const show = () => {
-    const found = search(currentIndex(), ui.query, 20);
     const asked = ui.query.trim();
-    const shown = asked ? found : source.state.entries.slice(0, 8).map((entry) => ({ entry }));
-    count.textContent = asked ? plural(found.length, 'résultat') : '';
+    const shown = asked ? found(asked) : latest().map((entry) => ({ entry }));
+    count.textContent = asked ? plural(shown.length, 'résultat') : '';
     tries.hidden = Boolean(asked);
     results.replaceChildren(
       ...(!asked && shown.length ? [h('h2', {}, 'Dernières fiches')] : []),
@@ -1046,7 +1084,7 @@ const finder = () => {
     );
     if (!ui.query.trim() && source.state.loaded && !source.state.entries.length) results.append(h('p', {}, "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici."));
     else if (ui.query.trim() && !source.state.loaded) results.append(h('p', {}, LOADING));
-    else if (ui.query.trim() && !found.length) {
+    else if (ui.query.trim() && !shown.length) {
       results.append(h('p', {}, "Rien trouvé. Essaie un détail vu à l'écran, un mot lu ou entendu."));
     }
   };
@@ -1096,7 +1134,7 @@ const finder = () => {
   return h(
     'div',
     { class: 'panel finding' },
-    h('div', { class: 'scroll', 'data-scroll': 'search' }, count, results),
+    h('div', { class: 'scroll', 'data-scroll': 'search' }, count, adderChip(() => (show(), input.focus({ preventScroll: true }))), results),
     tries,
     h('div', { class: 'ask' }, icon('search', 19), h('label', { class: 'sr', for: 'query' }, 'Rechercher dans Mnésie'), input, h('a', { class: 'close', href: '#/bibliotheque', 'aria-label': 'Fermer', onclick: closeFinder }, icon('cross', 18))),
   );
@@ -1105,8 +1143,15 @@ const finder = () => {
 /* Recherche du PC */
 
 const seekTools = () => ({
-  find: (query) => search(currentIndex(), query, 20),
-  latest: () => source.state.entries.slice(0, 8),
+  find: found,
+  latest,
+  chip: () =>
+    adderChip(() => {
+      // Ailleurs que dans la bibliothèque, rien ne change dessous : un formulaire garde son texte.
+      if (isInLibrary()) render();
+      seeking?.begin();
+      seeking?.refresh();
+    }),
   suggestions: () => suggestions().slice(0, 3),
   loading: () => (source.state.loaded ? null : LOADING),
   empty: () => "Rien à chercher pour l'instant : aucune fiche n'est arrivée ici.",
