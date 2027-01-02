@@ -60,3 +60,5 @@ export const showPressedChip = (behavior, within = document) => {
     if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
   }
 };
+
+export const block = (title, ...content) => h('section', { class: 'block' }, h('h3', {}, title), content);

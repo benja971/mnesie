@@ -16,10 +16,12 @@ export const setSource = (chosen) => {
 export let render = () => {};
 /** Redessine l'écran dès que la personne a fini son geste. */
 export let update = () => {};
+/** Redessine l'écran si quelque chose est arrivé pendant un geste. */
+export let drawPending = () => {};
 /** Montre l'écran que demande l'adresse, s'il n'est pas déjà là. */
 export let showRoute = () => {};
 export const setDrawing = (screen) => {
-  ({ render, update, showRoute } = screen);
+  ({ render, update, drawPending, showRoute } = screen);
 };
 
 // Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
