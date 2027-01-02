@@ -96,6 +96,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Le choix de l'IA et sa clé | `src/ai.rs`, `src/agent/own_ai.rs`, `packages/interface/ai-page.js` |
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | L'écriture sur le disque et ses verrous | `src/agent/storage.rs` |
+| Le manifeste d'une Capture ou un Job | `src/agent/model.rs` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
