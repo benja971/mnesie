@@ -15,6 +15,8 @@ const FILES = [
   '/status.js',
   '/tidy.js',
   '/settings.js',
+  '/sends.js',
+  '/share-sheet.js',
   '/dom.js',
   '/entry.js',
   '/actions.js',

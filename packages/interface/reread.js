@@ -76,3 +76,5 @@ export const versionsBlock = (source, entry) => {
   const earlier = entry.earlier ?? [];
   return (offer || earlier.length > 0) && h('section', { class: 'block versions' }, h('h3', {}, 'Version de la page'), offer, earlier.map(version));
 };
+
+export const REREAD_HINT = "Si elle a changé, l'ancienne version reste dans la fiche.";
