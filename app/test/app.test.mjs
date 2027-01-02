@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import { noise } from '../entry.js';
+import { brief, noise } from '../entry.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
@@ -1349,6 +1349,33 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.reload();
     await page.locator('.synced', { hasText: "Cet appareil n'est plus appairé" }).waitFor();
     assert.equal(await page.locator('.row').count(), entries.length - 1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('un post YouTube déjà gardé est reconnu, quelle que soit la forme de son lien', async (t) => {
+  const { entries } = await (await fetch(`${PC}/api/library`)).json();
+  const relay = await startRelay();
+  t.after(relay.down);
+  const context = await browser.newContext(devices['Pixel 7']);
+  context.setDefaultTimeout(10_000);
+  try {
+    const page = await openPage(context, await relay.pair('phone-1'));
+    await page.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
+    await page.getByText('En attente de ton PC').waitFor();
+    const post = 'UgkxlhxIqTnUKILd1IqlP7G6aSiP4W-RwFia';
+    const id = createHash('sha256').update(`social:youtube:${post}`).digest('hex').slice(0, 32);
+    const entry = { ...entries.find((other) => !other.posts), id, url: `https://www.youtube.com/post/${post}`, platform: 'youtube', author: 'Doom Movies', handle: '@doom-movies-01', title: 'Quelle fin ?', media: [{ mime: 'image/jpeg' }] };
+    await relay.send('phone-1', { type: 'record', record_id: id, updated_at: new Date().toISOString(), record: entry });
+    await page.locator('.row', { hasText: 'Quelle fin ?' }).waitFor();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await shareFromAndroid(page, `https://m.youtube.com/post/${post}?si=abc`);
+    await page.getByRole('heading', { name: /^Déjà gardé le \d+/ }).waitFor();
+    assert.equal(await page.locator('.sheet a').getAttribute('href'), `#/reel/${id}`);
+    assert.match(brief([entry]), /Post YouTube de @doom-movies-01/);
+    assert.match(brief([{ ...entry, media: [{ mime: 'video/mp4' }] }]), /Vidéo YouTube de @doom-movies-01/);
+    assert.deepEqual(page.problems, []);
   } finally {
     await context.close();
   }

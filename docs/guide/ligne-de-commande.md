@@ -14,7 +14,7 @@ mnesie capture search "une expression"
 
 Sans l'app, `mnesie --download-model` télécharge le Modèle qui transcrit les vidéos, 669 Mo.
 
-`safe-web@1` capture les pages publiques, les vidéos YouTube et les publications
+`safe-web@1` capture les pages publiques, les vidéos et posts YouTube, et les publications
 Instagram ou LinkedIn. Pour ces publications, Mnésie récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une
 transcription locale via Parakeet et des keyframes via ffmpeg. Un profil Instagram
@@ -25,6 +25,9 @@ Une vidéo YouTube de 3 heures au plus est gardée en 720p, avec ses chapitres e
 description. Ses paroles viennent des sous-titres de sa langue d'origine, sinon de la
 transcription locale, limitée à 40 minutes de vidéo
 ([ADR 0022](../adr/0022-youtube-videos.md)).
+
+Un post YouTube est gardé avec son texte, ses images et son sondage, son quiz ou la vidéo
+qu'il recommande, sans ses commentaires ([ADR 0027](../adr/0027-youtube-posts.md)).
 
 `capture search` cherche ces mots tels quels dans les textes capturés, sans tenir compte des
 majuscules.

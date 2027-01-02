@@ -23,7 +23,7 @@
 2. **Un Job est écrit sur le disque**, puis un processus à part l'exécute. Un arrêt du PC ne perd
    donc rien. Deux Jobs tournent ensemble (`src/agent/admission.rs`).
 3. **La Capture** garde l'original et en extrait les textes : `social_capture.rs`,
-   `youtube_capture.rs`, `instagram_profile.rs` et `web_capture.rs`, dans `src/agent/`. Les outils
+   `youtube_capture.rs`, `youtube_post.rs`, `instagram_profile.rs` et `web_capture.rs`, dans `src/agent/`. Les outils
    externes (`ffmpeg`, `yt-dlp`, `tesseract`…) sont bornés en durée et en disque par
    `src/resource.rs`. Une Capture publiée ne change plus.
 4. **La Fiche** est écrite deux fois : tout de suite depuis les textes (`src/local_derive.rs`), puis

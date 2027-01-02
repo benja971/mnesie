@@ -63,10 +63,11 @@ const profileIn = (link) => {
   return name && !NOT_PROFILES.includes(name) ? `@${name}` : null;
 };
 
-// Même règle que `youtube_capture::video_id`.
+// Mêmes règles que `youtube_capture::Target`.
 const VIDEO = /^https?:\/\/(?:(?:[\w-]+\.)*youtube\.com\/(?:watch\?(?:[^#]*&)?v=|(?:shorts|live|embed)\/)|(?:www\.)?youtu\.be\/)([\w-]{11})(?![\w-])/i;
+const YOUTUBE_POST = /^https?:\/\/(?:[\w-]+\.)*youtube\.com\/post\/(Ug[\w-]{18,62})\/?(?:[?#]|$)/i;
 const identityOf = (link) => {
-  const video = VIDEO.exec(link ?? '')?.[1];
+  const video = (VIDEO.exec(link ?? '') ?? YOUTUBE_POST.exec(link ?? ''))?.[1];
   if (video) return `youtube:${video}`;
   const post = /^https?:\/\/(?:www\.)?instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/.exec(link ?? '')?.[1] ?? profileIn(link);
   return post && `instagram:${post}`;

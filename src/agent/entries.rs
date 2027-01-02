@@ -1106,10 +1106,13 @@ pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'s
         });
     }
     if belongs_to("youtube.com") || belongs_to("youtu.be") {
-        return youtube_capture::video_id(&canonical)
-            .map(|id| SharedSource::YouTube { url: canonical, id })
+        return youtube_capture::Target::of(&canonical)
+            .map(|target| SharedSource::YouTube {
+                url: canonical,
+                id: target.into_id(),
+            })
             .ok_or(
-                "Sur YouTube, seules les vidéos sont acceptées, pas les chaînes ni les playlists.",
+                "Sur YouTube, seuls les vidéos et les posts sont acceptés, pas les chaînes ni les playlists.",
             );
     }
     let is_linkedin = matches!(host, "linkedin.com" | "www.linkedin.com");
@@ -1849,6 +1852,20 @@ mod tests {
                 entry_id_for_url(link),
                 Some(entry_id("social:youtube:7gT8VyDOW-I"))
             );
+        }
+    }
+
+    #[test]
+    fn a_youtube_post_has_its_own_entry() {
+        let id = "UgkxlhxIqTnUKILd1IqlP7G6aSiP4W-RwFia";
+        let expected = Some(entry_id(&format!("social:youtube:{id}")));
+        for host in ["youtube.com", "www.youtube.com", "m.youtube.com"] {
+            let link = format!("https://{host}/post/{id}?si=abc");
+            assert_eq!(
+                shared_source(&link).unwrap().into_url(),
+                format!("https://www.youtube.com/post/{id}")
+            );
+            assert_eq!(entry_id_for_url(&link), expected, "{link}");
         }
     }
 

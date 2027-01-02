@@ -23,7 +23,7 @@ pub(super) enum SocialPlatform {
 }
 
 pub(super) fn classify_url(url: &str) -> Option<SocialPlatform> {
-    if youtube_capture::video_id(url).is_some() {
+    if youtube_capture::Target::of(url).is_some() {
         return Some(SocialPlatform::YouTube);
     }
     match Url::parse(url)
@@ -46,7 +46,7 @@ pub(super) struct SocialAcquisition<'a> {
 
 impl Acquisition for SocialAcquisition<'_> {
     fn source_hash(&self, _: &Path) -> Result<AcquisitionResult<String>> {
-        let url = youtube_capture::video_id(self.url).map(|id| youtube_capture::watch_url(&id));
+        let url = youtube_capture::Target::of(self.url).map(|target| target.url());
         let url = url.as_deref().unwrap_or(self.url);
         Ok(AcquisitionResult::Ready(sha256_bytes(url.as_bytes())))
     }
@@ -56,8 +56,8 @@ impl Acquisition for SocialAcquisition<'_> {
         capture: &super::publication::StagedCapture,
         source_hash: &str,
     ) -> Result<AcquisitionResult<PreparedCapture>> {
-        if let Some(id) = youtube_capture::video_id(self.url) {
-            return youtube_capture::acquire(self.job, &id, capture, source_hash);
+        if let Some(target) = youtube_capture::Target::of(self.url) {
+            return youtube_capture::acquire(self.job, &target, capture, source_hash);
         }
         if self.platform == SocialPlatform::LinkedIn {
             return acquire_linkedin(self.job, self.url, capture, source_hash);
@@ -537,6 +537,78 @@ pub(super) fn acquisition_deadline(job: &Job) -> Result<std::time::SystemTime> {
         .context("calculating social acquisition deadline")
 }
 
+/// Les images obtenues pour une publication. Une image manquante n'arrête pas les autres.
+pub(super) struct Images {
+    pub(super) artifacts: Vec<Proof>,
+    pub(super) capabilities: Vec<Capability>,
+    pub(super) media: Vec<RemoteMediaProvenance>,
+    pub(super) is_partial: bool,
+}
+
+/// Télécharge des images, chacune avec son identifiant d'Artefact. `None` si le Job est annulé.
+pub(super) fn acquire_images<'a>(
+    job: &Job,
+    staging: &Path,
+    provider: &Provider,
+    addresses: impl Iterator<Item = (String, &'a str)>,
+    byte_limit: u64,
+) -> Result<Option<Images>> {
+    let deadline = acquisition_deadline(job)?;
+    let is_cancelled = || Ok(read_job(&job.id)?.state == "cancelled");
+    let mut images = Images {
+        artifacts: Vec::new(),
+        capabilities: Vec::new(),
+        media: Vec::new(),
+        is_partial: false,
+    };
+    let mut remaining = byte_limit;
+    for (order, (id, address)) in (0..).zip(addresses) {
+        let acquired = crate::web::acquire_binary(
+            address,
+            &staging.join(format!("{id}-acquisition")),
+            deadline,
+            job.policy.snapshot.limits.disk_byte_limit,
+            remaining,
+            is_cancelled,
+        );
+        if is_cancelled()? {
+            return Ok(None);
+        }
+        let acquired = match acquired {
+            Ok(acquired) if acquired.mime.starts_with("image/") => acquired,
+            other => {
+                images.is_partial = true;
+                let error = other.map_or_else(
+                    |error| error,
+                    |found| anyhow::anyhow!("expected an image, received {}", found.mime),
+                );
+                images
+                    .capabilities
+                    .push(super::failed_capability(&id, provider.clone(), &error));
+                continue;
+            }
+        };
+        remaining = remaining.saturating_sub(acquired.size_bytes);
+        let relative = format!("proofs/{id}.{}", extension(&acquired.mime));
+        fs::copy(&acquired.path, staging.join(&relative))
+            .with_context(|| format!("materializing image {id}"))?;
+        images
+            .artifacts
+            .push(proof(staging, &id, &relative, &acquired.mime, Some(order))?);
+        images.capabilities.push(success(&id, provider.clone()));
+        images.media.push(RemoteMediaProvenance {
+            order,
+            requested_url: acquired.requested_url,
+            final_url: acquired.final_url,
+            mime: acquired.mime,
+            sha256: acquired.sha256,
+            size_bytes: acquired.size_bytes,
+            redirect_chain: acquired.redirect_chain,
+        });
+    }
+    Ok(Some(images))
+}
+
 fn linkedin_post(raw: &[u8]) -> Result<LinkedInPost> {
     let raw = std::str::from_utf8(raw).context("decoding LinkedIn metadata as UTF-8")?;
     let json = linkedin_json_ld(raw).context("finding LinkedIn JSON-LD")?;
@@ -760,7 +832,7 @@ fn instagram_media_url(metadata: &Value) -> Option<&str> {
                 .as_str()
         })
 }
-pub(super) fn extension(mime: &str) -> &'static str {
+fn extension(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
         "image/png" => "png",

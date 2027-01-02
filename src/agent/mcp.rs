@@ -38,7 +38,7 @@ const PICTURES: usize = 4;
 
 const INSTRUCTIONS: &str = "\
 Mnésie is a second brain that the user shares with you: a local library of saved posts \
-(Instagram reels, carousels and profiles, LinkedIn posts, YouTube videos), web pages, documents \
+(Instagram reels, carousels and profiles, LinkedIn posts, YouTube videos and posts), web pages, documents \
 and notes. Use it when the user asks to find, recall or compare something they saved, such as a \
 reel about a tool, an interface or a method, or something you noted for them.
 
@@ -321,7 +321,7 @@ impl KnowledgeServer {
     }
 
     /// Save a link for the user: an Instagram post or profile, a `LinkedIn` post, a `YouTube`
-    /// video or a public web page. Use it without being asked for a page that settled a question.
+    /// video or post, or a public web page. Use it without being asked for a page that settled a question.
     /// Mnésie visits the address, then a model describes what it found, so the record comes later.
     #[tool(annotations(
         title = "Save a link",

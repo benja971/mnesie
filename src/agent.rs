@@ -63,6 +63,7 @@ mod sync;
 mod transcriptions;
 mod web_capture;
 mod youtube_capture;
+mod youtube_post;
 
 use error::CodedError;
 pub use error::{AgentErrorCode, coded_error};
@@ -1206,8 +1207,8 @@ fn run_knowledge_batch_command(command: KnowledgeBatchCommand) -> Result<()> {
 }
 
 fn canonical_batch_source(source: String) -> String {
-    if let Some(id) = youtube_capture::video_id(&source) {
-        return youtube_capture::watch_url(&id);
+    if let Some(target) = youtube_capture::Target::of(&source) {
+        return target.url();
     }
     let Ok(mut url) = Url::parse(&source) else {
         return source;

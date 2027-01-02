@@ -8,7 +8,7 @@ Tu gardes un reel parce qu'il contient une idée utile. Trois semaines plus tard
 l'idée, pas du compte ni du titre. Envoie-le à Mnésie : elle garde l'original, transcrit la vidéo,
 lit le texte à l'écran et en tire une fiche. Ensuite, tu cherches avec tes mots.
 
-- **Ce qu'elle garde** : reels et posts Instagram, vidéos YouTube, posts LinkedIn, pages web, PDF,
+- **Ce qu'elle garde** : reels et posts Instagram, vidéos et posts YouTube, posts LinkedIn, pages web, PDF,
   Markdown et texte.
 - **Où on cherche** : sur le PC, sur Android même PC éteint, dans un navigateur, dans un terminal, et
   dans Claude Code par un serveur MCP.
