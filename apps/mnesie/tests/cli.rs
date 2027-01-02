@@ -8761,7 +8761,7 @@ fn knowledge_batch_keeps_a_searchable_local_card_when_the_model_fails() {
     assert_eq!(finished["state"], "partial", "{finished}");
     let item = &finished["batch_items"][0];
     assert_eq!(item["description"], "failed", "{item}");
-    assert_eq!(item["error"]["code"], "derive_provider_failed", "{item}");
+    assert_eq!(item["error"]["code"], "ai_unreachable", "{item}");
     assert!(item["derive_id"].is_string(), "{item}");
     let found = search_knowledge(&env, "caption instagram");
     assert_eq!(found.len(), 1, "{found:?}");
