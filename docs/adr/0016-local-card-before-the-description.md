@@ -19,3 +19,5 @@ Après un échec ou un arrêt du PC, `mnesie sync` et `mnesie serve` redemandent
 Le bilan d'une Source porte `description` : `pending`, `published` ou `failed`. Un lot dont une description échoue finit `partial`, avec l'erreur et la Référence de la Fiche locale. Les états d'un Envoi ne changent pas : une app déjà installée les comprend.
 
 Seule une Source venue du web est redemandée d'elle-même. Un fichier partagé reste confié au Provider local et ne part jamais vers le modèle. Retirer `[remote_derive]` de la configuration arrête aussi les reprises.
+
+Depuis l'ADR 0033, un fichier partagé part aussi, et se redemande, si la personne l'a permis.

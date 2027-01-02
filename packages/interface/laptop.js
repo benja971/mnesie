@@ -172,6 +172,11 @@ export const openLaptop = () => {
       await write('PUT', '/api/ai', ai);
       await refresh();
     },
+    /** Envoie, ou garde ici, les documents des prochains partages. */
+    sendDocuments: async (wanted) => {
+      await write('PUT', '/api/ai/documents', { sends_documents: wanted });
+      await refresh();
+    },
     unplugAi: async () => {
       await alter('/api/ai', { method: 'DELETE' });
       await refresh();

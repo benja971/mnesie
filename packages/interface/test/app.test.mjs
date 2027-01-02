@@ -166,7 +166,10 @@ test('le Modèle se télécharge tout seul, et l’app dit où il en est', async
     // Rien n'est bloqué : l'app s'utilise en attendant.
     await page.keyboard.press('a');
     await page.locator('#link').waitFor();
+    // Le port doit être libre avant de relancer.
+    const stopped = once(child, 'exit');
     child.kill();
+    await stopped;
     writeFileSync(join(bin, 'network'), '');
     child = await start();
     await page.goto(`http://localhost:${PORT + 7}/#/bibliotheque`);
@@ -436,11 +439,15 @@ if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo 
     await page.keyboard.press('Enter');
     await page.getByText('Ça marche.').waitFor();
     await shot(page, 'pc-ia-essai');
+    assert.equal(await page.getByRole('switch', { name: 'Lui confier aussi tes PDF et documents' }).getAttribute('aria-checked'), 'true');
     await page.getByRole('button', { name: 'Brancher', exact: true }).click();
     await page.getByRole('heading', { name: 'Ton IA' }).waitFor();
     await page.getByText('GPT-6 Luna · api.openai.com').waitFor();
     await page.getByText("Ce PC n'a pas de trousseau").waitFor();
     assert.ok(!(await page.content()).includes('bonne-cle'));
+    await page.getByText('Leur texte, pas le fichier').waitFor();
+    await page.getByRole('switch', { name: 'Envoyer tes PDF et documents' }).click();
+    await page.getByText('Restent sur ce PC').waitFor();
     await shot(page, 'pc-ia-branchee');
 
     // Une autre IA ne remplace celle-ci qu'une fois branchée, et n'hérite pas de sa clé.

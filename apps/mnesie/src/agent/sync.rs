@@ -449,6 +449,8 @@ struct SharedAi {
     host: String,
     model: String,
     is_on_this_pc: bool,
+    #[serde(default)]
+    sends_documents: bool,
 }
 
 impl Settings {
@@ -460,6 +462,7 @@ impl Settings {
                     service: remote.service,
                     host: remote.host()?,
                     is_on_this_pc: remote.is_on_this_pc()?,
+                    sends_documents: remote.sends_documents,
                     model: remote.model,
                 })
             })

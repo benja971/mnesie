@@ -74,6 +74,10 @@ pub enum KeyPlace {
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Choice {
     Connected(Connected),
+    /// L'IA de `config.toml`, avec l'envoi des documents réglé dans l'app.
+    Configured {
+        sends_documents: bool,
+    },
     /// La personne a débranché l'IA, même celle de `config.toml`.
     Unplugged,
 }
@@ -88,6 +92,8 @@ struct Connected {
     is_hosted: bool,
     /// Branchée alors que son essai avait échoué.
     has_failed_trial: bool,
+    #[serde(default)]
+    sends_documents: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,6 +126,10 @@ fn choice() -> Result<Option<Choice>> {
 pub fn chosen(configured: Option<RemoteDeriveConfig>) -> Result<Option<RemoteDeriveConfig>> {
     Ok(match choice()? {
         None => configured,
+        Some(Choice::Configured { sends_documents }) => configured.map(|mut ai| {
+            ai.sends_documents = sends_documents;
+            ai
+        }),
         Some(Choice::Unplugged) => None,
         Some(Choice::Connected(Connected {
             service,
@@ -128,23 +138,41 @@ pub fn chosen(configured: Option<RemoteDeriveConfig>) -> Result<Option<RemoteDer
             key,
             is_hosted,
             has_failed_trial: _,
+            sends_documents,
         })) => {
             let key = key.map_or(KeySource::Absent, KeySource::Stored);
             let mut ai = RemoteDeriveConfig::new(service, base_url, model, key);
             ai.is_hosted = is_hosted;
+            ai.sends_documents = sends_documents;
             Some(ai)
         }
     })
 }
 
 pub fn is_chosen_in_app() -> Result<bool> {
-    Ok(choice()?.is_some())
+    Ok(match choice()? {
+        Some(Choice::Connected(_) | Choice::Unplugged) => true,
+        Some(Choice::Configured { .. }) | None => false,
+    })
+}
+
+/// Change seulement l'envoi des documents à l'IA branchée.
+pub fn send_documents(sends_documents: bool) -> Result<()> {
+    let choice = match choice()? {
+        Some(Choice::Connected(connected)) => Choice::Connected(Connected {
+            sends_documents,
+            ..connected
+        }),
+        Some(Choice::Configured { .. }) | None => Choice::Configured { sends_documents },
+        Some(Choice::Unplugged) => bail!("aucune IA n'est branchée"),
+    };
+    write_private(&choice_path()?, &Some(choice))
 }
 
 pub fn has_failed_trial() -> Result<bool> {
     Ok(match choice()? {
         Some(Choice::Connected(connected)) => connected.has_failed_trial,
-        Some(Choice::Unplugged) | None => false,
+        Some(Choice::Configured { .. } | Choice::Unplugged) | None => false,
     })
 }
 
@@ -175,6 +203,7 @@ pub fn connect(
         key,
         is_hosted: ai.is_hosted,
         has_failed_trial,
+        sends_documents: ai.sends_documents,
     });
     write_private(&choice_path()?, &Some(choice))
 }

@@ -323,6 +323,11 @@ pub(super) fn admit_retry(
     Ok(())
 }
 
+/// Un fichier peut être personnel : il ne part vers l'IA que si la personne l'a permis.
+pub(super) const fn may_leave(manifest: &Manifest, sends_documents: bool) -> bool {
+    sends_documents || manifest.remote_provenance.is_some()
+}
+
 pub(super) fn publish(job: &Job) -> Result<()> {
     let JobOperation::Derive {
         capture_id,
@@ -334,6 +339,16 @@ pub(super) fn publish(job: &Job) -> Result<()> {
         bail!("Derive Worker received a non-Derive Job");
     };
     let manifest = manifest(capture_id)?;
+    // La personne a pu changer d'avis depuis la demande.
+    if provider == super::REMOTE_DERIVE_PROVIDER
+        && let Some(ai) = Config::load()?.remote_derive
+        && !may_leave(&manifest, ai.sends_documents)
+    {
+        return Err(coded_error(
+            AgentErrorCode::DocumentKeptHere,
+            "this document stays on this PC: sending documents to the AI is off",
+        ));
+    }
     let inputs = select_inputs(capture_id, &manifest, recipe.kind, &recipe.target)?;
     let derive_id = format!("derive-{}", unique_id());
     let capture_dir = captures_dir()?.join(capture_id);
