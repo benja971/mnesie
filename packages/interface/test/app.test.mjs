@@ -393,6 +393,94 @@ const openSession = (name, project) => {
   };
 };
 
+test('le PC : essayer une IA, la brancher, la changer, la débrancher', async () => {
+  const [name, config, bin] = ['own-ai', 'own-ai-config', 'own-ai-bin'];
+  [name, bin].forEach((folder) => mkdirSync(join(home, folder)));
+  ownModel(join(home, config));
+  writeLibrary(join(home, name), images);
+  // Le faux service refuse toute clé sauf « bonne-cle ». Ollama répond selon le fichier `ollama`.
+  const answer = (content) => JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] });
+  const script = `#!/bin/sh
+for last in "$@"; do :; done
+case "$last" in
+  */api/tags) [ -e ${join(home, bin)}/ollama ] || exit 7; cat ${join(home, bin)}/ollama; exit ;;
+  */api/show) echo '{"capabilities":["completion","vision"]}'; exit ;;
+esac
+while [ "$1" != --output ]; do shift; done
+if grep -q bonne-cle; then echo '${answer('{"nombre": 47}')}' > "$2"; else echo '{}' > "$2"; printf 401; exit 22; fi
+`;
+  writeFileSync(join(home, bin, 'curl'), script, { mode: 0o755 });
+  writeFileSync(join(home, bin, 'secret-tool'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const child = spawn(MNESIE, ['serve', '--port', String(PORT + 12)], { env: { ...env(name), XDG_CONFIG_HOME: join(home, config), PATH: `${join(home, bin)}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ready) => child.stdout.once('data', ready));
+  const context = await browser.newContext({ viewport: { width: 1240, height: 860 } });
+  try {
+    const page = await openPage(context, `http://localhost:${PORT + 12}/#/parametres/ia`);
+    await page.getByRole('heading', { name: 'Branche ton IA' }).waitFor();
+    await shot(page, 'pc-ia-vide');
+    await page.getByRole('button', { name: 'Choisir OpenAI' }).click();
+    assert.ok(await page.getByRole('radio', { name: /GPT-6 Luna/ }).isChecked());
+    const key = page.getByLabel('Ta clé OpenAI');
+    await key.fill('mauvaise');
+    await page.getByRole('button', { name: 'Tester' }).click();
+    await page.getByText('Clé refusée.').waitFor();
+    await page.getByRole('button', { name: 'Brancher quand même' }).waitFor();
+    await shot(page, 'pc-ia-refusee');
+    // Retoucher la clé efface l'ancien résultat sans quitter le champ.
+    await key.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('bonne-cle');
+    assert.equal(await key.inputValue(), 'bonne-cle');
+    assert.equal(await page.getByText('Clé refusée.').count(), 0);
+    await page.keyboard.press('Enter');
+    await page.getByText('Ça marche.').waitFor();
+    await shot(page, 'pc-ia-essai');
+    await page.getByRole('button', { name: 'Brancher', exact: true }).click();
+    await page.getByRole('heading', { name: 'Ton IA' }).waitFor();
+    await page.getByText('GPT-6 Luna · api.openai.com').waitFor();
+    await page.getByText("Ce PC n'a pas de trousseau").waitFor();
+    assert.ok(!(await page.content()).includes('bonne-cle'));
+    await shot(page, 'pc-ia-branchee');
+
+    // Une autre IA ne remplace celle-ci qu'une fois branchée, et n'hérite pas de sa clé.
+    await page.getByRole('button', { name: 'Changer' }).click();
+    assert.match(await key.getAttribute('placeholder'), /Déjà gardée/);
+    await page.getByRole('button', { name: 'Choisir Un autre serveur' }).click();
+    await page.getByLabel('Son adresse').fill('http://192.168.1.20:8000/v1');
+    await page.getByLabel('Nom du modèle').fill('vision');
+    await page.getByText("Cette adresse n'est pas chiffrée").waitFor();
+    await shot(page, 'pc-ia-serveur');
+    await page.getByRole('button', { name: 'Tester' }).click();
+    await page.getByText('Clé refusée.').waitFor();
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    await page.getByText('GPT-6 Luna · api.openai.com').waitFor();
+
+    await page.getByRole('button', { name: 'Changer' }).click();
+    await page.getByRole('button', { name: 'Choisir Ollama' }).click();
+    await page.getByText('Ollama ne répond pas sur ce PC').waitFor();
+    await shot(page, 'pc-ia-ollama-absent');
+    writeFileSync(join(home, bin, 'ollama'), '{"models":[]}');
+    await page.getByRole('button', { name: 'Chercher de nouveau' }).click();
+    await page.getByText('ollama pull qwen3-vl:8b').waitFor();
+    await shot(page, 'pc-ia-ollama-sans-modele');
+    writeFileSync(join(home, bin, 'ollama'), '{"models":[{"name":"qwen3-vl:8b"},{"name":"qwen3-vl:235b-cloud"}]}');
+    await page.getByRole('button', { name: 'Chercher de nouveau' }).click();
+    await page.getByText('tes contenus quittent ce PC').waitFor();
+    assert.ok(await page.getByRole('radio', { name: /qwen3-vl:8b/ }).isChecked());
+    await shot(page, 'pc-ia-ollama');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-ia');
+    await page.setViewportSize({ width: 1240, height: 860 });
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    await page.getByRole('button', { name: 'Débrancher' }).click();
+    await page.getByRole('heading', { name: 'Branche ton IA' }).waitFor();
+    assert.deepEqual(page.problems, []);
+  } finally {
+    child.kill();
+    await context.close();
+  }
+});
+
 test('le PC : brancher Claude Code, suivre ses sessions, le débrancher', async () => {
   const [name, bin, own] = ['assistants', 'assistants-bin', 'assistants-home'];
   [name, bin, own].forEach((folder) => mkdirSync(join(home, folder)));
@@ -1527,6 +1615,15 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
       await relay.send('phone-1', { type: 'settings', model_host: host, updated_at: date() });
       await explained.filter({ hasText: text }).waitFor();
     }
+    await relay.send('phone-1', { type: 'settings', model_host: 'api.openai.com', ai: { service: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', is_on_this_pc: false }, updated_at: date() });
+    await explained.filter({ hasText: 'api.openai.com' }).waitFor();
+    const reader = await page.context().newPage();
+    await reader.goto(`${relay.origin}/#/parametres/ia`);
+    await reader.getByText('part chez OpenAI, depuis ton PC').waitFor();
+    await reader.getByText('Modèle : GPT-6 Luna').waitFor();
+    assert.equal(await reader.getByRole('button', { name: /Brancher|Changer/ }).count(), 0);
+    await shot(reader, 'telephone-ia');
+    await reader.close();
     await tidy.click();
     await page.getByRole('textbox').fill('euh trois, non pardon quatre colonnes');
     await shot(page, 'telephone-dictee');

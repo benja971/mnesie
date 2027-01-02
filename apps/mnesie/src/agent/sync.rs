@@ -30,7 +30,7 @@ use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
 };
-use crate::config::{Config, RemoteDeriveConfig, config_file_path};
+use crate::config::{AiService, Config, config_file_path};
 use crate::model::Download;
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
@@ -437,13 +437,37 @@ type Shares = BTreeMap<String, Share>;
 struct Settings {
     /// Machine qui reçoit ce que ce PC fait lire à un modèle. `None` sans modèle distant.
     model_host: Option<String>,
+    /// Absent des réglages envoyés par une version plus ancienne.
+    #[serde(default)]
+    ai: Option<SharedAi>,
+}
+
+/// L'IA de ce PC, telle qu'un téléphone la montre.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SharedAi {
+    service: AiService,
+    host: String,
+    model: String,
+    is_on_this_pc: bool,
 }
 
 impl Settings {
     fn read() -> Result<Self> {
         let remote = Config::load()?.remote_derive;
-        let model_host = remote.as_ref().map(RemoteDeriveConfig::host).transpose()?;
-        Ok(Self { model_host })
+        let ai = remote
+            .map(|remote| {
+                Ok::<_, anyhow::Error>(SharedAi {
+                    service: remote.service,
+                    host: remote.host()?,
+                    is_on_this_pc: remote.is_on_this_pc()?,
+                    model: remote.model,
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            model_host: ai.as_ref().map(|ai| ai.host.clone()),
+            ai,
+        })
     }
 }
 

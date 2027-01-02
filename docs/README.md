@@ -7,6 +7,7 @@
 - [Claude Code](guide/claude-code.md) : les outils du serveur MCP
 - [La ligne de commande](guide/ligne-de-commande.md)
 - [Installer avec Nix](guide/nix.md)
+- [Brancher ton IA](guide/brancher-son-ia.md)
 - [Configurer un modèle qui décrit les images](derive-provider.md#provider-distant)
 - [Héberger son relais](../apps/relay/host/README.md)
 

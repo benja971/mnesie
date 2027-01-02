@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
+use crate::agent::{AgentErrorCode, CodedError, coded_error};
 use crate::config::{AiService, RemoteDeriveConfig};
 
 mod anthropic;
@@ -15,10 +16,15 @@ mod ollama;
 mod route;
 mod shape;
 
+pub use ollama::{ADDRESS as OLLAMA_ADDRESS, LocalModels, is_hosted, is_relayed, local_models};
+
 pub const TRUNCATED: &str = "remote model output was truncated at its token limit";
 
 /// Température d'une seconde demande, pour un service qui en accepte une.
 const RETRY_TEMPERATURE: f64 = 0.3;
+const TRIAL_IMAGE: &[u8] = include_bytes!("inference/trial.jpg");
+const TRIAL_NUMBER: u64 = 47;
+const TRIAL_TOKENS: usize = 200;
 
 #[derive(Clone, Copy)]
 pub enum Attempt {
@@ -122,6 +128,70 @@ pub fn answer(
     match (answer, &question.schema) {
         (Some(answer), Some(schema)) => shape::checked(answer, &schema.shape).map(Some),
         (answer, _) => Ok(answer),
+    }
+}
+
+/// Ce que donne l'essai d'une IA, avec une image de Mnésie et rien de la personne.
+pub fn try_out(config: &RemoteDeriveConfig, scratch: &Path) -> Result<()> {
+    let ask = |parts: Vec<Part>| {
+        let question = Question {
+            schema: Some(Schema {
+                name: "trial",
+                shape: json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["nombre"],
+                    "properties": {"nombre": {"type": "integer"}},
+                }),
+            }),
+            ..Question::new(Content::Parts(parts), TRIAL_TOKENS)
+        };
+        complete(config, &question, scratch)
+    };
+    let text = |text: &str| Part::Text(text.to_string());
+    let unread = || {
+        coded_error(
+            AgentErrorCode::AiImagesUnread,
+            "the model cannot read images",
+        )
+    };
+    let look = || {
+        ask(vec![
+            text("Quel nombre est écrit sur cette image ?"),
+            Part::Jpeg(TRIAL_IMAGE.to_vec()),
+        ])
+    };
+    let mut seen = look();
+    // Refusée sans cause connue : panne passagère, ou image en trop ?
+    if seen.as_ref().is_err_and(|error| !error.is::<CodedError>())
+        && ask(vec![text(&format!(
+            "Réponds avec le nombre {TRIAL_NUMBER}."
+        ))])
+        .is_ok()
+    {
+        seen = look().map_err(|error| {
+            if error.is::<CodedError>() {
+                error
+            } else {
+                unread()
+            }
+        });
+    }
+    match seen {
+        Ok(answer) => {
+            let answer: Value = serde_json::from_str(&answer).map_err(|_| {
+                coded_error(
+                    AgentErrorCode::AiAnswerInvalid,
+                    "the model did not answer in JSON",
+                )
+            })?;
+            if answer.get("nombre").and_then(Value::as_u64) == Some(TRIAL_NUMBER) {
+                Ok(())
+            } else {
+                Err(unread())
+            }
+        }
+        Err(error) => Err(error),
     }
 }
 

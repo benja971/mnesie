@@ -1,4 +1,5 @@
 mod agent;
+mod ai;
 mod audio;
 mod binary;
 mod config;

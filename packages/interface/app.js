@@ -1,4 +1,5 @@
 import { SEND_STATES, day as fullDay, openAdder } from './adder.js';
+import { aiAbout, aiOnPhone, aiPage } from './ai-page.js';
 import { assistantParts, isLive } from './assistants.js';
 import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
@@ -1601,11 +1602,15 @@ const generalSettings = () =>
       typeof source.state.setup.opens_with_session === 'boolean' && startupSetting()
     : compact.matches && h('section', {}, h('h2', {}, 'Partage'), tidySetting());
 
+/** `undefined` : le PC ne l'a pas encore dit à ce téléphone. */
+const knownAi = () => (source.state.setup ? source.state.setup.ai.current : source.state.ai);
+
 const settingsPages = () =>
   [
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
     source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: () => (invitation = null) }) },
+    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi())) },
     {
       id: 'assistants',
       name: 'Assistants',

@@ -29,7 +29,7 @@ use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
     account, assistants, autostart, background, devices, dropped_files, entries, key_images,
-    pairing, print_json, removals, sends, sha256_bytes, transcriptions,
+    own_ai, pairing, print_json, removals, sends, sha256_bytes, transcriptions,
 };
 use crate::model::Download;
 
@@ -44,6 +44,11 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         "/",
         "text/html; charset=utf-8",
         include_bytes!("../../../../packages/interface/index.html"),
+    ),
+    (
+        "/ai-page.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/ai-page.js"),
     ),
     (
         "/relay-page.js",
@@ -319,6 +324,10 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         )
         .route("/api/relay", get(read_relay).put(change_relay))
         .route("/api/relay/check", post(check_relay))
+        .route("/api/ai", put(connect_ai).delete(unplug_ai))
+        .route("/api/ai/check", post(check_ai))
+        .route("/api/ai/restore", post(restore_ai))
+        .route("/api/ai/local-models", get(read_local_models))
         .route("/api/devices", post(invite))
         .route("/api/devices/{name}", put(rename_device).delete(revoke))
         .with_state(download)
@@ -504,6 +513,7 @@ async fn read_setup(State(download): State<Arc<Download>>, headers: HeaderMap) -
         serde_json::to_vec(&json!({"setup": {
             "model": download.status()?,
             "relay": account::overview()?,
+            "ai": own_ai::overview()?,
             "devices": devices.devices,
             "here": devices.here,
             "opens_with_session": autostart::opens_window()?,
@@ -558,6 +568,30 @@ async fn check_relay(Json(request): Json<account::Request>) -> ApiResult {
 async fn change_relay(Json(request): Json<account::Request>) -> ApiResult {
     let is_old_erased = blocking(move || account::change(&request)).await?;
     Ok(Json(json!({"is_old_erased": is_old_erased})).into_response())
+}
+
+async fn check_ai(Json(request): Json<own_ai::Request>) -> ApiResult {
+    let trial = blocking(move || own_ai::check(request)).await?;
+    Ok(Json(trial).into_response())
+}
+
+async fn connect_ai(Json(request): Json<own_ai::Request>) -> ApiResult {
+    blocking(move || own_ai::connect(request)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn unplug_ai() -> ApiResult {
+    blocking(own_ai::unplug).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn restore_ai() -> ApiResult {
+    blocking(own_ai::restore).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn read_local_models() -> ApiResult {
+    Ok(Json(blocking(own_ai::local_models).await?).into_response())
 }
 
 async fn invite() -> ApiResult {
