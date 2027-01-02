@@ -1,5 +1,11 @@
 const SVG = 'http://www.w3.org/2000/svg';
 
+/**
+ * @template {Element} T
+ * @param {T} node
+ * @param {any[]} children `null`, `undefined` et `false` ne donnent rien.
+ * @returns {T}
+ */
 const append = (node, children) => {
   for (const child of children.flat(Infinity)) {
     if (child !== null && child !== undefined && child !== false) node.append(child);
@@ -7,24 +13,36 @@ const append = (node, children) => {
   return node;
 };
 
-// Les textes captés passent toujours par des nœuds texte, jamais par du HTML.
+/**
+ * Un élément. Les textes captés passent toujours par des nœuds texte, jamais par du HTML.
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag
+ * @param {Record<string, any> | null} [properties]
+ * @param {any[]} children
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 export const h = (tag, properties = {}, ...children) => {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(properties ?? {})) {
     if (value === null || value === undefined || value === false) continue;
     if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
-    else if (name === 'value') node.value = value;
+    else if (name === 'value') /** @type {any} */ (node).value = value;
     else node.setAttribute(name, value === true ? '' : value);
   }
   return append(node, children);
 };
 
+/**
+ * @param {string} tag
+ * @param {Record<string, any>} attributes
+ */
 const svg = (tag, attributes) => {
   const node = document.createElementNS(SVG, tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
 };
 
+/** @type {Record<string, string[]>} */
 const PATHS = {
   search: ['M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z', 'M10.5 10.5 14 14'],
   library: ['M4.5 3h7a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z', 'M2.5 6.5h11'],
@@ -61,12 +79,17 @@ const PATHS = {
   clock: ['M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z', 'M8 5v3l2 1.5'],
 };
 
+/**
+ * @param {string} name
+ * @param {number} [size]
+ */
 export const icon = (name, size = 15) => {
   const node = svg('svg', { viewBox: '0 0 16 16', width: size, height: size, class: 'icon', 'aria-hidden': 'true' });
   for (const d of PATHS[name]) node.append(svg('path', { d }));
   return node;
 };
 
+/** @param {number} share */
 export const progress = (share) => {
   const node = svg('svg', { viewBox: '0 0 16 16', width: 15, height: 15, class: 'progress', 'aria-hidden': 'true' });
   node.append(
@@ -76,7 +99,14 @@ export const progress = (share) => {
   return node;
 };
 
-/** Un raccourci : une touche dessinée par touche du clavier. Lui-même est muet pour un lecteur d'écran. */
+/**
+ * Un raccourci : une touche dessinée par touche du clavier. Lui-même est muet pour un lecteur d'écran.
+ * @param {string} shortcut
+ */
 export const keys = (shortcut) => h('kbd', { class: 'keys only-pc', 'aria-hidden': 'true' }, shortcut.split(' ').map((name) => h('kbd', {}, name)));
-/** L'infobulle d'un bouton rond, avec sa touche. */
+/**
+ * L'infobulle d'un bouton rond, avec sa touche.
+ * @param {string} label
+ * @param {string} [shortcut]
+ */
 export const tip = (label, shortcut) => h('span', { class: 'tip', 'aria-hidden': 'true' }, label, shortcut && keys(shortcut));

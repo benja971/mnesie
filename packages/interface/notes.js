@@ -4,10 +4,13 @@ import { source } from './app-state.js';
 import { h } from './dom.js';
 import { keepShare } from './share-sheet.js';
 
+/** @type {Map<string, string>} */
 const drafts = new Map();
 
+/** @param {Entry} entry */
 export const noteOf = (entry) => drafts.get(entry.id) ?? entry.note;
 
+/** @param {string} id */
 const saveNote = async (id) => {
   const note = drafts.get(id);
   await source.annotate({ id }, { note });
@@ -27,15 +30,18 @@ export const keepNotes = () => {
   document.addEventListener('visibilitychange', () => document.hidden && keep());
 };
 
-// Ce que la personne a dit, avant le nettoyage de sa note.
+/**
+ * Ce que la personne a dit, avant le nettoyage de sa note.
+ * @param {Entry} entry
+ */
 const dictated = (entry) => {
-  const { state, original } = entry.dictation ?? {};
+  const { state, original } = /** @type {{ state?: string, original?: string }} */ (entry.dictation ?? {});
   if (state === 'waiting') return h('p', { class: 'muted' }, 'Ta dictée sera nettoyée par ton PC.');
   if (state !== 'tidied' || original === entry.note) return null;
   const restore = async () => {
     button.disabled = true;
     // Ouvert, ce bloc retiendrait la mise à jour de la fiche.
-    button.closest('details').open = false;
+    /** @type {HTMLDetailsElement} */ (button.closest('details')).open = false;
     try {
       drafts.delete(entry.id);
       await source.annotate(entry, { note: original });
@@ -49,6 +55,7 @@ const dictated = (entry) => {
   return h('details', { class: 'dictated' }, h('summary', {}, 'Nettoyée. Voir ma dictée'), h('p', {}, original), button);
 };
 
+/** @param {Entry} entry */
 export const noteField = (entry) => {
   const saved = h('span', { class: 'saved', role: 'status' });
   const field = h('textarea', {
@@ -59,6 +66,7 @@ export const noteField = (entry) => {
     placeholder: 'Pourquoi tu le gardes ?',
     value: drafts.get(entry.id) ?? entry.note ?? '',
   });
+  /** @type {number | undefined} */
   let timer;
   const save = async () => {
     clearTimeout(timer);

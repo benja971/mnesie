@@ -10,6 +10,7 @@ const TICK = 1400;
 // Une boîte de dialogue ouverte passe devant toute la page, et rend le reste inerte.
 const front = () => [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('dialog[open]'))].at(-1) ?? document.body;
 
+/** @type {number | undefined} */
 let hiding;
 /**
  * Dit en bas de l'écran ce qui vient de se passer. `from` : l'image qui part s'y ranger.
@@ -30,7 +31,10 @@ export const toast = (text, { image, from, failed = false, undo } = {}) => {
   }, undo ? UNDO : TOAST);
 };
 
-/** Copie un texte. Rend `true` si Android le montre déjà lui-même. */
+/**
+ * Copie un texte. Rend `true` si Android le montre déjà lui-même.
+ * @param {string} text
+ */
 export const copyText = async (text) => {
   // La WebView d'Android peut refuser le presse-papiers à une page.
   if (android) return android.copy(text);
@@ -44,22 +48,29 @@ const fileCopier = () => globalThis.webkit?.messageHandlers?.copy;
 /**
  * Copie des Fiches et leurs images. `preparing` donne `text`, avec les chemins des images,
  * `attached`, sans eux, et `images`, ces chemins.
+ * @param {Promise<{ text: string, attached: string, images: string[] }>} preparing
  */
 export const copyWithPictures = async (preparing) => {
   if (fileCopier()) {
-    await fileCopier().postMessage(await preparing);
+    await /** @type {NonNullable<ReturnType<typeof fileCopier>>} */ (fileCopier()).postMessage(await preparing);
     return;
   }
   // Un navigateur n'accepte la copie que demandée pendant le clic : le texte suit.
   await navigator.clipboard.write([new ClipboardItem({ 'text/plain': preparing.then(({ text }) => new Blob([text], { type: 'text/plain' })) })]);
 };
 
+/**
+ * @param {CanvasImageSource} picture
+ * @param {number} width
+ * @param {number} height
+ */
 const toPng = async (picture, width, height) => {
   if (!width) throw new Error("la vidéo n'est pas encore affichée.");
   const canvas = h('canvas', { width, height });
-  canvas.getContext('2d').drawImage(picture, 0, 0, width, height);
-  return new Promise((done, refused) => canvas.toBlob((blob) => (blob ? done(blob) : refused(new Error('elle est trop grande.'))), 'image/png'));
+  /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')).drawImage(picture, 0, 0, width, height);
+  return /** @type {Promise<Blob>} */ (new Promise((done, refused) => canvas.toBlob((blob) => (blob ? done(blob) : refused(new Error('elle est trop grande.'))), 'image/png')));
 };
+/** @param {string} url */
 const download = async (url) => {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`elle est illisible (${response.status}).`);
@@ -69,27 +80,40 @@ const download = async (url) => {
   return toPng(picture, picture.width, picture.height);
 };
 
-/** Copie une image : son adresse, ou la vidéo ouverte dont on garde l'image affichée. */
+/**
+ * Copie une image : son adresse, ou la vidéo ouverte dont on garde l'image affichée.
+ * @param {string | HTMLVideoElement} source
+ */
 export const copyImage = (source) =>
   // Les navigateurs n'acceptent une image que demandée pendant la touche ou le clic :
   // la promesse leur est donnée tout de suite, l'image suit.
   navigator.clipboard.write([new ClipboardItem({ 'image/png': source instanceof HTMLVideoElement ? toPng(source, source.videoWidth, source.videoHeight) : download(source) })]);
 
-/** L'icône d'un bouton devient une coche, puis revient. */
+/**
+ * L'icône d'un bouton devient une coche, puis revient.
+ * @param {Element | null | undefined} button
+ */
 export const tick = (button) => {
   const before = button?.querySelector('.icon');
-  if (!before || button.querySelector('.tick')) return;
-  const done = icon('check', before.getAttribute('width'));
+  if (!before || /** @type {Element} */ (button).querySelector('.tick')) return;
+  const done = icon('check', /** @type {any} */ (before.getAttribute('width')));
   done.classList.add('tick');
   before.replaceWith(done);
   nudge(button);
   setTimeout(() => done.replaceWith(before), TICK);
 };
 
+/** @typedef {{ label: string, picture: string, key?: string | null, main?: boolean, run: () => void }} Item */
+
+/** @type {(() => void) | null} */
 let closeMenu = null;
 export const isMenuOpen = () => closeMenu !== null;
 export const leaveMenu = () => closeMenu?.();
 
+/**
+ * @param {Item} item
+ * @param {() => void} close
+ */
 const itemButton = ({ label, picture, key, main, run }, close) =>
   h(
     'button',
@@ -99,7 +123,11 @@ const itemButton = ({ label, picture, key, main, run }, close) =>
     key && keys(key),
   );
 
-/** Menu de toutes les actions, avec leurs touches. `at` : un point, ou le bouton cliqué. */
+/**
+ * Menu de toutes les actions, avec leurs touches. `at` : un point, ou le bouton cliqué.
+ * @param {Item[]} items
+ * @param {Element | { x: number, y: number }} at
+ */
 export const openMenu = (items, at) => {
   leaveMenu();
   const before = document.activeElement;
@@ -124,7 +152,7 @@ export const openMenu = (items, at) => {
     top: `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`,
     transformOrigin: `${at instanceof Element ? 'right' : 'left'} ${below ? 'top' : 'bottom'}`,
   });
-  menu.firstChild.focus({ preventScroll: true });
+  /** @type {HTMLElement} */ (menu.firstChild).focus({ preventScroll: true });
   menu.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -132,11 +160,11 @@ export const openMenu = (items, at) => {
       close();
       return;
     }
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    const buttons = [...menu.children];
+    const step = /** @type {Record<string, number>} */ ({ ArrowDown: 1, ArrowUp: -1 })[event.key];
+    const buttons = /** @type {HTMLElement[]} */ ([...menu.children]);
     if (step) {
       event.preventDefault();
-      buttons.at((buttons.indexOf(document.activeElement) + step) % buttons.length).focus();
+      /** @type {HTMLElement} */ (buttons.at((buttons.indexOf(/** @type {HTMLElement} */ (document.activeElement)) + step) % buttons.length)).focus();
     } else if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       const wanted = buttons.find((button) => button.dataset.key?.split(' ').at(-1) === event.key.toUpperCase());
       if (wanted) {
@@ -146,13 +174,16 @@ export const openMenu = (items, at) => {
     }
   });
   const { signal } = listening;
-  document.addEventListener('pointerdown', (event) => menu.contains(event.target) || close(), { signal, capture: true });
+  document.addEventListener('pointerdown', (event) => menu.contains(/** @type {Node} */ (event.target)) || close(), { signal, capture: true });
   document.addEventListener('scroll', close, { signal, capture: true });
   window.addEventListener('resize', close, { signal });
   window.addEventListener('blur', close, { signal });
 };
 
-/** Le geste retour d'Android referme `dialog` au lieu de quitter l'écran. `keep` garde l'étape ajoutée. */
+/**
+ * Le geste retour d'Android referme `dialog` au lieu de quitter l'écran. `keep` garde l'étape ajoutée.
+ * @param {HTMLDialogElement} dialog
+ */
 export const closeOnBack = (dialog) => {
   let left = false;
   const back = () => {
@@ -168,7 +199,11 @@ export const closeOnBack = (dialog) => {
   return { keep: () => (left = true) };
 };
 
-/** Les mêmes actions au doigt : elles montent du bas de l'écran. */
+/**
+ * Les mêmes actions au doigt : elles montent du bas de l'écran.
+ * @param {Item[]} items
+ * @param {any} heading
+ */
 export const openSheet = (items, heading) => {
   const sheet = h('dialog', { class: 'choices', 'aria-label': 'Actions' }, h('div', { class: 'about' }, heading), items.map((item) => itemButton(item, () => sheet.close())));
   sheet.addEventListener('click', (event) => event.target === sheet && sheet.close());

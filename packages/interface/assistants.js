@@ -18,9 +18,11 @@ const RIGHTS = [
 const TRY = 'Retrouve dans Mnésie le reel avec un seul grand chiffre.';
 
 const hour = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' });
+/** @param {number} seconds */
 const at = (seconds) => hour.format(seconds * 1000);
+/** @param {Session} session */
 const lasted = ({ started_at: from, ended_at: to }) => {
-  const minutes = Math.max(1, Math.round((to - from) / 60));
+  const minutes = Math.max(1, Math.round((/** @type {number} */ (to) - from) / 60));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
 };
 
@@ -29,14 +31,28 @@ const ACTIONS = [
   ['edited', 'Modifiée'],
   ['read', 'Lue'],
 ];
+/**
+ * @param {number} count
+ * @param {string} singular
+ */
 const several = (count, singular) => `${plural(count, 'fiche')} ${singular}${count > 1 ? 's' : ''}`;
 
 // Un client se présente sous son nom affiché ou son nom technique : « Claude Code », « claude-code ».
+/** @param {string} name */
 const plain = (name) => name.toLowerCase().replace(/[^a-z]/g, '');
+/**
+ * @param {Session} session
+ * @param {{ name: string }} assistant
+ */
 const isFrom = (session, assistant) => plain(session.assistant).startsWith(plain(assistant.name));
 
+/** @param {Session} session */
 export const isLive = (session) => session.ended_at === null;
 
+/**
+ * @param {string} text
+ * @param {string} said
+ */
 const copy = async (text, said) => {
   try {
     await copyText(text);
@@ -46,6 +62,7 @@ const copy = async (text, said) => {
   }
 };
 
+/** @param {string[]} command */
 const command = ([name, text]) =>
   h(
     'li',
@@ -54,16 +71,29 @@ const command = ([name, text]) =>
     h('div', {}, h('code', {}, text), h('button', { class: 'round', type: 'button', 'aria-label': `Copier la commande pour ${name}`, title: 'Copier', onclick: () => copy(text, 'Commande copiée') }, icon('copy', 14))),
   );
 
-/** Ce que l'écran prend à l'app : `source`, `dayGroup`, `thumbnail`, `entryLink`, `laptopStatus` et `rerender`. */
+/**
+ * Ce que l'écran prend à l'app : `source`, `dayGroup`, `thumbnail`, `entryLink`, `laptopStatus` et `rerender`.
+ * @param {{
+ *   source: Source,
+ *   dayGroup: (seconds: number) => string,
+ *   thumbnail: (entry: Entry) => HTMLElement,
+ *   entryLink: (entry: Entry) => string,
+ *   laptopStatus: () => string,
+ *   rerender: () => void,
+ *   opened: Set<string>,
+ *   isApart: boolean,
+ * }} app
+ */
 export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopStatus, rerender, opened, isApart }) => {
   const { known, sessions } = source.state.assistants;
   const isPc = source.state.kind === 'laptop';
   const connected = known.filter((assistant) => assistant.is_connected);
   const live = sessions.filter(isLive);
   const past = sessions.filter((session) => !isLive(session));
-  const latest = (session) => `${dayGroup(session.started_at).toLowerCase()}, ${at(session.started_at)}`;
+  const latest = /** @param {Session} session */ (session) => `${dayGroup(session.started_at).toLowerCase()}, ${at(session.started_at)}`;
 
   // `change` rend une promesse. Le bouton reprend son texte si elle échoue.
+  /** @type {(button: HTMLButtonElement, change: () => Promise<unknown>, words: { said: string, failure: string, advice: string }) => Promise<void>} */
   const act = async (button, change, { said, failure, advice }) => {
     const text = button.textContent;
     button.disabled = true;
@@ -80,24 +110,24 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
       toast(`${failure} : ${error.message}. ${advice}`, { failed: true });
     }
   };
-  const connect = ({ id, name }) => (event) => act(event.currentTarget, () => source.connectAssistant(id), { said: `${name} est connecté`, failure: 'Pas connecté', advice: 'Essaie avec la commande, plus bas.' });
-  const disconnect = ({ id, name }) => ({ currentTarget: button }) => {
+  const connect = /** @param {{ id: string, name: string }} assistant */ ({ id, name }) => /** @param {{ currentTarget: HTMLButtonElement }} event */ (event) => act(event.currentTarget, () => /** @type {LaptopSource} */ (source).connectAssistant(id), { said: `${name} est connecté`, failure: 'Pas connecté', advice: 'Essaie avec la commande, plus bas.' });
+  const disconnect = /** @param {{ id: string, name: string }} assistant */ ({ id, name }) => /** @param {{ currentTarget: HTMLButtonElement }} event */ ({ currentTarget: button }) => {
     if (button.dataset.sure) {
       // Un serveur MCP déjà lancé reste à la session qui l'a ouvert.
       const said = `${name} est déconnecté. Une session déjà ouverte garde l'accès jusqu'à sa fermeture.`;
-      return act(button, () => source.disconnectAssistant(id), { said, failure: 'Pas déconnecté', advice: `Essaie « ${REMOVALS[id]} ».` });
+      return act(button, () => /** @type {LaptopSource} */ (source).disconnectAssistant(id), { said, failure: 'Pas déconnecté', advice: `Essaie « ${REMOVALS[/** @type {keyof typeof REMOVALS} */ (id)]} ».` });
     }
     button.dataset.sure = 'true';
     button.textContent = 'Confirmer';
   };
 
-  const stateOf = (assistant) => {
+  const stateOf = /** @param {Assistants['known'][number]} assistant */ (assistant) => {
     const count = live.filter((session) => isFrom(session, assistant)).length;
     const place = assistant.is_connected ? 'Connecté' : assistant.is_installed ? 'Installé sur ce PC' : 'Pas installé sur ce PC';
     return count ? `${place} · ${plural(count, 'session')} en cours` : place;
   };
 
-  const assistantRow = (assistant) => {
+  const assistantRow = /** @param {Assistants['known'][number]} assistant */ (assistant) => {
     // Un seul bouton plein à l'écran : le premier assistant à brancher.
     const isFirst = !connected.length && known.find((other) => other.is_installed) === assistant;
     const button = assistant.is_connected
@@ -112,16 +142,16 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
     );
   };
 
-  const traces = (session) =>
+  const traces = /** @param {Session} session */ (session) =>
     ACTIONS.flatMap(([action, label]) =>
       session.records
         .filter((record) => record.action === action)
         .map(({ entry_id: id }) => ({ label, isNew: action === 'added', entry: source.state.entries.find((entry) => entry.id === id) })),
     );
 
-  const sessionRow = (session) => {
+  const sessionRow = /** @param {Session} session */ (session) => {
     const { id, folder, assistant, started_at: from, searches, records } = session;
-    const count = (action) => records.filter((record) => record.action === action).length;
+    const count = /** @param {string} action */ (action) => records.filter((record) => record.action === action).length;
     const did = [searches.length && plural(searches.length, 'recherche'), count('read') && several(count('read'), 'lue'), count('edited') && several(count('edited'), 'modifiée')].filter(Boolean).join(', ');
     const isIdle = !searches.length && !records.length;
     const when = isLive(session) ? `depuis ${at(from)}` : `${at(from)}, ${lasted(session)}`;
@@ -135,13 +165,13 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
     const missing = found.filter(({ entry }) => !entry).length;
     const node = h(
       'details',
-      { class: 'session', open: opened.has(id), ontoggle: () => (node.open ? opened.add(id) : opened.delete(id)) },
+      { class: 'session', open: opened.has(id), ontoggle: () => (/** @type {HTMLDetailsElement} */ (node).open ? opened.add(id) : opened.delete(id)) },
       h('summary', { class: 'line' }, line, icon('down', 13)),
       h(
         'div',
         { class: 'traces' },
         searches.length > 0 && h('p', {}, h('span', {}, 'A cherché '), searches.map((words, rank) => [rank > 0 && ', ', h('q', {}, words)])),
-        h('ul', {}, found.filter(({ entry }) => entry).map(({ entry, label, isNew }) => h('li', {}, h('a', { href: entryLink(entry) }, thumbnail(entry), h('span', { class: 'grow' }, entry.title), h('span', { class: `tag ${isNew ? 'new' : ''}` }, label))))),
+        h('ul', {}, found.filter(({ entry }) => entry).map(({ entry, label, isNew }) => h('li', {}, h('a', { href: entryLink(/** @type {Entry} */ (entry)) }, thumbnail(/** @type {Entry} */ (entry)), h('span', { class: 'grow' }, /** @type {Entry} */ (entry).title), h('span', { class: `tag ${isNew ? 'new' : ''}` }, label))))),
         // Un lien ajouté se lit en quelques minutes ; une fiche peut aussi être retirée depuis.
         missing > 0 && h('p', { class: 'muted' }, `${plural(missing, 'fiche')} ${missing > 1 ? 'absentes' : 'absente'} de la bibliothèque.`),
       ),
@@ -149,7 +179,7 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
     return node;
   };
 
-  const groups = [...(live.length ? [['En ce moment', live]] : []), ...Map.groupBy(past, (session) => dayGroup(session.started_at))];
+  const groups = /** @type {[string, Session[]][]} */ ([...(live.length ? [['En ce moment', live]] : []), ...Map.groupBy(past, (session) => dayGroup(session.started_at))]);
   const noSession = h('div', { class: 'none' }, h('p', {}, 'Aucune session pour le moment. Ouvre-en une nouvelle, puis demande par exemple :'), h('button', { class: 'try', type: 'button', onclick: () => copy(TRY, 'Phrase copiée') }, h('span', {}, `«\u00a0${TRY}\u00a0»`), icon('copy', 14)));
 
   const isAway = !isPc && !connected.length;
@@ -178,7 +208,7 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
       isPc &&
         h(
           'details',
-          { class: 'byhand', open: opened.has('commands'), ontoggle: (event) => (event.target.open ? opened.add('commands') : opened.delete('commands')) },
+          { class: 'byhand', open: opened.has('commands'), ontoggle: /** @param {{ target: HTMLDetailsElement }} event */ (event) => (event.target.open ? opened.add('commands') : opened.delete('commands')) },
           h('summary', {}, 'Connecter avec une commande'),
           h('ul', {}, COMMANDS.map(command)),
         ),
@@ -191,7 +221,7 @@ export const assistantParts = ({ source, dayGroup, thumbnail, entryLink, laptopS
       h('ul', {}, RIGHTS.map(([picture, what, when]) => h('li', {}, icon(picture), h('span', { class: 'grow' }, what), h('span', { class: 'when' }, when)))),
       h('p', { class: 'muted' }, "Les fiches et les images qu'il lit partent vers son modèle, chez Anthropic pour Claude Code. Il ne reçoit rien d'autre."),
     );
-  const journal = ({ isTitled }) =>
+  const journal = /** @param {{ isTitled: boolean }} options */ ({ isTitled }) =>
     hasAny && h('section', { class: 'sessions' }, isTitled && h('h2', {}, 'Sessions'), !groups.length && noSession, groups.map(([name, list]) => [h('h3', {}, name), list.map(sessionRow)]));
   return { who, may, journal };
 };

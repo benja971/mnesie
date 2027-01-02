@@ -2,6 +2,7 @@
 import { source, ui } from './app-state.js';
 import { isAgentNote, isVideo, kindOf } from './entry.js';
 
+/** @type {Record<string, string>} */
 export const VIEWS = {
   Dashboard: 'Dashboards',
   Liste: 'Listes et tableaux',
@@ -11,6 +12,7 @@ export const VIEWS = {
   'Agents et outils IA': 'Agents et outils IA',
   'Outils et open source': 'Outils et open source',
 };
+/** @type {Record<string, (entry: Entry) => boolean>} */
 export const FILTERS = {
   Vidéos: isVideo,
   Images: (entry) => kindOf(entry) === 'reel' && entry.media.length > 0 && entry.media.every(({ mime }) => mime.startsWith('image/')),
@@ -21,6 +23,7 @@ export const FILTERS = {
   'Sans description': (entry) => !entry.described && !isAgentNote(entry),
 };
 // Un assistant signe ce qu'il ajoute. Ce que la personne a partagé aussi est à elle.
+/** @type {Record<string, (entry: Entry) => boolean>} */
 export const ADDERS = {
   Moi: (entry) => !entry.added_by,
   'Un assistant': (entry) => Boolean(entry.added_by),
@@ -28,8 +31,10 @@ export const ADDERS = {
 
 export const knownThemes = () => Object.keys(VIEWS).filter((theme) => source.state.entries.some((entry) => entry.theme === theme));
 
+/** @param {string} text */
 export const capital = (text) => text[0].toUpperCase() + text.slice(1);
-export const byAdder = () => `ajouté par ${ui.adder.toLowerCase()}`;
+export const byAdder = () => `ajouté par ${/** @type {string} */ (ui.adder).toLowerCase()}`;
+/** @param {Entry} entry */
 export const isByChosen = (entry) => !ui.adder || ADDERS[ui.adder](entry);
 // Sans rien d'un assistant, il n'y a rien à trier.
 export const offersAdders = () => Boolean(ui.adder) || source.state.entries.some(ADDERS['Un assistant']);

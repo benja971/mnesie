@@ -9,6 +9,7 @@ export const route = () => {
 // Sur le PC, une fiche ouverte reste à côté de la liste.
 export const isInLibrary = () => route().name === 'bibliotheque' || (!compact.matches && route().name === 'reel');
 
+/** @param {string} address */
 export const goBack = (address) => {
   const { id } = route();
   location.hash = address;

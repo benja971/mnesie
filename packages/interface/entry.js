@@ -1,4 +1,5 @@
 // Ce qu'une Entrée dit d'elle-même, à l'écran comme dans le texte donné à Claude.
+/** @type {Record<'reel' | 'page' | 'pdf' | 'text' | 'profile', { icon: string, name?: string, open?: string }>} */
 export const KINDS = {
   reel: { icon: 'image', open: 'Voir sur Instagram' },
   page: { icon: 'page', open: 'Ouvrir la page' },
@@ -23,8 +24,15 @@ export const ORIGINS = {
 /** @param {Entry} entry */
 export const transcriptTitle = (entry) => (entry.transcript_uncertain ? 'Transcription, mal lue par endroits' : 'Transcription');
 
+/**
+ * @param {number} count
+ * @param {string} one
+ * @param {string} [many]
+ */
 export const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
+/** @param {...unknown} parts */
 export const joined = (...parts) => parts.filter(Boolean).join(' · ');
+/** @param {number | null} [seconds] */
 export const length = (seconds) => {
   if (!seconds) return '';
   const whole = Math.round(seconds);
@@ -38,7 +46,7 @@ export const kindOf = (entry) => (entry.posts ? 'profile' : KINDS[entry.kind] ? 
 /** @param {Entry} entry */
 export const isVideo = (entry) => entry.media.some(({ mime }) => mime.startsWith('video/'));
 /** @param {Entry} entry */
-const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
+const siteOf = (entry) => entry.site ?? (URL.canParse(/** @type {string} */ (entry.url)) ? new URL(/** @type {string} */ (entry.url)).hostname.replace(/^www\./, '') : null);
 // Un texte ajouté par un agent, il l'a aussi écrit.
 /** @param {Entry} entry */
 export const isAgentNote = (entry) => Boolean(entry.added_by) && kindOf(entry) === 'text';
@@ -57,16 +65,20 @@ export const author = (entry) => {
   return entry.handle ? `@${entry.handle.replace(/^@/, '')}` : (entry.author ?? 'Auteur inconnu');
 };
 
-// Un lien capté n'est ouvert que s'il mène à un site web.
+/**
+ * Un lien capté n'est ouvert que s'il mène à un site web.
+ * @param {string | null} [value]
+ */
 export const webLink = (value) => {
   try {
-    const url = new URL(value);
+    const url = new URL(/** @type {string} */ (value));
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
   } catch {
     return null;
   }
 };
 
+/** @type {Record<string, string>} */
 const PLATFORMS = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -77,7 +89,7 @@ const nature = (entry) => {
   if (kind === 'page') return joined('Page web', siteOf(entry), entry.author);
   if (kind !== 'reel') return author(entry);
   const name = !isVideo(entry) ? 'Post' : entry.platform === 'youtube' ? 'Vidéo' : 'Reel';
-  return `${name} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
+  return `${name} ${PLATFORMS[/** @type {string} */ (entry.platform)] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 
 // « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
@@ -92,6 +104,7 @@ export const postName = ({ caption }) => {
   return lines.find((line) => !CALL.test(line) && !line.startsWith('#')) ?? lines[0] ?? null;
 };
 
+/** @type {Record<string, string>} */
 const UNDESCRIBED = {
   no_model: 'Pas encore décrit.',
   waiting: "L'IA ne l'a pas encore décrite. Son texte est déjà cherchable.",
@@ -102,7 +115,7 @@ const UNDESCRIBED = {
  * Pourquoi cette fiche n'a pas de description. Un PC d'une version d'avant ne le dit pas.
  * @param {Entry} entry
  */
-export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[undescribed] ?? "Elle n'a pas été décrite. Son texte est cherchable.";
+export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[/** @type {string} */ (undescribed)] ?? "Elle n'a pas été décrite. Son texte est cherchable.";
 
 /**
  * Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier.
@@ -111,8 +124,12 @@ export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[undescribed] ?? "
 export const headings = (entry) =>
   kindOf(entry) === 'profile' ? { points: 'Sujets récurrents', visual: 'Style', caption: 'Bio' } : { points: 'À retenir', visual: "À l'écran", caption: 'Légende' };
 
-// Claude Code joint une image dont le chemin suit un « @ ». Ailleurs, les images sont jointes
-// à côté du texte, qui ne dit alors que leurs instants.
+/**
+ * Claude Code joint une image dont le chemin suit un « @ ». Ailleurs, les images sont jointes
+ * à côté du texte, qui ne dit alors que leurs instants.
+ * @param {KeyImage[] | undefined} pictures
+ * @param {boolean} withPaths
+ */
 const pictured = (pictures = [], withPaths) => {
   if (!pictures.length) return null;
   const times = pictures.map(({ time_secs: at }) => at !== undefined && (length(at) || '0:00')).filter(Boolean);
@@ -132,6 +149,7 @@ export const placeOf = ({ artifact_id: id, time_secs: at }) => {
   return rank === undefined ? null : `Image ${Number(rank) + 1}`;
 };
 
+/** @param {Detail['screens'][number]} screen */
 const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image décrite automatiquement : ${screen.shows})`}\n${screen.text.replace(/^/gm, '> ')}`;
 
 /**
@@ -140,8 +158,9 @@ const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image dé
  */
 const detailText = ({ detail }) => {
   if (!detail) return null;
+  /** @param {DetailItem} item */
   const line = (item) => {
-    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[item.origin]?.toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
+    const facts = [item.values.length > 0 && `valeurs : ${item.values.map((value) => `\`${value}\``).join(', ')}`, item.reason && `raison : ${item.reason}`, [FROM[/** @type {'said' | 'written'} */ (item.origin)]?.toLowerCase(), placeOf(item)].filter(Boolean).join(', ')];
     return `- ${item.text} (${facts.filter(Boolean).join(' ; ')})`;
   };
   return [
@@ -162,6 +181,7 @@ export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }
 /** Moins de mots par seconde que dans une vraie parole ou une chanson bien lue. */
 const SLOWEST_SPEECH = 1.5;
 
+/** @param {string} transcript */
 const isGarbled = (transcript) => {
   const letters = transcript.match(/\p{L}/gu) ?? [];
   return letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
@@ -179,7 +199,10 @@ export const noise = ({ transcript, transcript_uncertain: isUncertain, voice, du
   return null;
 };
 
-/** @param {Entry} entry */
+/**
+ * @param {Entry} entry
+ * @param {boolean} withPaths
+ */
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -198,7 +221,7 @@ const describe = (entry, withPaths) => {
   ];
   return [
     [`# ${entry.title}`, joined(nature(entry), length(entry.duration_secs), addedBy(entry), `enregistré le ${day.format(entry.added_at * 1000)}`), link && `Original : ${link}`].filter(Boolean).join('\n'),
-    ...parts.filter(([, text]) => text?.trim()).map(([title, text]) => `## ${title}\n${text.trim()}`),
+    ...parts.filter(([, text]) => text?.trim()).map(([title, text]) => `## ${title}\n${/** @type {string} */ (text).trim()}`),
     `Fiche Mnésie : ${entry.capture_id} (outil get_record du MCP mnesie)`,
   ].join('\n\n');
 };

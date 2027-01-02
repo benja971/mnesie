@@ -4,9 +4,13 @@ export const compact = matchMedia('(max-width: 820px)');
 export const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
   : { this: 'cet appareil', This: 'Cet appareil', name: 'appareil', isBrowser: false };
+/** @type {Source} */
 export let source;
 
-/** Choisie au démarrage : le serveur de ce PC, ou la copie du téléphone. */
+/**
+ * Choisie au démarrage : le serveur de ce PC, ou la copie du téléphone.
+ * @param {Source} chosen
+ */
 export const setSource = (chosen) => {
   source = chosen;
 };
@@ -20,6 +24,7 @@ export let update = () => {};
 export let drawPending = () => {};
 /** Montre l'écran que demande l'adresse, s'il n'est pas déjà là. */
 export let showRoute = () => {};
+/** @param {{ render: () => void, update: () => void, drawPending: () => void, showRoute: () => void }} screen */
 export const setDrawing = (screen) => {
   ({ render, update, drawPending, showRoute } = screen);
 };
@@ -33,6 +38,7 @@ const savedView = () => {
     return 'list';
   }
 };
+/** @param {'list' | 'grid'} view */
 export const saveView = (view) => {
   try {
     localStorage.setItem(VIEW_KEY, view);
@@ -40,10 +46,15 @@ export const saveView = (view) => {
     // Le choix vaut alors jusqu'à la fermeture.
   }
 };
+/** @type {{ theme: string | null, filter: string | null, adder: string | null, view: 'list' | 'grid', query: string, link: string, picked: Set<string> }} */
 export const ui = { theme: null, filter: null, adder: null, view: savedView(), query: '', link: '', picked: new Set() };
+
+/** @typedef {{ refresh: () => void, begin: () => void, close?: (isNow?: boolean) => void }} SeekBox */
 // La boîte de recherche du PC, quand elle est ouverte.
+/** @type {SeekBox | null} */
 export let seeking = null;
 
+/** @param {SeekBox | null} box */
 export const setSeeking = (box) => {
   seeking = box;
 };

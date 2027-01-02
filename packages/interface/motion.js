@@ -10,22 +10,46 @@ const GLIDING = 140;
 const HIDDEN = { opacity: 0 };
 const VISIBLE = { opacity: 1 };
 
+/** @typedef {{ leaving: HTMLElement | null, arriving: HTMLElement | null, added: HTMLElement[], animations: Animation[] }} Motion */
+/** @typedef {(leaving: HTMLElement, arriving: HTMLElement, stages: { ready: () => void, ended: () => void }) => void} Transition */
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** @type {Motion | null} */
 let current = null;
 
 export const isMoving = () => current !== null;
 export const wantsMotion = () => !calm.matches;
 
+/**
+ * @param {Element} node
+ * @param {Keyframe} from
+ * @param {Keyframe} to
+ * @param {number} duration
+ * @param {number} [delay]
+ */
 const play = (node, from, to, duration, delay = 0) =>
   node.animate([from, to], { duration, delay, easing: SMOOTH, fill: 'both' });
 
-/** `swell` gonfle, `land` se pose, `fold` se referme. Durées et courbes : `:root` de `app.css`. */
+/**
+ * `swell` gonfle, `land` se pose, `fold` se referme. Durées et courbes : `:root` de `app.css`.
+ * @param {string} name
+ */
 const timing = (name) => {
-  const [, duration, easing] = /^([\d.]+)ms\s+(.*)$/s.exec(getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim());
+  const [, duration, easing] = /** @type {RegExpExecArray} */ (/^([\d.]+)ms\s+(.*)$/s.exec(getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim()));
   return { duration: Number(duration), easing };
 };
+/**
+ * @param {Element} node
+ * @param {Keyframe[]} frames
+ * @param {string} name
+ * @param {KeyframeAnimationOptions} [options]
+ */
 const spring = (node, frames, name, options = {}) => node.animate(frames, { ...timing(name), fill: 'backwards', ...options });
 
+/**
+ * @param {number} x
+ * @param {number} [y]
+ */
 const shift = (x, y = 0) => ({ transform: `translate(${x}px, ${y}px)` });
 
 /** Termine le mouvement en cours. */
@@ -38,17 +62,29 @@ export const settle = () => {
   arriving?.classList.remove('arriving', 'above');
 };
 
+/**
+ * @param {HTMLElement} leaving
+ * @param {HTMLElement} arriving
+ * @param {HTMLElement} above
+ * @param {HTMLElement[]} [added]
+ */
 const begin = (leaving, arriving, above, added = []) => {
   leaving.inert = true;
   leaving.classList.add('leaving');
   arriving.classList.add('arriving');
   above.classList.add('above');
   document.body.append(...added);
+  /** @type {Motion} */
   const motion = { leaving, arriving, added, animations: [] };
   current = motion;
   return motion;
 };
 
+/**
+ * @param {Motion} motion
+ * @param {Animation[]} animations
+ * @param {() => void} ended
+ */
 const run = (motion, animations, ended) => {
   motion.animations = animations;
   Promise.all(animations.map((animation) => animation.finished)).then(
@@ -60,30 +96,35 @@ const run = (motion, animations, ended) => {
   );
 };
 
+/** @param {Element} node */
 const place = (node) => {
   const { x, y, width, height } = node.getBoundingClientRect();
   return { x, y, width, height };
 };
 // Tout l'écran de recherche, découpé à la forme du champ. Mesuré depuis le bas : le clavier
 // peut changer la hauteur de la page pendant le mouvement.
+/** @param {ReturnType<typeof place>} box */
 const asField = ({ x, y, width, height }) => {
   const below = innerHeight - y - height;
   return `inset(calc(100% - ${below + height}px) ${innerWidth - x - width}px ${below}px ${x}px round ${height / 2}px)`;
 };
 
-/** Sur le téléphone, le champ flottant gonfle jusqu'à remplir l'écran. Il ne quitte jamais sa place. */
+/**
+ * Sur le téléphone, le champ flottant gonfle jusqu'à remplir l'écran. Il ne quitte jamais sa place.
+ * @type {Transition}
+ */
 export const openSearch = (leaving, arriving, { ready, ended }) => {
-  const from = place(leaving.querySelector('.dock .find'));
-  const plus = leaving.querySelector('.dock .plus');
-  const button = plus.cloneNode(true);
+  const from = place(/** @type {HTMLElement} */ (leaving.querySelector('.dock .find')));
+  const plus = /** @type {HTMLElement} */ (leaving.querySelector('.dock .plus'));
+  const button = /** @type {HTMLElement} */ (plus.cloneNode(true));
   const spot = place(plus);
   button.classList.add('travelling');
   Object.assign(button.style, { left: `${spot.x}px`, top: `${spot.y}px` });
   const motion = begin(leaving, arriving, arriving, [button]);
-  leaving.querySelector('.dock').style.visibility = 'hidden';
+  /** @type {HTMLElement} */ (leaving.querySelector('.dock')).style.visibility = 'hidden';
   // Le clavier ne s'ouvre que si le champ est choisi pendant le geste.
   ready();
-  const page = arriving.querySelector('.finding');
+  const page = /** @type {HTMLElement} */ (arriving.querySelector('.finding'));
   const thumbs = [...page.querySelectorAll('.result > .thumb')].filter((node) => node.getBoundingClientRect().top < innerHeight).slice(0, 9).reverse();
   run(
     motion,
@@ -96,7 +137,7 @@ export const openSearch = (leaving, arriving, { ready, ended }) => {
         ],
         { duration: OPENING },
       ),
-      spring(page.querySelector('.ask'), [{ marginRight: `${innerWidth - from.x - from.width}px` }, { marginRight: `${from.x}px` }], 'swell'),
+      spring(/** @type {HTMLElement} */ (page.querySelector('.ask')), [{ marginRight: `${innerWidth - from.x - from.width}px` }, { marginRight: `${from.x}px` }], 'swell'),
       button.animate([{ transform: 'none' }, { transform: 'translateX(-40px) scale(0)' }], { ...timing('fold'), fill: 'forwards' }),
       ...thumbs.map((node, rank) => spring(node, [{ scale: 0.2 }, { scale: 1 }], 'land', { delay: 60 + rank * 28 })),
     ],
@@ -104,19 +145,22 @@ export const openSearch = (leaving, arriving, { ready, ended }) => {
   );
 };
 
-/** L'écran de recherche rentre dans son champ, puis le bouton + revient. */
+/**
+ * L'écran de recherche rentre dans son champ, puis le bouton + revient.
+ * @type {Transition}
+ */
 export const closeSearch = (leaving, arriving, { ended }) => {
   const motion = begin(leaving, arriving, leaving);
-  const to = place(arriving.querySelector('.dock .find'));
-  const page = leaving.querySelector('.finding');
+  const to = place(/** @type {HTMLElement} */ (arriving.querySelector('.dock .find')));
+  const page = /** @type {HTMLElement} */ (leaving.querySelector('.finding'));
   const { duration, easing } = timing('fold');
   run(
     motion,
     [
       page.animate([{ clipPath: 'inset(0px 0px 0px 0px round 0px)' }, { clipPath: asField(to) }], { duration: duration * 1.2, easing, fill: 'forwards' }),
       play(page, VISIBLE, HIDDEN, 90, duration * 1.2),
-      play(page.querySelector('.ask'), { marginRight: `${to.x}px` }, { marginRight: `${innerWidth - to.x - to.width}px` }, duration * 1.2),
-      spring(arriving.querySelector('.dock .plus'), [{ scale: 0 }, { scale: 1 }], 'land', { delay: duration * 0.7 }),
+      play(/** @type {HTMLElement} */ (page.querySelector('.ask')), { marginRight: `${to.x}px` }, { marginRight: `${innerWidth - to.x - to.width}px` }, duration * 1.2),
+      spring(/** @type {HTMLElement} */ (arriving.querySelector('.dock .plus')), [{ scale: 0 }, { scale: 1 }], 'land', { delay: duration * 0.7 }),
     ],
     ended,
   );
@@ -124,29 +168,35 @@ export const closeSearch = (leaving, arriving, { ended }) => {
 
 const LIST = '[data-scroll="list"]';
 const looks = () => new Map([...document.querySelectorAll(':is(.chip, .kind, .nav)[data-id]')].map((chip) => [chip.dataset.id, chip]));
+/** @param {{ backgroundColor: string, color: string }} style */
 const colors = ({ backgroundColor, color }) => ({ backgroundColor, color });
 
 /**
  * Retient la place de chaque fiche affichée. La fonction rendue s'appelle une fois la liste
  * filtrée ou triée : les fiches gardées glissent, les autres apparaissent ou s'effacent.
+ * @param {{ arrival?: boolean }} [options]
+ * @returns {((ended: () => void) => void) | null}
  */
 export const rearrange = ({ arrival = false } = {}) => {
   const list = document.querySelector(LIST);
   if (!list) return null;
   const area = list.getBoundingClientRect();
+  /** @param {DOMRect} box */
   const isSeen = ({ top, bottom }) => bottom > area.top && top < area.bottom;
+  /** @param {HTMLElement} node */
   const measure = (node) => {
     const box = node.getBoundingClientRect();
     const { font, color } = getComputedStyle(node);
     return { node, box, seen: isSeen(box), font, color };
   };
-  const before = new Map([...list.querySelectorAll('[data-move]')].map((node) => [node.dataset.move, measure(node)]));
+  const before = new Map([.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll('[data-move]'))].map((node) => [node.dataset.move, measure(node)]));
   const chips = new Map([...looks()].map(([id, chip]) => [id, { pressed: chip.ariaPressed ?? chip.ariaCurrent, ...colors(getComputedStyle(chip)) }]));
   const card = document.querySelector('.split > .card')?.dataset.scroll;
 
   return (ended) => {
-    const main = document.querySelector('main');
-    const fresh = [...main.querySelector(LIST).querySelectorAll('[data-move], .empty')].map(measure);
+    const main = /** @type {HTMLElement} */ (document.querySelector('main'));
+    const fresh = [.../** @type {NodeListOf<HTMLElement>} */ (/** @type {HTMLElement} */ (main.querySelector(LIST)).querySelectorAll('[data-move], .empty'))].map(measure);
+    /** @type {Animation[]} */
     const animations = [];
     for (const { node, box, seen } of fresh) {
       const old = before.get(node.dataset.move);
@@ -189,10 +239,17 @@ export const rearrange = ({ arrival = false } = {}) => {
   };
 };
 
+/** @typedef {{ list: HTMLElement, box: HTMLElement, stop: () => void }} Glide */
+
+/** @type {Glide | null} */
 let gliding = null;
-/** Le fond de la sélection passe d'une ligne à l'autre. Touche maintenue, il repart d'où il est. */
+/**
+ * Le fond de la sélection passe d'une ligne à l'autre. Touche maintenue, il repart d'où il est.
+ * @param {HTMLElement} from
+ * @param {HTMLElement} to
+ */
 export const glide = (from, to) => {
-  const list = to.parentElement;
+  const list = /** @type {HTMLElement} */ (to.parentElement);
   const start = gliding?.list === list ? gliding.box.offsetTop + new DOMMatrix(getComputedStyle(gliding.box).transform).f : from.offsetTop;
   gliding?.stop();
   if (!wantsMotion() || from.parentElement !== list) return;
@@ -213,7 +270,12 @@ export const glide = (from, to) => {
   play(box, shift(0, start - to.offsetTop), shift(0), GLIDING).finished.then(() => gliding === motion && motion.stop(), () => {});
 };
 
-/** L'image cliquée part se ranger à sa nouvelle place. `layer` : ce qui est au premier plan. */
+/**
+ * L'image cliquée part se ranger à sa nouvelle place. `layer` : ce qui est au premier plan.
+ * @param {Element | DOMRect} from
+ * @param {HTMLImageElement} target
+ * @param {Element} [layer]
+ */
 export const fly = (from, target, layer = document.body) => {
   const start = from instanceof Element ? from.getBoundingClientRect() : from;
   const end = target.getBoundingClientRect();
@@ -229,14 +291,21 @@ export const fly = (from, target, layer = document.body) => {
   spring(image, [{ transform: `translate(${start.x - end.x}px, ${start.y - end.y}px) scale(${start.width / end.width}, ${start.height / end.height})` }, { transform: 'none' }], 'land').finished.then(land, land);
 };
 
+/** @type {KeyframeAnimationOptions} */
 const RETURNING = { duration: 240, easing: 'cubic-bezier(0.3, 0, 0.1, 1)', fill: 'forwards' };
 
-/** Un petit rebond, quand quelque chose arrive dans `node`. */
+/**
+ * Un petit rebond, quand quelque chose arrive dans `node`.
+ * @param {Element | null | undefined} node
+ */
 export const nudge = (node) => {
   if (node && wantsMotion()) node.animate([{ scale: 1 }, { scale: 0.95, offset: 0.3 }, { scale: 1.07, offset: 0.62 }, { scale: 0.99, offset: 0.85 }, { scale: 1 }], { duration: 460, easing: 'ease-in-out' });
 };
 
-/** Ce qui quitte l'écran descend et s'efface, puis disparaît de la page. */
+/**
+ * Ce qui quitte l'écran descend et s'efface, puis disparaît de la page.
+ * @param {HTMLElement} node
+ */
 export const sink = (node) => {
   if (!wantsMotion()) {
     node.remove();
@@ -252,7 +321,10 @@ const WOBBLE = [
   { borderRadius: '26px 26px 42% 58% / 26px 26px 34% 22%', offset: 0.2 },
   { borderRadius: '16px 16px 20% 9% / 16px 16px 12% 24%', offset: 0.45 },
 ];
-/** La boîte de recherche : une barre, d'où tout le reste se gonfle. Le champ ne bouge jamais. */
+/**
+ * La boîte de recherche : une barre, d'où tout le reste se gonfle. Le champ ne bouge jamais.
+ * @param {HTMLElement} dialog
+ */
 export const unroll = (dialog) => {
   if (!wantsMotion()) return;
   const { height, borderRadius } = getComputedStyle(dialog);
@@ -263,7 +335,11 @@ export const unroll = (dialog) => {
   if (picture) spring(picture, [{ scale: 0.7 }, { scale: 1 }], 'land', { delay: 70 });
 };
 
-// Où l'image est vraiment dessinée dans son cadre, et ce que le cadre en coupe.
+/**
+ * Où l'image est vraiment dessinée dans son cadre, et ce que le cadre en coupe.
+ * @param {Element} image
+ * @param {number} ratio
+ */
 const drawn = (image, ratio) => {
   const { x, y, width, height } = image.getBoundingClientRect();
   const fits = getComputedStyle(image).objectFit === 'contain';
@@ -271,6 +347,10 @@ const drawn = (image, ratio) => {
   const tall = wide / ratio;
   return { x: x + (width - wide) / 2, y: y + (height - tall) / 2, width: wide, height: tall, cutX: Math.max(0, (wide - width) / 2), cutY: Math.max(0, (tall - height) / 2) };
 };
+/**
+ * @param {HTMLElement} dialog
+ * @param {Element} cover
+ */
 const viewFrames = (dialog, cover) => {
   const end = { x: dialog.offsetLeft, y: dialog.offsetTop, width: dialog.offsetWidth, height: dialog.offsetHeight };
   const start = drawn(cover, end.width / end.height);
@@ -281,7 +361,11 @@ const viewFrames = (dialog, cover) => {
   ];
 };
 
-/** L'image d'une fiche s'agrandit depuis sa place. */
+/**
+ * L'image d'une fiche s'agrandit depuis sa place.
+ * @param {HTMLElement} dialog
+ * @param {HTMLElement | null} cover
+ */
 export const enlarge = (dialog, cover) => {
   if (!cover || !wantsMotion()) return;
   cover.style.visibility = 'hidden';
@@ -289,7 +373,12 @@ export const enlarge = (dialog, cover) => {
   dialog.animate([HIDDEN, VISIBLE], { duration: 260, pseudoElement: '::backdrop' });
 };
 
-/** Une fenêtre fermée rentre d'où elle vient. La page répond tout de suite. */
+/**
+ * Une fenêtre fermée rentre d'où elle vient. La page répond tout de suite.
+ * @param {HTMLElement} dialog
+ * @param {() => Keyframe[]} frames
+ * @param {() => void} [ended]
+ */
 export const retreat = (dialog, frames, ended) => {
   if (!wantsMotion()) {
     dialog.remove();
@@ -305,6 +394,10 @@ export const retreat = (dialog, frames, ended) => {
   };
   dialog.animate(frames(), RETURNING).finished.then(done, done);
 };
+/**
+ * @param {HTMLElement} dialog
+ * @param {HTMLElement | null} cover
+ */
 export const shrink = (dialog, cover) => {
   const back = () => {
     if (!cover) return;
@@ -314,14 +407,24 @@ export const shrink = (dialog, cover) => {
   retreat(dialog, () => (cover?.isConnected ? viewFrames(dialog, cover).reverse() : [VISIBLE, HIDDEN]), back);
 };
 
-// Le centre de `button`, vu depuis le coin de `dialog`.
+/**
+ * Le centre de `button`, vu depuis le coin de `dialog`.
+ * @param {HTMLElement} dialog
+ * @param {Element | null | undefined} button
+ */
 const originOf = (dialog, button) => {
   const box = button?.isConnected ? place(button) : null;
   return box ? `${box.x + box.width / 2 - dialog.offsetLeft}px ${box.y + box.height / 2 - dialog.offsetTop}px` : '50% 100%';
 };
-/** Une forme devient l'autre : le bouton gonfle en QR code, et le QR code y rentre. */
+/**
+ * Une forme devient l'autre : le bouton gonfle en QR code, et le QR code y rentre.
+ * @param {() => void} change
+ * @param {{ from: string, to: string }} selectors
+ */
 export const morph = (change, { from, to }) => {
+  /** @param {string} selector */
   const find = (selector) => document.querySelector(`.shell:not(.leaving) ${selector}`);
+  /** @param {string} selector */
   const read = (selector) => {
     const node = find(selector);
     if (!node) return null;
@@ -336,13 +439,13 @@ export const morph = (change, { from, to }) => {
   const [end, moved] = [read(to), read('.phones > :nth-child(2)')];
   if (!wantsMotion() || !start || !end) return;
   const skin = h('div', { class: 'skin', 'aria-hidden': 'true' });
-  end.node.closest('main').append(skin);
+  /** @type {HTMLElement} */ (end.node.closest('main')).append(skin);
   // En rentrant, elle ne dépasse pas : le bouton arrive juste dessous.
   const name = parseFloat(end.shape.height) > parseFloat(start.shape.height) ? 'swell' : 'fold';
   const swelling = spring(skin, [start.shape, end.shape], name, { fill: 'both' });
   play(end.node, HIDDEN, VISIBLE, 160, timing(name).duration * (name === 'swell' ? 0.4 : 0.8));
   swelling.finished.then(() => skin.remove(), () => skin.remove());
-  const words = [...find('.phones > :first-child').querySelectorAll(':is(h2, p, .invitation-acts, details)')];
+  const words = [.../** @type {Element} */ (find('.phones > :first-child')).querySelectorAll(':is(h2, p, .invitation-acts, details)')];
   words.forEach((node, rank) => {
     play(node, HIDDEN, VISIBLE, 180, 60 + rank * 40);
     spring(node, [shift(0, 14), shift(0)], 'land', { delay: 60 + rank * 40 });
@@ -350,14 +453,21 @@ export const morph = (change, { from, to }) => {
   if (below && moved && below.top !== moved.top) spring(moved.node, [shift(0, below.top - moved.top), shift(0)], 'land');
 };
 
-/** Le voile d'un dépôt : son cadre gonfle, puis les feuilles se posent en éventail. */
+/**
+ * Le voile d'un dépôt : son cadre gonfle, puis les feuilles se posent en éventail.
+ * @param {Element} veil
+ */
 export const spreadSheets = (veil) => {
   if (!wantsMotion()) return;
   play(veil, HIDDEN, VISIBLE, 120);
-  spring(veil.firstChild, [{ transform: 'scale(0.965)' }, { transform: 'none' }], 'swell');
+  spring(/** @type {Element} */ (veil.firstChild), [{ transform: 'scale(0.965)' }, { transform: 'none' }], 'swell');
   veil.querySelectorAll('.papers > *').forEach((paper, rank) => spring(paper, [{ translate: '0 46px', scale: 0.4, rotate: '0deg' }, { translate: '0 0', scale: 1 }], 'land', { delay: 30 + rank * 36 }));
 };
-/** Fichiers déposés : les feuilles montent vers la fenêtre d'ajout. Sinon le voile s'efface. */
+/**
+ * Fichiers déposés : les feuilles montent vers la fenêtre d'ajout. Sinon le voile s'efface.
+ * @param {HTMLElement} veil
+ * @param {boolean} isDropped
+ */
 export const settleVeil = (veil, isDropped) => {
   if (!wantsMotion()) {
     veil.remove();
@@ -369,7 +479,11 @@ export const settleVeil = (veil, isDropped) => {
   veil.animate([VISIBLE, HIDDEN], RETURNING).finished.then(ended, ended);
 };
 
-/** Une feuille qui gonfle depuis le bouton qui l'ouvre. */
+/**
+ * Une feuille qui gonfle depuis le bouton qui l'ouvre.
+ * @param {HTMLElement} dialog
+ * @param {HTMLElement | null | undefined} button
+ */
 export const swellFrom = (dialog, button) => {
   if (!wantsMotion()) return;
   const transformOrigin = originOf(dialog, button);
@@ -378,7 +492,11 @@ export const swellFrom = (dialog, button) => {
   spring(dialog, [{ transformOrigin, transform: 'scale(0.2)' }, { transformOrigin, transform: 'none' }], 'swell');
   if (button) button.style.visibility = 'hidden';
 };
-/** Elle y rentre, et le bouton rebondit. Sans bouton, elle s'efface. */
+/**
+ * Elle y rentre, et le bouton rebondit. Sans bouton, elle s'efface.
+ * @param {HTMLElement} dialog
+ * @param {HTMLElement | null | undefined} button
+ */
 export const fold = (dialog, button) => {
   const show = () => {
     if (!button) return;
@@ -394,15 +512,19 @@ export const fold = (dialog, button) => {
   retreat(dialog, () => [{ transformOrigin, transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.7 }, { transformOrigin, transform: 'scale(0.12)', opacity: 0 }], show);
 };
 
-/** Change le contenu d'une fenêtre : elle se met à sa taille, ce qui reste glisse, ce qui arrive éclot. */
+/**
+ * Change le contenu d'une fenêtre : elle se met à sa taille, ce qui reste glisse, ce qui arrive éclot.
+ * @param {HTMLElement} dialog
+ * @param {() => void} change
+ */
 export const resettle = (dialog, change) => {
-  const read = () => new Map([...dialog.querySelectorAll('[data-move]')].map((node) => [node.dataset.move, { node, top: node.getBoundingClientRect().top, state: node.dataset.state }]));
+  const read = () => new Map([.../** @type {NodeListOf<HTMLElement>} */ (dialog.querySelectorAll('[data-move]'))].map((node) => [node.dataset.move, { node, top: node.getBoundingClientRect().top, state: node.dataset.state }]));
   const before = read();
   const { offsetHeight: height, offsetTop: top } = dialog;
   change();
   if (!wantsMotion()) return;
   // Un ajustement encore en cours cacherait la taille à atteindre.
-  for (const animation of dialog.getAnimations()) if (animation.effect.getKeyframes().some((frame) => 'height' in frame)) animation.cancel();
+  for (const animation of dialog.getAnimations()) if (/** @type {KeyframeEffect} */ (animation.effect).getKeyframes().some((frame) => 'height' in frame)) animation.cancel();
   const after = read();
   if (dialog.offsetHeight !== height) spring(dialog, [{ height: `${height}px` }, { height: `${dialog.offsetHeight}px` }], 'land');
   // Une feuille posée en bas grandit vers le haut : ses lignes bougent avec elle.
@@ -422,11 +544,21 @@ export const resettle = (dialog, change) => {
   }
 };
 
+/**
+ * @param {HTMLImageElement} from
+ * @param {HTMLImageElement} to
+ * @param {string} name
+ */
 const photo = (from, to, name) => {
   const ratio = from.naturalWidth / from.naturalHeight || 9 / 16;
   const [start, end] = [drawn(from, ratio), drawn(to, ratio)];
   const image = h('img', { class: 'travelling', src: from.currentSrc || from.src, alt: '' });
   Object.assign(image.style, { left: `${end.x}px`, top: `${end.y}px`, width: `${end.width}px`, height: `${end.height}px` });
+  /**
+   * @param {ReturnType<typeof drawn>} box
+   * @param {number} scale
+   * @param {Element} node
+   */
   const cut = (box, scale, node) => `inset(${box.cutY / scale}px ${box.cutX / scale}px round ${parseFloat(getComputedStyle(node).borderRadius) / scale}px)`;
   const scale = start.width / end.width;
   const run = () =>
@@ -440,13 +572,27 @@ const photo = (from, to, name) => {
     );
   return { image, run };
 };
-const pictureOf = (shell, id) => shell.querySelector(`[data-entry="${CSS.escape(id)}"]:not(.card, .deck) img.thumb`);
+/**
+ * @param {ParentNode} shell
+ * @param {string} id
+ */
+const pictureOf = (shell, id) => /** @type {HTMLImageElement | null} */ (shell.querySelector(`[data-entry="${CSS.escape(id)}"]:not(.card, .deck) img.thumb`));
+/** @param {Element} node */
 const inView = (node) => {
   const { top, bottom } = node.getBoundingClientRect();
   return bottom > 0 && top < innerHeight;
 };
 
-// `from` part vers `to` pendant que les écrans se remplacent.
+/**
+ * `from` part vers `to` pendant que les écrans se remplacent.
+ * @param {HTMLElement} leaving
+ * @param {HTMLElement} arriving
+ * @param {HTMLImageElement | null} from
+ * @param {HTMLImageElement | null} to
+ * @param {string} name
+ * @param {Animation[]} others
+ * @param {() => void} ended
+ */
 const travel = (leaving, arriving, from, to, name, others, ended) => {
   const motion = begin(leaving, arriving, arriving);
   // Mesurés une fois les deux écrans l'un sur l'autre.
@@ -459,16 +605,20 @@ const travel = (leaving, arriving, from, to, name, others, ended) => {
     to.style.visibility = 'hidden';
     from.style.visibility = 'hidden';
   }
-  run(motion, [flight && flight.run(), ...others].filter(Boolean), () => ended());
+  run(motion, /** @type {Animation[]} */ ([flight && flight.run(), ...others].filter(Boolean)), () => ended());
   // Un mouvement interrompu rend aussi son image à la page.
   const show = () => to && (to.style.visibility = '');
   motion.animations[0]?.finished.then(show, show);
 };
 
-/** Sur le téléphone, la miniature touchée grandit jusqu'en haut de sa fiche. */
+/**
+ * Sur le téléphone, la miniature touchée grandit jusqu'en haut de sa fiche.
+ * @param {string} id
+ * @returns {Transition}
+ */
 export const openEntry = (id) => (leaving, arriving, { ended }) => {
   const from = pictureOf(leaving, id);
-  const to = arriving.querySelector('.cover img.thumb');
+  const to = /** @type {HTMLImageElement | null} */ (arriving.querySelector('.cover img.thumb'));
   const texts = [...arriving.querySelectorAll('.lead > div:last-child, .card > :not(.lead)')];
   travel(leaving, arriving, from, to, 'land', [
     play(leaving, VISIBLE, HIDDEN, 110),
@@ -478,9 +628,13 @@ export const openEntry = (id) => (leaving, arriving, { ended }) => {
   ], ended);
 };
 
-/** Au retour, l'image se repose sur sa ligne. */
+/**
+ * Au retour, l'image se repose sur sa ligne.
+ * @param {string} id
+ * @returns {Transition}
+ */
 export const closeEntry = (id) => (leaving, arriving, { ended }) => {
-  const from = leaving.querySelector('.cover img.thumb[src]');
+  const from = /** @type {HTMLImageElement | null} */ (leaving.querySelector('.cover img.thumb[src]'));
   const to = pictureOf(arriving, id);
   travel(leaving, arriving, from, to, 'land', [
     play(leaving, VISIBLE, HIDDEN, 110),

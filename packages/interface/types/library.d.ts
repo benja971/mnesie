@@ -82,6 +82,8 @@ interface KeyImage {
   time_secs?: number;
   path: string;
   url?: string;
+  /** Rang parmi les images proposées, la plus utile en premier. */
+  rank: number;
 }
 
 /** Un Envoi vu du PC : `Send` dans `src/agent/sends.rs`. */

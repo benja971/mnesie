@@ -51,13 +51,25 @@ export const STOP_WORDS = new Set(
 // Dès trois mots utiles, un seul mot trouvé ne dit rien du sujet.
 const LONG_QUERY = 3;
 const LONG_QUERY_MATCHES = 2;
+/** @typedef {'exact' | 'french' | 'english'} Form La forme comparée d'un mot. */
+/** @typedef {{ typed: string, exact: string, french: string, english: string }} Word */
+/** @typedef {Word & { position: number }} QueryWord */
+/** @typedef {Record<string, { form: Form, boost: number }>} Fields */
+/** @typedef {{ positions: Map<string, number[]>, length: number, stored: number }} Field */
+/** @typedef {{ entry: Entry, fields: Record<string, Field> }} IndexedDocument */
+/** @typedef {{ documents: IndexedDocument[], averages: Record<string, number>, frequencies: Map<string, number> }} Index */
+/** @typedef {{ id: string, text: string, origin: string }} Candidate */
+/** @typedef {{ entry: Entry, points: number[], paired: number, score: number, kept: boolean, fallback: boolean }} Ranked */
+
 // « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
 const BEFORE_HAVE = new Set(['j', 'l', 'n', 'y']);
 
+/** @param {any} Stemmer */
 const stemmer = (Stemmer) => {
   const engine = new Stemmer();
+  /** @type {Map<string, string>} */
   const known = new Map();
-  return (token) => {
+  return (/** @type {string} */ token) => {
     let stem = known.get(token);
     if (stem === undefined) {
       engine.setCurrent(token);
@@ -69,14 +81,19 @@ const stemmer = (Stemmer) => {
   };
 };
 
+/** @param {string} value */
 export const fold = (value) => value.normalize('NFD').replace(/\p{M}/gu, '');
+/** @param {string} value */
 export const rawTokens = (value) =>
   value.normalize('NFC').toLowerCase().split(/[^\p{Alphabetic}\p{N}]+/u).filter(Boolean);
 
 const french = stemmer(frenchStemmer);
 const english = stemmer(englishStemmer);
 
-// Champs de l'Index : forme comparée d'un mot, et poids de la correspondance.
+/**
+ * Champs de l'Index : forme comparée d'un mot, et poids de la correspondance.
+ * @type {Fields}
+ */
 const FIELDS = {
   text: { form: 'exact', boost: EXACT_BOOST },
   textFrench: { form: 'french', boost: 1 },
@@ -90,36 +107,54 @@ const FIELDS = {
   detailEnglish: { form: 'english', boost: DETAIL_BOOST },
 };
 
-// Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
+/**
+ * Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
+ * @type {Fields}
+ */
 const PHRASE_FIELDS = {
   text: { form: 'exact', boost: PHRASE_BOOST },
   textFrench: { form: 'french', boost: CLOSE_PHRASE_BOOST },
   textEnglish: { form: 'english', boost: CLOSE_PHRASE_BOOST },
 };
 
-// Un mot du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+/**
+ * Un mot du titre ajoute ses points : il dit le sujet, une simple mention ne le dit pas.
+ * @type {Fields}
+ */
 const TITLE_FIELDS = {
   titleFrench: { form: 'french', boost: 1 },
   titleEnglish: { form: 'english', boost: 1 },
 };
 
+/**
+ * @param {string} token
+ * @returns {Word}
+ */
 const word = (token) => ({ typed: token, exact: fold(token), french: french(token), english: english(token) });
 
+/** @param {string} query */
 const queryWords = (query) => {
   const words = rawTokens(query).map((token, position) => ({ ...word(token), position }));
-  const isHave = (exact, position) => exact === 'ai' && BEFORE_HAVE.has(words[position - 1]?.exact);
+  const isHave = (/** @type {string} */ exact, /** @type {number} */ position) => exact === 'ai' && BEFORE_HAVE.has(words[position - 1]?.exact);
   const useful = words.filter(({ exact }, position) => !STOP_WORDS.has(exact) && !isHave(exact, position));
   return useful.length ? useful : words;
 };
 
-// Deux mots utiles qui se suivent, avec les mots sans sujet qui les séparent : « tableau de bord ».
+/**
+ * Deux mots utiles qui se suivent, avec les mots sans sujet qui les séparent : « tableau de bord ».
+ * @param {string} query
+ * @param {QueryWord[]} words
+ */
 const queryPairs = (query, words) => {
   const tokens = rawTokens(query).map(word);
   return words.slice(1).map(({ position }, rank) => tokens.slice(words[rank].position, position + 1));
 };
 
-// Tantivy garde la longueur d'un champ sur un octet : exacte jusqu'à 40, puis
-// arrondie vers le bas à quatre bits significatifs.
+/**
+ * Tantivy garde la longueur d'un champ sur un octet : exacte jusqu'à 40, puis
+ * arrondie vers le bas à quatre bits significatifs.
+ * @param {number} length
+ */
 const storedLength = (length) => {
   if (length < 24) return length;
   const rest = length - 24;
@@ -127,7 +162,9 @@ const storedLength = (length) => {
   return 24 + ((rest >> shift) << shift);
 };
 
+/** @param {string[]} tokens */
 const field = (tokens) => {
+  /** @type {Map<string, number[]>} */
   const positions = new Map();
   tokens.forEach((token, position) => {
     const known = positions.get(token);
@@ -145,7 +182,7 @@ const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'detail
 const texts = (entry) => [
   { origin: 'title', text: entry.title ?? '' },
   ...candidates(entry),
-  ...[entry.author, entry.handle].filter(Boolean).map((text) => ({ origin: 'author', text })),
+  .../** @type {string[]} */ ([entry.author, entry.handle].filter(Boolean)).map((text) => ({ origin: 'author', text })),
   ...entry.search_terms.map((text) => ({ origin: 'terms', text })),
 ];
 
@@ -163,12 +200,17 @@ const described = (entry) =>
 /** @param {Entry} entry */
 const candidates = (entry) => [...described(entry), ...rules(entry).map((text) => ({ id: 'detail', text, origin: 'detail' }))];
 
+/**
+ * @param {Entry[]} entries
+ * @returns {Index}
+ */
 export const buildIndex = (entries) => {
+  /** @type {IndexedDocument[]} */
   const documents = entries
     .filter((entry) => described(entry).length)
     .map((entry) => {
       const compared = texts(entry);
-      const tokens = (selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
+      const tokens = (/** @type {(origin: string) => boolean} */ selects) => rawTokens(compared.filter(({ origin }) => selects(origin)).map(({ text }) => text).join('\n'));
       const content = tokens((origin) => !['screen', 'uncertain_transcript', 'detail', 'author', 'terms'].includes(origin));
       const terms = tokens((origin) => origin === 'terms');
       const title = tokens((origin) => origin === 'title');
@@ -192,6 +234,7 @@ export const buildIndex = (entries) => {
         },
       };
     });
+  /** @type {Record<string, number>} */
   const averages = {};
   for (const name of Object.keys({ ...FIELDS, ...TITLE_FIELDS })) {
     const total = documents.reduce((sum, document) => sum + document.fields[name].length, 0);
@@ -200,6 +243,11 @@ export const buildIndex = (entries) => {
   return { documents, averages, frequencies: new Map() };
 };
 
+/**
+ * @param {Index} index
+ * @param {string} name
+ * @param {string} token
+ */
 const idf = (index, name, token) => {
   const key = `${name}\n${token}`;
   let value = index.frequencies.get(key);
@@ -211,16 +259,33 @@ const idf = (index, name, token) => {
   return value;
 };
 
+/**
+ * @param {Index} index
+ * @param {string} name
+ * @param {number} stored
+ * @param {number} frequency
+ * @param {number} weight
+ */
 const bm25 = (index, name, stored, frequency, weight) =>
   (weight * (1 + K1) * frequency) /
   (frequency + K1 * (1 - B + (B * stored) / index.averages[name]));
 
+/**
+ * @param {Field} field
+ * @param {string[]} tokens
+ */
 const phraseFrequency = ({ positions }, tokens) => {
   const [first, ...rest] = tokens.map((token) => positions.get(token));
   if (!first || rest.some((found) => !found)) return 0;
-  return first.filter((start) => rest.every((found, rank) => found.includes(start + rank + 1))).length;
+  return /** @type {number[]} */ (first).filter((start) => rest.every((found, rank) => /** @type {number[]} */ (found).includes(start + rank + 1))).length;
 };
 
+/**
+ * @param {Index} index
+ * @param {IndexedDocument} document
+ * @param {Word} wanted
+ * @param {Fields} fields
+ */
 const bestPoints = (index, document, wanted, fields) => {
   let best = 0;
   for (const [name, { form, boost }] of Object.entries(fields)) {
@@ -233,6 +298,11 @@ const bestPoints = (index, document, wanted, fields) => {
   return best;
 };
 
+/**
+ * @param {Index} index
+ * @param {IndexedDocument} document
+ * @param {Word[]} pair
+ */
 const phrasePoints = (index, { fields }, pair) =>
   Math.max(
     ...Object.entries(PHRASE_FIELDS).map(([name, { form, boost }]) => {
@@ -244,7 +314,14 @@ const phrasePoints = (index, { fields }, pair) =>
     }),
   );
 
-// Les points de chaque mot classent la fiche, puis expliquent sa place.
+/**
+ * Les points de chaque mot classent la fiche, puis expliquent sa place.
+ * @param {Index} index
+ * @param {IndexedDocument} document
+ * @param {QueryWord[]} words
+ * @param {Word[][]} pairs
+ * @returns {Ranked}
+ */
 const rank = (index, document, words, pairs) => {
   const points = words.map(
     (wanted) => bestPoints(index, document, wanted, FIELDS) + bestPoints(index, document, wanted, TITLE_FIELDS),
@@ -263,6 +340,11 @@ const rank = (index, document, words, pairs) => {
 };
 
 const HOW = ['exact', 'close', 'related'];
+/**
+ * @param {string} origin
+ * @param {Word} wanted
+ * @param {Word} token
+ */
 const matchKind = (origin, wanted, token) => {
   const same = wanted.exact === token.exact;
   const close = wanted.french === token.french || wanted.english === token.english;
@@ -272,7 +354,12 @@ const matchKind = (origin, wanted, token) => {
   return close && origin !== 'author' ? 'close' : null;
 };
 
+/**
+ * @param {Ranked} ranked
+ * @param {QueryWord[]} words
+ */
 const explain = ({ entry, points, paired, fallback }, words) => {
+  /** @param {{ origin: string }} text */
   const place = ({ origin }) => ORIGINS.indexOf(origin);
   const tokens = texts(entry)
     .sort((left, right) => place(left) - place(right))
@@ -286,7 +373,7 @@ const explain = ({ entry, points, paired, fallback }, words) => {
     return [
       {
         query: wanted.typed,
-        found: hits.find((hit) => hit.how === how).token.typed,
+        found: /** @type {(typeof hits)[number]} */ (hits.find((hit) => hit.how === how)).token.typed,
         how,
         origins: [...new Set(hits.map(({ origin }) => origin))],
         points: points[position],
@@ -301,13 +388,18 @@ const explain = ({ entry, points, paired, fallback }, words) => {
   };
 };
 
-// L'Énoncé qui contient le plus de mots explique le résultat. Un mot proche
-// compte, un mot exact départage, puis le premier Énoncé gagne.
+/**
+ * L'Énoncé qui contient le plus de mots explique le résultat. Un mot proche
+ * compte, un mot exact départage, puis le premier Énoncé gagne.
+ * @param {Entry} entry
+ * @param {Word[]} words
+ */
 const bestCandidate = (entry, words) => {
+  /** @type {(Candidate & { value: number }) | undefined} */
   let best;
   for (const candidate of candidates(entry)) {
     const tokens = rawTokens(candidate.text).map(word);
-    const count = (matches) => words.filter((wanted) => tokens.some((token) => matches(wanted, token))).length;
+    const count = (/** @type {(wanted: Word, token: Word) => boolean} */ matches) => words.filter((wanted) => tokens.some((token) => matches(wanted, token))).length;
     const exact = count((wanted, token) => wanted.exact === token.exact);
     const close = count(
       (wanted, token) =>
@@ -319,12 +411,19 @@ const bestCandidate = (entry, words) => {
   return best;
 };
 
+/**
+ * @param {Entry} left
+ * @param {Entry} right
+ */
 const newestFirst = (left, right) =>
   (right.published_at ?? '').localeCompare(left.published_at ?? '') || right.captured_at - left.captured_at;
 
 /**
  * `keeps` écarte des fiches avant la coupe, sans changer les points des autres.
  * @param {(entry: Entry) => boolean} [keeps]
+ * @param {Index} index
+ * @param {string} query
+ * @param {number} [limit]
  */
 export const search = (index, query, limit = 20, keeps = () => true) => {
   const words = queryWords(query);
@@ -346,7 +445,12 @@ export const search = (index, query, limit = 20, keeps = () => true) => {
     }));
 };
 
-// Extrait centré sur le premier mot trouvé, pour les légendes longues.
+/**
+ * Extrait centré sur le premier mot trouvé, pour les légendes longues.
+ * @param {string} text
+ * @param {string} query
+ * @param {number} [length]
+ */
 export const excerpt = (text, query, length = 170) => {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (flat.length <= length) return flat;
@@ -355,7 +459,7 @@ export const excerpt = (text, query, length = 170) => {
   for (const found of flat.matchAll(/[\p{Alphabetic}\p{N}]+/gu)) {
     const [token] = rawTokens(found[0]).map(word);
     if (token && words.some((wanted) => wanted.french === token.french || wanted.english === token.english)) {
-      position = found.index;
+      position = /** @type {number} */ (found.index);
       break;
     }
   }
@@ -366,14 +470,19 @@ export const excerpt = (text, query, length = 170) => {
   return `${start > 0 ? '… ' : ''}${cut.slice(0, end)}${end < cut.length || start + length < flat.length ? ' …' : ''}`;
 };
 
-/** Découpe un texte en morceaux `[texte, trouvé]`, pour montrer les mots de la Requête. */
+/**
+ * Découpe un texte en morceaux `[texte, trouvé]`, pour montrer les mots de la Requête.
+ * @param {string} text
+ * @param {string} query
+ */
 export const marks = (text, query) => {
   const words = rawTokens(query).length ? queryWords(query) : [];
+  /** @type {[string, boolean][]} */
   const parts = [];
   for (const piece of text.split(/([\p{Alphabetic}\p{N}]+)/u)) {
     const [token] = rawTokens(piece).map(word);
     const found = Boolean(token) && words.some((wanted) => wanted.exact === token.exact || wanted.french === token.french || wanted.english === token.english);
-    if (parts.at(-1)?.[1] === found) parts.at(-1)[0] += piece;
+    if (parts.at(-1)?.[1] === found) /** @type {[string, boolean]} */ (parts.at(-1))[0] += piece;
     else if (piece) parts.push([piece, found]);
   }
   return parts;
