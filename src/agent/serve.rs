@@ -25,6 +25,7 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
+use super::sends::Started;
 use super::{
     autostart, background, dropped_files, entries, key_images, pairing, print_json, removals,
     sends, sha256_bytes, transcriptions,
@@ -421,17 +422,22 @@ async fn write_detail(Path(capture_id): Path<String>) -> ApiResult {
 }
 
 async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
-    blocking(move || {
-        sends::start(&send.url)?;
+    let known = blocking(move || {
+        let known = match sends::start(&send.url)? {
+            Started::Known(entry_id) => Some(entry_id),
+            Started::InProgress(_) => None,
+        };
         if (send.note.is_some() || send.theme.is_some())
-            && let Some(entry_id) = entries::entry_id_for_url(&send.url)
+            && let Some(entry_id) = known
+                .clone()
+                .or_else(|| entries::entry_id_for_url(&send.url))
         {
-            entries::annotate(&entry_id, send.note.as_deref(), send.theme.as_deref())?;
+            entries::annotate_send(&entry_id, send.note.as_deref(), send.theme.as_deref())?;
         }
-        Ok(())
+        Ok(known)
     })
     .await?;
-    Ok(StatusCode::ACCEPTED.into_response())
+    Ok((StatusCode::ACCEPTED, Json(json!({"known_entry_id": known}))).into_response())
 }
 
 #[derive(Deserialize)]

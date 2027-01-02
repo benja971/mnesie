@@ -123,7 +123,13 @@ son ordre d’observation. Elle peut être poursuivie explicitement par l’Agen
 
 **Doublon**:
 Une Capture existante pour la même identité de Source, réutilisée seulement si
-la Policy l’autorise.
+la Policy l’autorise. Une page web en a une seule, même si son lien change de `http`,
+de `www`, de `/` final ou de paramètres de suivi, ou s'il redirige vers elle.
+
+**Renvoi**:
+L'Envoi d'une Source déjà gardée. Il mène à sa Fiche sans la refaire, sauf si sa
+description manque. Il complète la note sans l'effacer, enlève l'Ajout d'un Agent et remet une
+Entrée retirée.
 
 **Contrat agent**:
 L’interface JSON stable de Mnésie pour créer, suivre, inspecter, lire,

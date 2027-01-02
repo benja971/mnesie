@@ -77,6 +77,28 @@ const entryIdFor = async (link) => {
   return hex(new Uint8Array(digest)).slice(0, 32);
 };
 
+// Même règle que `entries::address`, dont `is_tracking` et REFERRERS.
+const TRACKING = /^(?:utm_.*|fbclid|gclid|igsh|mc_cid|mc_eid|msclkid|srsltid|ref|ref_src|si)$/;
+const addressOf = (link) => {
+  if (!URL.canParse(link)) return null;
+  const url = new URL(link);
+  const path = `${url.host.replace(/^www\./, '')}${url.pathname}`;
+  const post = path.startsWith('linkedin.com/') && /\d{15,}/.exec(path)?.[0];
+  if (post) return post;
+  const query = url.search.slice(1).split('&').filter((pair) => pair && !TRACKING.test(pair.split('=')[0])).join('&');
+  const page = /^#[/!]/.test(url.hash) ? url.hash : '';
+  return `${path.replace(/\/+$/, '')}${query && `?${query}`}${page.replace(/\/+$/, '')}`;
+};
+
+// L'identifiant de la fiche déjà gardée ici pour ce lien ou ce contenu, sinon `null`.
+const savedId = async (entryId, link) => {
+  const saved = (await all('records')).filter(({ record }) => record).map(({ record }) => record);
+  const address = link && addressOf(link);
+  const entry = saved.find(({ id }) => id === entryId) ?? (address && saved.find(({ url }) => url && addressOf(url) === address));
+  return entry?.id ?? null;
+};
+const entryIdForContent = async (sha256) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`source:${sha256}`)))).slice(0, 32);
+
 const toBase64 = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
 
 // Chiffre puis range un message : il partira dès que le réseau le permet.
@@ -104,7 +126,8 @@ const shareFile = async ({ name, mime, size, sha256, read }, id) => {
   for (let index = 0; index < parts; index += 1) {
     await queue({ type: 'share_part', share_id: id, index, data: await read(index) }, `${id}-${index}`);
   }
-  const send = newSend(id, { title: name });
+  const saved = await savedId(await entryIdForContent(sha256));
+  const send = newSend(id, { title: name, ...(saved && { entry_id: saved, known: true }) });
   await queue({ type: 'share_file', name, mime, size, sha256, parts, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
 };
 
@@ -125,7 +148,8 @@ export const share = async (text, id = crypto.randomUUID(), title = '') => {
   if (!link) await shareNote(text, title, id);
   else {
     const entryId = await entryIdFor(link);
-    const send = newSend(id, { url: link, entry_id: entryId, ...(title && !entryId && { title }) });
+    const saved = await savedId(entryId, link);
+    const send = newSend(id, { url: link, entry_id: saved ?? entryId, ...(saved && { known: true }), ...(title && !entryId && { title }) });
     await queue({ type: 'share', text, shared_at: now() }, id, ['sends'], (store) => store('sends').put(send, id));
   }
   return id;
@@ -433,9 +457,10 @@ export const openPhone = () => {
     cover: (entry, { cover }) => picture(entry.id, (stored) => stored.covers?.[cover], `${entry.id}/${cover}`),
     // Les vidéos restent sur le laptop.
     media: () => [],
-    annotate: async (entry, change) => {
+    // `shareId` : l'Envoi qui a mené à cette fiche déjà gardée.
+    annotate: async (entry, change, shareId) => {
       const date = now();
-      await queue({ type: 'annotate', record_id: entry.id, ...change, updated_at: date }, undefined, ['records'], async (store) => {
+      await queue({ type: 'annotate', record_id: entry.id, ...(shareId && { share_id: shareId }), ...change, updated_at: date }, undefined, ['records'], async (store) => {
         const known = await result(store('records').get(entry.id));
         if (known) {
           known.local = { change: { ...known.local?.change, ...change }, updated_at: date };
