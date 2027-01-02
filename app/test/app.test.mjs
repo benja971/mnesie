@@ -1148,6 +1148,49 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     const completed = await relay.next();
     assert.deepEqual([completed.type, completed.record_id, completed.share_id, completed.note, completed.theme], ['annotate', again.id, resent.id, 'les couleurs et la grille', undefined]);
     await relay.send('phone-1', { type: 'share_status', share_id: resent.id, state: 'done', record_id: again.id, updated_at: date() });
+
+    // Une dictée part à nettoyer, si la personne le demande. Quitter sans « Terminé » ne la perd pas.
+    await shareFromAndroid(page, 'https://www.instagram.com/reel/DICTEE/');
+    const tidy = page.getByRole('switch', { name: 'Nettoyer ma dictée' });
+    assert.equal(await tidy.getAttribute('aria-checked'), 'false');
+    await tidy.click();
+    await page.getByRole('textbox').fill('euh trois, non pardon quatre colonnes');
+    await shot(page, 'telephone-dictee');
+    await page.evaluate(() => (location.hash = '#/bibliotheque'));
+    const dictatedShare = await relay.next();
+    const dictatedNote = await relay.next();
+    assert.deepEqual([dictatedNote.type, dictatedNote.share_id, dictatedNote.note, dictatedNote.dictated], ['annotate', dictatedShare.id, 'euh trois, non pardon quatre colonnes', true]);
+    await relay.send('phone-1', { type: 'share_status', share_id: dictatedShare.id, state: 'done', record_id: again.id, updated_at: date() });
+
+    // Le choix est retenu. Une app quittée envoie la note, et sa suite la remplace.
+    await shareFromAndroid(page, 'https://www.instagram.com/reel/SUITE/');
+    await page.locator('.switch[aria-checked="true"]').waitFor();
+    const leave = () => page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await page.getByRole('textbox').fill('la grille');
+    await leave();
+    const followed = await relay.next();
+    assert.equal((await relay.next()).note, 'la grille');
+    await page.getByRole('textbox').fill('la grille et le pied de page');
+    await leave();
+    await leave();
+    await page.getByRole('button', { name: 'Terminé' }).click();
+    const last = await relay.next();
+    assert.deepEqual([last.share_id, last.note], [followed.id, 'la grille et le pied de page']);
+    await relay.send('phone-1', { type: 'share_status', share_id: followed.id, state: 'done', record_id: again.id, updated_at: date() });
+    await page.waitForURL('**/#/bibliotheque');
+
+    // La fiche montre la note nettoyée, et rend ce qui a été dit.
+    const dictated = { ...again, note: 'Quatre colonnes', dictation: { state: 'tidied', original: 'euh trois, non pardon quatre colonnes' } };
+    await relay.send('phone-1', { type: 'record', record_id: again.id, updated_at: date(), record: dictated });
+    await page.goto(`${relay.origin}/#/reel/${again.id}`);
+    await page.getByText('Nettoyée. Voir ma dictée').click();
+    await page.getByText('euh trois, non pardon quatre colonnes').waitFor();
+    await shot(page, 'telephone-dictee-nettoyee');
+    await page.getByRole('button', { name: 'Remettre ce texte' }).click();
+    await page.waitForFunction(() => document.querySelector('.detail textarea')?.value === 'euh trois, non pardon quatre colonnes');
+    await page.getByText('Nettoyée. Voir ma dictée').waitFor({ state: 'detached' });
+    const restored = await relay.next();
+    assert.deepEqual([restored.type, restored.record_id, restored.note, restored.dictated], ['annotate', again.id, 'euh trois, non pardon quatre colonnes', undefined]);
     await page.goto(`${relay.origin}/#/reel/${entries[0].id}`);
 
     // Messages effacés faute d'avoir été lus : le téléphone redemande tout, une seule fois.

@@ -208,6 +208,10 @@ Le titre, le thème et la note que l'utilisateur donne à une Entrée, lui-même
 demandant à un Agent. Elle vit hors des Captures, garde ses versions d'avant et ne modifie
 ni Fiche ni Énoncé.
 
+**Dictée**:
+Une note que la personne demande à nettoyer en la donnant avec un Envoi. Elle attend le modèle
+distant telle que dite, puis l'Annotation garde la note nettoyée et le texte d'origine.
+
 **Agent**:
 Le modèle qui utilise Mnésie pour l'utilisateur, par le serveur MCP ou le CLI, comme
 Claude Code.

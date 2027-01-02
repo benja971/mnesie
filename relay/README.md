@@ -209,7 +209,7 @@ Du téléphone au laptop :
 | `share` | `text`, `shared_at` | Un reel ou une page web partagés. `text` est le texte reçu d'Android : le laptop prend le premier lien. Le `message_id` est l'identifiant de l'envoi |
 | `share_part` | `share_id`, `index`, `data` | Un morceau de fichier, 1 Mio au plus, en base64. `message_id` : `<share_id>-<index>` |
 | `share_file` | `name`, `mime`, `size`, `sha256`, `parts`, `shared_at` | Un PDF ou un texte partagé, 50 Mio au plus. Le `message_id` est l'identifiant de l'envoi. L'ordre d'arrivée des morceaux ne compte pas : le laptop les garde sur son disque avant d'en accuser réception, puis vérifie taille et empreinte |
-| `annotate` | `share_id` ou `record_id`, `note`, `theme`, `updated_at` | Note et thème d'un envoi ou d'une fiche. Un champ absent garde sa valeur, un champ vide l'efface |
+| `annotate` | `share_id` ou `record_id`, `note`, `dictated`, `theme`, `updated_at` | Note et thème d'un envoi ou d'une fiche. Un champ absent garde sa valeur, un champ vide l'efface. `dictated: true` demande au laptop de nettoyer la note par le modèle distant |
 | `retry` | `share_id` | Relance un envoi en échec |
 | `resync` | aucun | Redemande toute la bibliothèque |
 

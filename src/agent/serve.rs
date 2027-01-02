@@ -25,6 +25,7 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::ServeFile;
 
 use super::descriptions::Descriptions;
+use super::entries::{Change, Wording};
 use super::sends::Started;
 use super::{
     autostart, background, dropped_files, entries, key_images, pairing, print_json, removals,
@@ -388,9 +389,22 @@ async fn read_library(headers: HeaderMap) -> ApiResult {
     Ok(cached(&headers, "application/json", content))
 }
 
+/// Sur le PC, une note est écrite au clavier.
+const fn written<'a>(note: Option<&'a str>, theme: Option<&'a str>) -> Change<'a> {
+    Change {
+        title: None,
+        theme,
+        note,
+        wording: Wording::Written,
+    }
+}
+
 async fn annotate(Path(entry_id): Path<String>, Json(change): Json<AnnotationChange>) -> ApiResult {
-    blocking(move || entries::annotate(&entry_id, change.note.as_deref(), change.theme.as_deref()))
-        .await?;
+    blocking(move || {
+        let change = written(change.note.as_deref(), change.theme.as_deref());
+        entries::annotate(&entry_id, &change)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -432,7 +446,8 @@ async fn create_send(Json(send): Json<NewSend>) -> ApiResult {
                 .clone()
                 .or_else(|| entries::entry_id_for_url(&send.url))
         {
-            entries::annotate_send(&entry_id, send.note.as_deref(), send.theme.as_deref())?;
+            let change = written(send.note.as_deref(), send.theme.as_deref());
+            entries::annotate_send(&entry_id, &change, None)?;
         }
         Ok(known)
     })

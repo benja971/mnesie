@@ -694,8 +694,34 @@ const saveNotes = () => Promise.allSettled([...drafts.keys()].map(saveNote));
 // Une note en cours de frappe part avant que la page s'efface. La fenêtre du PC attend `saveNotes`.
 const keepNotes = () => {
   globalThis.saveNotes = saveNotes;
-  window.addEventListener('pagehide', saveNotes);
-  document.addEventListener('visibilitychange', () => document.hidden && saveNotes());
+  const keep = () => {
+    saveNotes();
+    keepShare();
+  };
+  window.addEventListener('pagehide', keep);
+  document.addEventListener('visibilitychange', () => document.hidden && keep());
+};
+
+// Ce que la personne a dit, avant le nettoyage de sa note.
+const dictated = (entry) => {
+  const { state, original } = entry.dictation ?? {};
+  if (state === 'waiting') return h('p', { class: 'muted' }, 'Ta dictée sera nettoyée par ton PC.');
+  if (state !== 'tidied' || original === entry.note) return null;
+  const restore = async () => {
+    button.disabled = true;
+    // Ouvert, ce bloc retiendrait la mise à jour de la fiche.
+    button.closest('details').open = false;
+    try {
+      drafts.delete(entry.id);
+      await source.annotate(entry, { note: original });
+      toast('Ton texte est remis');
+    } catch (error) {
+      button.disabled = false;
+      toast(`Pas remis : ${error.message}`, { failed: true });
+    }
+  };
+  const button = h('button', { class: 'pill', type: 'button', onclick: restore }, 'Remettre ce texte');
+  return h('details', { class: 'dictated' }, h('summary', {}, 'Nettoyée. Voir ma dictée'), h('p', {}, original), button);
 };
 
 const noteField = (entry) => {
@@ -726,7 +752,7 @@ const noteField = (entry) => {
     timer = setTimeout(save, 800);
   });
   field.addEventListener('blur', save);
-  return h('section', { class: 'block' }, h('label', { for: 'note' }, 'Ma note'), field, saved);
+  return h('section', { class: 'block' }, h('label', { for: 'note' }, 'Ma note'), field, dictated(entry), saved);
 };
 
 const themeField = (entry) => {
@@ -1217,6 +1243,47 @@ const showAdder = ({ typing = false } = {}) => {
 
 /* Partage, sur le téléphone */
 
+const TIDY_KEY = 'mnesie-nettoyer-dictee';
+const wantsTidy = () => {
+  try {
+    return localStorage.getItem(TIDY_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+const tidySetting = () => {
+  const toggle = h('button', {
+    class: 'switch',
+    type: 'button',
+    role: 'switch',
+    'aria-checked': String(wantsTidy()),
+    'aria-labelledby': 'tidy',
+    'aria-describedby': 'tidy-more',
+    onclick: () => {
+      const wanted = String(!wantsTidy());
+      try {
+        localStorage.setItem(TIDY_KEY, wanted);
+        toggle.setAttribute('aria-checked', wanted);
+      } catch {
+        toast('Réglage pas enregistré', { failed: true });
+      }
+    },
+  });
+  return h(
+    'div',
+    { class: 'setting' },
+    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, 'Ta note part vers le modèle distant qui décrit tes fiches. Il enlève les hésitations. Ce que tu as dit reste gardé.')),
+    toggle,
+  );
+};
+
+// Envoie ce qui a changé sur la feuille de partage ouverte, si elle l'est.
+let saveShare = async () => {};
+
+// Sans « Terminé », la note part quand même : app quittée, geste retour, autre partage.
+const keepShare = () => saveShare().catch((error) => toast(`Note pas enregistrée : ${error.message}`, { failed: true }));
+
 const shareSheet = (id) => {
   const send = source.state.sends.find((candidate) => candidate.id === id);
   const kept = send?.known && source.state.entries.find((entry) => entry.id === send.entry_id);
@@ -1239,10 +1306,28 @@ const shareSheet = (id) => {
       ),
     );
   const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' }, kept?.note ?? '');
+  let saved = { note: kept?.note ?? '', theme: kept?.theme ?? null };
+  saveShare = async () => {
+    const before = saved;
+    const written = { note: note.value.trim(), theme: theme ?? before.theme, dictated: wantsTidy() };
+    const isNewNote = written.note !== before.note || (before.dictated ?? written.dictated) !== written.dictated;
+    const change = { ...(isNewNote && { note: written.note, ...(written.note && written.dictated && { dictated: true }) }), ...(written.theme !== before.theme && { theme: written.theme }) };
+    if (!Object.keys(change).length) return;
+    saved = { ...written, dictated: isNewNote ? written.dictated : before.dictated };
+    try {
+      await (kept ? source.annotate(kept, change, id) : source.annotateShare(id, change));
+    } catch (error) {
+      saved = before;
+      throw error;
+    }
+  };
   const finish = async () => {
-    const isNewNote = kept ? note.value.trim() !== (kept.note ?? '') : note.value.trim();
-    const change = { ...(isNewNote && { note: note.value.trim() }), ...(theme && theme !== kept?.theme && { theme }) };
-    if (Object.keys(change).length) await (kept ? source.annotate(kept, change, id) : source.annotateShare(id, change));
+    try {
+      await saveShare();
+    } catch (error) {
+      toast(`Note pas enregistrée : ${error.message}`, { failed: true });
+      return;
+    }
     location.replace('#/bibliotheque');
     android?.leave();
   };
@@ -1252,6 +1337,7 @@ const shareSheet = (id) => {
     { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
     h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, kept ? `Déjà gardé le ${fullDay.format(kept.added_at * 1000)}` : 'Envoyé à Mnésie'), h('p', {}, kept ? h('a', { href: entryLink(kept) }, kept.title) : later))),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
+    tidySetting(),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
   );
@@ -1622,6 +1708,7 @@ const render = () => {
 };
 
 const showRoute = () => {
+  keepShare();
   if (place().key === shown && !['noter', 'envois'].includes(route().name) && !(route().name === 'recherche' && !compact.matches)) return;
   // Une fiche qui s'ouvre ou se ferme à côté de la grille en change les colonnes.
   const isGrid = ({ screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);

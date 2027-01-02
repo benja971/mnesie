@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -19,12 +20,14 @@ use url::Url;
 
 use super::additions;
 use super::descriptions::Descriptions;
-use super::entries::{self, Entry, SharedSource};
+use super::dictations;
+use super::entries::{self, Change, Entry, SharedSource, Wording};
 use super::sends::{self, Send, SendState, Started};
 use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
 };
+use crate::config::Config;
 use crate::model::Download;
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
@@ -117,14 +120,64 @@ enum FromPhone {
         share_id: Option<String>,
         #[serde(default)]
         record_id: Option<String>,
-        #[serde(default)]
-        note: Option<String>,
-        #[serde(default)]
-        theme: Option<String>,
+        #[serde(flatten)]
+        remark: Remark,
     },
     Resync,
     #[serde(other)]
     Unknown,
+}
+
+/// La note et le thème donnés sur un téléphone.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Remark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    /// La personne demande à nettoyer cette note par le modèle distant.
+    #[serde(default, skip_serializing_if = "is_false")]
+    dictated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passe une référence"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl Remark {
+    /// Ajoute une remarque plus récente. Un champ absent garde sa valeur.
+    fn update(&mut self, newer: Self) {
+        if newer.note.is_some() {
+            self.note = newer.note;
+            self.dictated = newer.dictated;
+        }
+        if newer.theme.is_some() {
+            self.theme = newer.theme;
+        }
+    }
+
+    const fn is_empty(&self) -> bool {
+        self.note.is_none() && self.theme.is_none()
+    }
+
+    fn change(&self) -> Result<Change<'_>> {
+        // Sans modèle distant, personne ne nettoierait cette note.
+        let is_tidied = self.dictated && Config::load()?.remote_derive.is_some();
+        Ok(Change {
+            title: None,
+            theme: self.theme.as_deref(),
+            note: self.note.as_deref(),
+            wording: if is_tidied {
+                Wording::Dictated
+            } else {
+                Wording::Written
+            },
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,11 +201,12 @@ struct Share {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refused_link: Option<String>,
     record_id: Option<String>,
-    /// Note et thème reçus avant que l'Entrée soit connue.
+    /// Reçus avant que l'Entrée soit connue.
+    #[serde(flatten)]
+    remark: Remark,
+    /// La note de cet Envoi déjà posée sur l'Entrée : sa version suivante la remplace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    theme: Option<String>,
+    posed_note: Option<String>,
     received_at: u64,
     state: ShareState,
     error: Option<String>,
@@ -171,8 +225,8 @@ impl Share {
             file: None,
             refused_link: None,
             record_id: None,
-            note: None,
-            theme: None,
+            remark: Remark::default(),
+            posed_note: None,
             received_at: now_secs(),
             state: ShareState::Queued,
             error: None,
@@ -269,12 +323,16 @@ impl Share {
         let Some(record_id) = &self.record_id else {
             return false;
         };
-        let (note, theme) = (self.note.take(), self.theme.take());
-        if note.is_none() && theme.is_none() {
+        let remark = mem::take(&mut self.remark);
+        if remark.is_empty() {
             return false;
         }
-        if let Err(error) = entries::annotate_send(record_id, note.as_deref(), theme.as_deref()) {
-            eprintln!("note de {} ignorée : {error:#}", self.phone);
+        let posed = remark.change().and_then(|change| {
+            entries::annotate_send(record_id, &change, self.posed_note.as_deref())
+        });
+        match posed {
+            Ok(()) => self.posed_note = remark.note.or_else(|| self.posed_note.take()),
+            Err(error) => eprintln!("note de {} ignorée : {error:#}", self.phone),
         }
         true
     }
@@ -400,8 +458,18 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
         sync.assemble(id)?;
     }
     if command.once {
-        return sync.exchange(Duration::ZERO);
+        sync.exchange(Duration::ZERO)?;
+        return match dictations::tidy_waiting() {
+            Ok(true) => sync.publish(),
+            Ok(false) => Ok(()),
+            // La note attend le prochain échange.
+            Err(error) => {
+                eprintln!("nettoyage des notes dictées : {error:#}");
+                Ok(())
+            }
+        };
     }
+    thread::spawn(dictations::keep_up);
     let download = Download::default();
     thread::spawn(move || transcriptions::keep_up(&download));
     let installed = background::installed_file();
@@ -571,47 +639,40 @@ impl Sync {
                 }
                 Ok(Outcome::Handled)
             }
+            // Une note relue sur la Fiche la remplace.
             FromPhone::Annotate {
-                share_id,
-                record_id,
-                note,
-                theme,
+                record_id: Some(record_id),
+                remark,
+                ..
             } => {
-                let is_send = record_id.is_none();
-                let entry_id = match (record_id, share_id) {
-                    (Some(record_id), _) => Some(record_id),
-                    (None, Some(share_id)) => match self.shares.get_mut(&share_id) {
-                        Some(share) if share.record_id.is_none() => {
-                            share.note = note.or_else(|| share.note.take());
-                            share.theme = theme.or_else(|| share.theme.take());
-                            self.save_shares()?;
-                            return Ok(Outcome::Handled);
-                        }
-                        Some(share) => share.record_id.clone(),
-                        // Son partage n'est pas encore arrivé.
-                        None => return Ok(Outcome::Later),
-                    },
-                    (None, None) => None,
-                };
-                // Une note donnée avec un Envoi complète celle de la Fiche ; une note relue sur
-                // la Fiche la remplace.
-                let annotate = if is_send {
-                    entries::annotate_send
-                } else {
-                    entries::annotate
-                };
-                if let Some(entry_id) = entry_id
-                    && let Err(error) = annotate(&entry_id, note.as_deref(), theme.as_deref())
-                {
+                let annotated = remark
+                    .change()
+                    .and_then(|change| entries::annotate(&record_id, &change));
+                if let Err(error) = annotated {
                     eprintln!("note de {} ignorée : {error:#}", phone.name);
                 }
+                Ok(Outcome::Handled)
+            }
+            // Une note donnée avec un Envoi complète celle de la Fiche.
+            FromPhone::Annotate {
+                share_id: Some(share_id),
+                remark,
+                ..
+            } => {
+                let Some(share) = self.shares.get_mut(&share_id) else {
+                    // Son partage n'est pas encore arrivé.
+                    return Ok(Outcome::Later);
+                };
+                share.remark.update(remark);
+                share.annotate();
+                self.save_shares()?;
                 Ok(Outcome::Handled)
             }
             FromPhone::Resync => {
                 write_private(&relay::phone_state_path(&phone.name)?, &Sent::default())?;
                 Ok(Outcome::Handled)
             }
-            FromPhone::Unknown => Ok(Outcome::Handled),
+            FromPhone::Annotate { .. } | FromPhone::Unknown => Ok(Outcome::Handled),
         }
     }
 

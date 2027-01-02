@@ -281,6 +281,8 @@ textarea.field { resize: vertical; min-height: 58px; display: block; }
 .theme { appearance: none; field-sizing: content; max-width: 100%; padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: none; font-size: 12px; line-height: 16px; color: var(--text-2); cursor: pointer; }
 .theme option { background: #171819; color: var(--text); }
 .saved { font-size: 12px; color: var(--text-3); min-height: 20px; }
+.dictated summary { width: max-content; font-size: 12px; color: var(--text-3); cursor: pointer; }
+.dictated p { margin: 8px 0 10px; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .banner { display: flex; align-items: center; gap: 10px; margin: 10px 14px; padding: 8px 12px; border-radius: 8px; background: var(--raised); color: var(--text-2); }
 
