@@ -1180,9 +1180,11 @@ test('le téléphone : copie hors ligne, partage et note, chiffrés par le relai
     await page.waitForURL('**/#/bibliotheque');
 
     // La fiche montre la note nettoyée, et rend ce qui a été dit.
-    const dictated = { ...again, note: 'Quatre colonnes', dictation: { state: 'tidied', original: 'euh trois, non pardon quatre colonnes' } };
+    const dictated = { ...again, note: 'Quatre colonnes pour la page de tarifs, avec le bouton en bas, et la même police que le titre du haut, mais pas les couleurs.', dictation: { state: 'tidied', original: 'euh trois, non pardon quatre colonnes' } };
     await relay.send('phone-1', { type: 'record', record_id: again.id, updated_at: date(), record: dictated });
     await page.goto(`${relay.origin}/#/reel/${again.id}`);
+    await page.getByText('Nettoyée. Voir ma dictée').waitFor();
+    assert.ok(await page.locator('.detail textarea').evaluate((field) => field.scrollHeight <= field.clientHeight), 'la note se lit en entier');
     await page.getByText('Nettoyée. Voir ma dictée').click();
     await page.getByText('euh trois, non pardon quatre colonnes').waitFor();
     await shot(page, 'telephone-dictee-nettoyee');
