@@ -968,7 +968,7 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   // Dans la grille, Échap referme la fiche et revient sur la même vignette.
   await page.goto(`${PC}/#/bibliotheque`);
   await page.getByRole('button', { name: 'Afficher en grille' }).click();
-  const shut = page.locator('.card > .shut');
+  const shut = page.getByRole('link', { name: 'Fermer la fiche' });
   await shut.waitFor();
   const opened = await page.locator('.card').getAttribute('data-entry');
   await press('Escape');
@@ -980,6 +980,45 @@ test('le PC au clavier : choisir une fiche, la copier, en copier plusieurs', asy
   await page.waitForURL('**/#/reel/*');
   await shut.waitFor();
 
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
+test('le PC : le haut de la fiche est le même en liste et en grille', async (t) => {
+  const [reel] = REELS;
+  const titles = ['Kanban', 'Liste de films à fin surprise et rebondissements', 'Trouver ses dix premiers clients sans publicité, sans page de vente et sans passer ses soirées à écrire des messages'];
+  mkdirSync(join(home, 'titles'));
+  writeLibrary(join(home, 'titles'), images, titles.map((title, rank) => ({ ...reel, post: `TITRE${rank}`, title })));
+  const child = await serve('titles', PORT + 12);
+  t.after(() => child.kill());
+  const { context, page } = await openPc(`http://localhost:${PORT + 12}`);
+  const top = async () => {
+    await page.locator('.card .pack:not(.waiting)').waitFor();
+    await page.waitForFunction(() => !document.getAnimations().length);
+    return page.locator('.card').evaluate((card) => [...card.querySelectorAll('.cover, .lead h2, .lead .pill, .doing > :is(.pill, .round, .pack)')].map((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    }));
+  };
+  const shut = page.getByRole('link', { name: 'Fermer la fiche' });
+  for (const width of [840, 1000, 1280, 1700]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const title of titles) {
+      await page.locator('.row', { hasText: title }).click({ position: { x: 30, y: 20 } });
+      await page.locator('.card h2', { hasText: title }).waitFor();
+      assert.equal(await shut.count(), 0);
+      const inList = await top();
+      await page.getByRole('button', { name: 'Afficher en grille' }).click();
+      await shut.waitFor();
+      assert.deepEqual(await top(), inList, `${title} à ${width} px`);
+      await page.getByRole('button', { name: 'Afficher en liste' }).click();
+    }
+  }
+
+  await page.getByRole('button', { name: 'Afficher en grille' }).click();
+  await shut.click();
+  await page.locator('.card').waitFor({ state: 'detached' });
+  assert.equal(await shut.count(), 0);
   assert.deepEqual(page.problems, []);
   await context.close();
 });
