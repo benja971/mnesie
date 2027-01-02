@@ -1110,8 +1110,8 @@ impl Sync {
     }
 }
 
-/// Une Capture, une Dérivation ou une note est publiée par un renommage : la date
-/// de son dossier change.
+/// Une Capture, une Dérivation, une note ou un Job est publié par un renommage : la date
+/// de son dossier change. Les Jobs disent pourquoi une fiche n'est pas décrite.
 fn stamp(repository: &Path, relay: &Path, config: &Path) -> Result<Stamp> {
     let captures = repository.join("captures");
     let mut paths = vec![
@@ -1120,6 +1120,7 @@ fn stamp(repository: &Path, relay: &Path, config: &Path) -> Result<Stamp> {
         repository.join("annotations"),
         repository.join("additions"),
         repository.join("removed"),
+        repository.join("jobs"),
         captures.clone(),
     ];
     match fs::read_dir(&captures) {
@@ -1508,10 +1509,17 @@ mod tests {
             "captures/two",
             "annotations",
             "annotations/note.json",
+            "jobs",
+            "jobs/description.json",
         ] {
             fs::create_dir_all(repository.path().join(created)).unwrap();
             assert_ne!(previous, read(), "{created}");
-            for directory in ["captures", "captures/one/derivatives", "annotations"] {
+            for directory in [
+                "captures",
+                "captures/one/derivatives",
+                "annotations",
+                "jobs",
+            ] {
                 if let Ok(directory) = File::open(repository.path().join(directory)) {
                     directory.set_modified(old).unwrap();
                 }
