@@ -284,6 +284,19 @@ try {
   let written = 'Montrer des produits comme celui-ci. '.repeat(30).trim();
   await field.fill(written);
   const isKeyboardOpen = () => /mInputShown=true/.test(shell('dumpsys input_method'));
+  // Les captures d'écran ne disent pas pourquoi le curseur est caché : ces mesures, si.
+  const measures = () =>
+    field.evaluate((node) => {
+      const edges = ({ top, bottom }) => [top, bottom].map(Math.round);
+      const { style } = document.documentElement;
+      return JSON.stringify({
+        page: [innerWidth, innerHeight],
+        bars: ['--top', '--bottom', '--keyboard'].map((name) => style.getPropertyValue(name)),
+        sheet: edges(node.closest('.sheet').getBoundingClientRect()),
+        note: edges(node.getBoundingClientRect()),
+        text: [node.scrollTop, node.clientHeight, node.scrollHeight].map(Math.round),
+      });
+    });
   const layouts = {
     portrait: [],
     'grand-texte': ['settings put system font_scale 1.5'],
@@ -304,14 +317,15 @@ try {
       shell(`input tap ${point}`);
       await until(`le clavier est ouvert, ${name}`, isKeyboardOpen);
       await pause(1_000);
-      assert.ok(await isCaretVisible(field), `le curseur reste visible quand le clavier s'ouvre, ${name}`);
+      assert.ok(await isCaretVisible(field), `le curseur reste visible quand le clavier s'ouvre, ${name} : ${await measures()}`);
     }
     shell('input keyevent KEYCODE_MOVE_END');
     shell('input text x');
     written += 'x';
     await until(`la frappe arrive, ${name}`, async () => (await field.inputValue()) === written);
     await screenshot(`14-note-longue-${name}`);
-    assert.ok(await isCaretVisible(field), `le curseur est visible, ${name}`);
+    console.log(`  ${name} : ${await measures()}`);
+    assert.ok(await isCaretVisible(field), `le curseur est visible, ${name} : ${await measures()}`);
     assert.deepEqual(await outOfReach(page), [], name);
   }
   shell('settings put system user_rotation 0');
