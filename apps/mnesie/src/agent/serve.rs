@@ -1,7 +1,8 @@
 //! Serveur local de l'app : ses fichiers, la Bibliothèque et les Envois.
 //!
-//! Il n'écoute que sur la boucle locale. Une page web ouverte sur ce PC peut
-//! quand même viser cette adresse : l'hôte demandé et l'origine sont vérifiés.
+//! Il n'écoute que sur la boucle locale, et ne répond qu'au compte Linux qui l'a lancé. Une page web
+//! ouverte sur ce PC peut quand même viser cette adresse : l'hôte demandé et l'origine sont
+//! vérifiés.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Json, Path, Request, State};
+use axum::extract::{ConnectInfo, Json, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -24,6 +25,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::services::ServeFile;
 
+use super::caller::Caller;
 use super::descriptions::Descriptions;
 use super::entries::{Change, Wording};
 use super::sends::Started;
@@ -34,6 +36,7 @@ use super::{
 use crate::model::Download;
 
 const DEFAULT_PORT: u16 = 8420;
+const OTHER_ACCOUNT: &str = "Mnésie ne répond qu'au compte Linux qui l'a lancée sur ce PC. Lance-la depuis ton compte, sur un autre port.";
 const RESUME_INTERVAL: Duration = Duration::from_secs(30);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -286,7 +289,8 @@ async fn serve(port: u16) -> Result<()> {
             eprintln!("Anciens dépôts non effacés : {error:#}");
         }
     });
-    axum::serve(listener, router(address, download))
+    let app = router(address, download).into_make_service_with_connect_info::<Caller>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
         })
@@ -349,8 +353,17 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
         .layer(middleware::from_fn_with_state(address.port(), guard))
 }
 
-/// Refuse les requêtes venues d'une autre page web, puis pose les en-têtes communs.
-async fn guard(State(port): State<u16>, request: Request, next: Next) -> Response {
+/// Refuse les requêtes d'un autre compte ou d'une autre page web, puis pose les en-têtes communs.
+async fn guard(
+    State(port): State<u16>,
+    ConnectInfo(caller): ConnectInfo<Caller>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match caller {
+        Caller::Owner => {}
+        Caller::Stranger => return (StatusCode::FORBIDDEN, OTHER_ACCOUNT).into_response(),
+    }
     if !is_allowed(request.headers(), request.method(), port) {
         return StatusCode::FORBIDDEN.into_response();
     }
