@@ -160,20 +160,43 @@ retourne une liste de claims vide et versionnée.
 
 ## Provider distant
 
-`mnesie-remote-derive` est aussi intégré au binaire. Il produit seulement
-`knowledge-card`, avec un modèle distant qui lit les images. Il exige la Policy
-`remote-derive@1` (voir l'[ADR-0008](adr/0008-remote-derive-policy.md)) et cette
-section dans `~/.config/mnesie/config.toml` :
+`mnesie-remote-derive` est aussi intégré au binaire. Il produit `knowledge-card` et
+`detail`, avec un modèle qui lit les images. Il exige la Policy `remote-derive@1` (voir
+l'[ADR-0008](adr/0008-remote-derive-policy.md)) et la section `[remote_derive]` dans
+`~/.config/mnesie/config.toml`. Un seul service sert à la fois :
+
+| `service` | Adresse | Clé |
+| --- | --- | --- |
+| `openai` | fixe | obligatoire |
+| `anthropic` | fixe | obligatoire |
+| `ollama` | `http://127.0.0.1:11434` si `base_url` est absent | facultative |
+| `compatible`, la valeur par défaut | `base_url`, `/v1` compris | facultative |
 
 ```toml
 [remote_derive]
-base_url = "https://llm.example/v1"
-model = "nom-du-modele"
+service = "anthropic"
+model = "claude-haiku-5-5"
 api_key_file = "/chemin/absolu/vers/la/cle"
 ```
 
-L'API suit le format de chat d'OpenAI et accepte `response_format: json_schema`
-et `chat_template_kwargs`, comme vLLM ou LiteLLM.
+Un serveur `compatible` suit le format de chat d'OpenAI et accepte
+`response_format: json_schema` et `chat_template_kwargs`, comme vLLM ou LiteLLM.
+
+`http://` n'est accepté que pour ce PC et un réseau privé, d'après l'adresse réellement
+atteinte : `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (Tailscale),
+`fc00::/7` et les adresses de lien local. Hors de ce PC, HTTP laisse lire les contenus et la clé
+à qui écoute ce réseau. Partout ailleurs, `https://` est obligatoire.
+
+Avec `ollama`, la partie détaillée d'une Fiche ne se fait qu'à la demande : elle lit jusqu'à
+40 images.
+
+Les modèles d'OpenAI et d'Anthropic doivent accepter un niveau de raisonnement : GPT-4o ou
+Claude Haiku 4.5 refusent la demande. Ollama reçoit une seule demande à la fois.
+
+Un échec que la personne peut comprendre ou corriger a son code d'erreur : `ai_key_missing`,
+`ai_key_refused`, `ai_credit_exhausted`, `ai_rate_limited`, `ai_model_unknown`,
+`ai_address_refused`, `ai_unreachable`, `ai_too_slow`, `ai_answer_invalid` et
+`ai_answer_refused`.
 
 ```console
 mnesie derive <capture_id> \

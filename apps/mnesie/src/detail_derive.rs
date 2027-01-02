@@ -13,8 +13,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::RemoteDeriveConfig;
-use crate::inference::{Content, Part, Question, Schema, complete};
+use crate::config::{AiService, RemoteDeriveConfig};
+use crate::inference::{Content, Part, Question, Schema, complete, settings};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_REQUEST_IMAGES, complete_text, image_parts, render_texts};
 
@@ -102,12 +102,7 @@ pub fn run(config: &RemoteDeriveConfig, request: &Request, output: &Path) -> Res
             "recipe": RECIPE,
             "detail": detail?,
         }),
-        &json!({
-            "style": "remote-detail",
-            "model": config.model,
-            "max_tokens": MAX_TOKENS,
-            "temperature": 0,
-        }),
+        &settings(config, "remote-detail", MAX_TOKENS),
     )
 }
 
@@ -182,7 +177,12 @@ fn read_images(
         .enumerate()
         .collect::<Vec<_>>();
     let mut readings = Vec::with_capacity(images.len());
-    for wave in batches.chunks(MAX_PARALLEL_READINGS) {
+    let parallel = match config.service {
+        // Ce PC ne fait tourner qu'un modèle à la fois : une demande en attente userait son délai.
+        AiService::Ollama => 1,
+        AiService::Openai | AiService::Anthropic | AiService::Compatible => MAX_PARALLEL_READINGS,
+    };
+    for wave in batches.chunks(parallel) {
         let read = thread::scope(|scope| {
             let readers = wave
                 .iter()
