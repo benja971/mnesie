@@ -5,6 +5,7 @@
 
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ use super::{autostart, sync};
 use crate::relay;
 
 const SYNC: &str = "dev.niddam.mnesie.sync.desktop";
+const SESSION_START_MARKER: &str = "mnesie/sync-autostart";
 const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Lance la synchronisation maintenant, puis à chaque ouverture de session.
@@ -29,7 +31,6 @@ pub(super) fn enable() -> Result<()> {
 }
 
 fn start_with_session() -> Result<()> {
-    remember_session_start()?;
     autostart::write(
         SYNC,
         &format!(
@@ -38,13 +39,18 @@ fn start_with_session() -> Result<()> {
              Exec=\"{}\" sync --background\n",
             command()?.display()
         ),
-    )
+    )?;
+    remember_session_start()
 }
 
 /// Une bibliothèque restaurée arrive avec ses appareils, sans l'entrée de démarrage. Si ce PC
 /// en a déjà eu une, son absence est un choix.
 fn restore_session_start() -> Result<()> {
-    if relay::phones()?.is_empty() || session_start_marker()?.exists() {
+    let marker = session_start_marker()?;
+    let is_known = marker
+        .try_exists()
+        .with_context(|| format!("checking {}", marker.display()))?;
+    if is_known || relay::phones()?.is_empty() {
         return Ok(());
     }
     if autostart::exists(SYNC)? {
@@ -65,12 +71,19 @@ fn remember_session_start() -> Result<()> {
 fn session_start_marker() -> Result<PathBuf> {
     Ok(dirs::state_dir()
         .context("resolving state directory")?
-        .join("mnesie/sync-autostart"))
+        .join(SESSION_START_MARKER))
 }
 
 /// La synchronisation en cours s'arrête seule, sans appareil et ses Envois finis.
 pub(super) fn disable() -> Result<()> {
-    autostart::remove(SYNC)
+    autostart::remove(SYNC)?;
+    let marker = session_start_marker()?;
+    match fs::remove_file(&marker) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("removing {}", marker.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Relance la synchronisation de l'`AppImage` si elle s'est arrêtée.
