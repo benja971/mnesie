@@ -104,6 +104,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Ce qui est tiré d'une vidéo locale | `src/agent/media.rs` |
 | La capture d'un fichier ou d'un document | `src/agent/local_capture.rs`, `src/agent/documents.rs` |
 | Les liens cités par une Capture | `src/agent/discoveries.rs` |
+| La file des Jobs et les lots | `src/agent/jobs.rs`, `src/agent/batches.rs` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
@@ -120,9 +121,8 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js`, `packages/interface/types/messages.d.ts` |
 | Un champ d'une fiche ou d'un Envoi | sa structure en Rust dans `src/agent/`, puis `packages/interface/types/library.d.ts` |
 
-`src/agent.rs` est le plus gros fichier, et se découpe module par module. Il contient encore ensemble les
-arguments de la commande et les Jobs. Ses sous-modules,
-dans `src/agent/`, ont chacun un seul sujet, dit dans leurs premières lignes pour la plupart.
+`src/agent.rs` lit les arguments de la commande et appelle le bon module. Ses modules, dans `src/agent/`,
+ont chacun un seul sujet, dit dans leurs premières lignes pour la plupart.
 
 Le code emploie les mots du [glossaire](../CONTEXT.md). Les choix importants ont leur page dans
 [`adr/`](adr/).

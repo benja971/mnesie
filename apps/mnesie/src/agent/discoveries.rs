@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::captures::reference_for_capture;
+use super::jobs::{complete_continuation_job, read_job, write_job};
 use super::local_capture::RemoteBinaryAcquisition;
 use super::model::{
     Job, LedgerEvent, Manifest, QueuedDiscovery, RemoteProvenance, ResolutionCheckpoint,
@@ -20,7 +21,7 @@ use super::storage::{
     append_json_line, captures_dir, lock_capture_ledger, lock_job, now_secs, read_json,
     read_json_lines, repository_dir, unlock_job,
 };
-use super::{complete_continuation_job, read_job, web_capture, write_job};
+use super::web_capture;
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn resolve_discoveries(job: &Job, parent_capture_id: &str) -> Result<()> {
