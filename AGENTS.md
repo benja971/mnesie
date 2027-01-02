@@ -1,9 +1,14 @@
+# Consignes pour les agents
+
+Pour un humain, [CONTRIBUTING.md](CONTRIBUTING.md) suffit.
+
 ## Développement
 
 ### Environnement
 
 `nix develop` (ou `direnv allow`) fournit la toolchain Rust (nixpkgs stable) et les dépendances
-runtime (`ffmpeg`, `parakeet-cli`, `yt-dlp`). Toujours lancer `cargo` à travers ce shell.
+runtime (`ffmpeg`, `parakeet-cli`, `yt-dlp`). Lancer `cargo` à travers ce shell quand Nix est là ; sinon,
+suivre `CONTRIBUTING.md`.
 
 ### Branches
 
@@ -53,6 +58,8 @@ changelog vit uniquement dans le corps de chaque release GitHub.
 
 ### Doc du projet
 
+- `docs/README.md` : sommaire de la doc. `docs/architecture.md` : plan du code, à tenir à jour quand un
+  module ou un programme change de rôle. Le `README.md` reste court : le détail va dans `docs/guide/`.
 - `docs/spec/` : specs fonctionnelles publiées (une par effort de wayfinder/to-spec).
 - `docs/research/rust-tooling.md` : choix de crates et décisions techniques, avec justification.
 - `CONTEXT.md` : glossaire du domaine.
