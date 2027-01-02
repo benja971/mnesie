@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 use crate::model;
 
@@ -66,6 +67,17 @@ pub struct RemoteDeriveConfig {
     pub model: String,
     /// Fichier qui contient seulement la clé d'API.
     pub api_key_file: PathBuf,
+}
+
+impl RemoteDeriveConfig {
+    /// Machine qui reçoit les contenus, à montrer à la personne.
+    pub fn host(&self) -> Result<String> {
+        let url = Url::parse(&self.base_url).context("reading remote_derive.base_url")?;
+        let host = url
+            .host_str()
+            .context("remote_derive.base_url names no machine")?;
+        Ok(host.to_string())
+    }
 }
 
 impl Default for Config {
@@ -158,7 +170,7 @@ impl Config {
 }
 
 /// Chemin du fichier `config.toml` : `<dirs::config_dir>/mnesie/config.toml`.
-fn config_file_path() -> Result<PathBuf> {
+pub fn config_file_path() -> Result<PathBuf> {
     let config_dir =
         dirs::config_dir().context("could not determine user configuration directory")?;
     Ok(config_dir.join("mnesie").join("config.toml"))

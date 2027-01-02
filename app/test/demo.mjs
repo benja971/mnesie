@@ -1,5 +1,6 @@
 // Écrit un Référentiel de reels inventés, pour les tests et les captures d'écran.
-// Usage : node app/test/demo.mjs <dossier XDG_DATA_HOME>
+// Usage : node app/test/demo.mjs <dossier>
+// Puis : XDG_DATA_HOME=<dossier> XDG_CONFIG_HOME=<dossier>/config mnesie serve
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -276,6 +277,12 @@ export const writeSends = (dataHome, worker = process.pid) => {
   }
 };
 
+/** Un autre Modèle que celui de Mnésie dans la configuration : rien n'est téléchargé pendant un test. */
+export const ownModel = (config) => {
+  mkdirSync(join(config, 'mnesie'), { recursive: true });
+  writeFileSync(join(config, 'mnesie', 'config.toml'), 'model = "essai"\n');
+};
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { chromium } = createRequire(import.meta.url)('playwright');
   const browser = await chromium.launch();
@@ -285,10 +292,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   writeProfile(process.argv[2], images);
   // PID 1 : les Envois en cours le restent après ce programme.
   writeSends(process.argv[2], 1);
+  ownModel(join(process.argv[2], 'config'));
 }
-
-/** Un autre Modèle que celui de Mnésie dans la configuration : rien n'est téléchargé pendant un test. */
-export const ownModel = (config) => {
-  mkdirSync(join(config, 'mnesie'), { recursive: true });
-  writeFileSync(join(config, 'mnesie', 'config.toml'), 'model = "essai"\n');
-};

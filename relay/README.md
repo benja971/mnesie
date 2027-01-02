@@ -222,6 +222,7 @@ Du laptop au téléphone :
 | `record` | `record_id`, `updated_at`, `record` | Crée ou remplace une fiche |
 | `thumbnail` | `record_id`, `updated_at`, `mime`, `data`, `covers` | Miniature, en base64. `covers`, présent pour un profil seulement, donne la couverture de ses posts par nom d'artefact |
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |
+| `settings` | `model_host`, `updated_at` | La machine du modèle distant réglé sur le PC, `null` sans modèle. Le téléphone la montre avant d'y envoyer une note. Renvoyé à chaque changement, et au plus une fois par jour sinon |
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 
 Les dates sont en RFC 3339, UTC, sauf `sent_at`, en secondes Unix. Les champs

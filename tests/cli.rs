@@ -8395,6 +8395,50 @@ fn a_dictated_note_is_tidied_and_its_original_can_come_back() {
 }
 
 #[test]
+fn the_phone_learns_which_machine_reads_for_this_pc() {
+    let (env, _relay, phone) = described_sync_env("sync-settings", "0");
+    let hosts = || {
+        sync_once(&env);
+        of_type(&phone.receive(), "settings")
+            .iter()
+            .map(|message| message["model_host"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hosts(), [json!("llm.example")]);
+    assert!(hosts().is_empty(), "rien de nouveau : rien n'est renvoyé");
+
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let content = fs::read_to_string(&config).expect("configuration");
+    let (before, remote) = content
+        .split_once("[remote_derive]")
+        .expect("modèle distant");
+    let (_, relay) = remote.split_once("[relay]").expect("Relais");
+    let local = format!("{before}[relay]{relay}");
+    fs::write(&config, local).expect("configuration");
+    assert_eq!(hosts(), [Value::Null]);
+
+    // Une adresse illisible n'annonce rien de faux et ne retient pas le reste.
+    for address in ["llm.example/v1", "data:rien"] {
+        let broken = content.replace("https://llm.example/v1", address);
+        fs::write(&config, broken).expect("configuration");
+        assert!(hosts().is_empty(), "{address}");
+    }
+
+    fs::write(&config, &content).expect("configuration");
+    assert_eq!(hosts(), [json!("llm.example")]);
+
+    // Une app trop ancienne a pu ignorer le message : il revient le lendemain.
+    let path = env
+        .xdg_data
+        .join(format!("mnesie/relay/phone-{}.json", phone.name));
+    let mut state: Value =
+        serde_json::from_slice(&fs::read(&path).expect("état du téléphone")).expect("JSON");
+    state["settings"]["at"] = json!(0);
+    fs::write(&path, state.to_string()).expect("état du téléphone");
+    assert_eq!(hosts(), [json!("llm.example")]);
+}
+
+#[test]
 fn a_tidied_note_reaches_the_phone_without_waiting_for_the_relay() {
     let (env, _relay, phone) = described_sync_env("sync-dictation-news", "0");
     tidy_notes_into(&env, "Quatre colonnes");

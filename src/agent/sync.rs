@@ -27,7 +27,7 @@ use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
 };
-use crate::config::Config;
+use crate::config::{Config, RemoteDeriveConfig, config_file_path};
 use crate::model::Download;
 use crate::relay::{
     self, Address, Client, Delivery, LAPTOP, Pending, Phone, read_private, write_private,
@@ -43,6 +43,8 @@ const REREAD_DELAY: Duration = Duration::from_mins(1);
 const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
 /// Entrées envoyées en même temps à un appareil.
 const PARALLEL_DELIVERIES: usize = 8;
+/// Une app trop ancienne ignore les réglages : ils repartent, pour qu'elle les ait une fois à jour.
+const SETTINGS_REPEAT: Duration = Duration::from_hours(24);
 /// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
 
@@ -415,6 +417,27 @@ impl Failure {
 
 type Shares = BTreeMap<String, Share>;
 
+/// Réglages de ce PC à montrer sur un téléphone.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Settings {
+    /// Machine qui reçoit ce que ce PC fait lire à un modèle. `None` sans modèle distant.
+    model_host: Option<String>,
+}
+
+impl Settings {
+    fn read() -> Result<Self> {
+        let remote = Config::load()?.remote_derive;
+        let model_host = remote.as_ref().map(RemoteDeriveConfig::host).transpose()?;
+        Ok(Self { model_host })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SentSettings {
+    settings: Settings,
+    at: u64,
+}
+
 /// Ce que le téléphone a déjà reçu.
 #[derive(Default, Serialize, Deserialize)]
 struct Sent {
@@ -423,6 +446,7 @@ struct Sent {
     /// Capture dont vient la miniature, par Entrée.
     thumbnails: BTreeMap<String, String>,
     statuses: BTreeMap<String, String>,
+    settings: Option<SentSettings>,
     /// La liste complète a été annoncée après le premier envoi.
     complete: bool,
 }
@@ -550,7 +574,11 @@ impl Sync {
         self.phones_modified = relay::phones_modified()?;
         // Lu avant la bibliothèque : un changement pendant l'envoi sera vu au
         // tour suivant.
-        let stamp = stamp(&repository_dir()?, &relay::directory()?)?;
+        let stamp = stamp(
+            &repository_dir()?,
+            &relay::directory()?,
+            &config_file_path()?,
+        )?;
         // Relire toute la bibliothèque à chaque tour userait la batterie.
         if !self.is_busy() && self.published.as_ref() == Some(&stamp) {
             return Ok(());
@@ -560,9 +588,13 @@ impl Sync {
         if self.advance(&entries)? {
             entries = entries::entries()?;
         }
+        // Une configuration illisible ne retient pas les fiches : le téléphone garde ce qu'il sait.
+        let settings = Settings::read()
+            .inspect_err(|error| eprintln!("réglages pas envoyés aux téléphones : {error:#}"))
+            .ok();
         let mut complete = true;
         for phone in relay::phones()? {
-            match self.update_phone(&phone, &entries)? {
+            match self.update_phone(&phone, &entries, settings.as_ref())? {
                 Delivery::Delivered => {}
                 Delivery::MailboxFull => complete = false,
                 Delivery::Gone => eprintln!("{} n'est plus relié au relais", phone.name),
@@ -898,7 +930,12 @@ impl Sync {
         Ok(changed)
     }
 
-    fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
+    fn update_phone(
+        &self,
+        phone: &Phone,
+        entries: &[Entry],
+        settings: Option<&Settings>,
+    ) -> Result<Delivery> {
         let path = relay::phone_state_path(&phone.name)?;
         let mut outbox = Outbox {
             client: &self.client,
@@ -920,7 +957,13 @@ impl Sync {
             Ok(Delivery::Delivered)
         };
         // « Terminé » part après la fiche : le téléphone peut alors l'ouvrir.
-        let mut delivery = statuses(&mut outbox, false)?;
+        let mut delivery = match settings {
+            Some(settings) => outbox.settings(settings)?,
+            None => Delivery::Delivered,
+        };
+        if delivery == Delivery::Delivered {
+            delivery = statuses(&mut outbox, false)?;
+        }
         if delivery == Delivery::Delivered {
             delivery = outbox.library(entries)?;
         }
@@ -933,10 +976,11 @@ impl Sync {
 
 /// Une Capture, une Dérivation ou une note est publiée par un renommage : la date
 /// de son dossier change.
-fn stamp(repository: &Path, relay: &Path) -> Result<Stamp> {
+fn stamp(repository: &Path, relay: &Path, config: &Path) -> Result<Stamp> {
     let captures = repository.join("captures");
     let mut paths = vec![
         relay.join("phones.json"),
+        config.to_path_buf(),
         repository.join("annotations"),
         repository.join("additions"),
         repository.join("removed"),
@@ -1029,6 +1073,25 @@ impl Outbox<'_> {
         let delivery = self.deliver("share_status", status)?;
         if delivery == Delivery::Delivered {
             self.sent.statuses.insert(id.to_string(), digest);
+            self.save()?;
+        }
+        Ok(delivery)
+    }
+
+    fn settings(&mut self, settings: &Settings) -> Result<Delivery> {
+        let now = now_secs();
+        let is_known = self.sent.settings.as_ref().is_some_and(|sent| {
+            sent.settings == *settings && now.saturating_sub(sent.at) < SETTINGS_REPEAT.as_secs()
+        });
+        if is_known {
+            return Ok(Delivery::Delivered);
+        }
+        let delivery = self.deliver("settings", json!(settings))?;
+        if delivery == Delivery::Delivered {
+            self.sent.settings = Some(SentSettings {
+                settings: settings.clone(),
+                at: now,
+            });
             self.save()?;
         }
         Ok(delivery)
@@ -1254,7 +1317,8 @@ mod tests {
     fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
         let repository = TempDir::new().unwrap();
         let relay = TempDir::new().unwrap();
-        let read = || stamp(repository.path(), relay.path()).unwrap();
+        let config = relay.path().join("config.toml");
+        let read = || stamp(repository.path(), relay.path(), &config).unwrap();
         let old = SystemTime::now() - Duration::from_mins(1);
         let mut previous = read();
         assert_eq!(previous, read());
@@ -1276,6 +1340,9 @@ mod tests {
             previous = read();
         }
         fs::write(relay.path().join("phones.json"), "[]").unwrap();
+        assert_ne!(previous, read());
+        previous = read();
+        fs::write(&config, "").unwrap();
         assert_ne!(previous, read());
     }
 

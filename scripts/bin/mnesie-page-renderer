@@ -1,0 +1,3 @@
+#!/bin/sh
+# Pour développer sans Nix : voir CONTRIBUTING.md. Le paquet Nix et l'AppImage ont le leur.
+exec node "$(dirname "$(readlink -f "$0")")/../page-renderer.mjs" "$@"
