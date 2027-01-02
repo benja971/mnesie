@@ -1,12 +1,15 @@
 //! Interface HTTP du relais. Le protocole est décrit dans `README.md`.
 
 use std::convert::Infallible;
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::Path as FilePath;
+use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use axum::body::{Body, Bytes};
 use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
@@ -140,7 +143,11 @@ pub fn router(store: Store, service: Service, app: Option<&FilePath>) -> Router 
         .route("/v1/relay", get(describe))
         .route("/v1/{*path}", any(async || ApiError::NotFound));
     let open = match app {
-        Some(directory) => open.fallback_service(ServeDir::new(directory)),
+        Some(directory) => {
+            let root = directory.to_path_buf();
+            open.route("/sw.js", get(async move || read_worker(root).await))
+                .fallback_service(ServeDir::new(directory))
+        }
         None => open.fallback(async || ApiError::NotFound),
     };
     open.layer(from_fn_with_state(relay.clone(), limit_pages))
@@ -148,6 +155,31 @@ pub fn router(store: Store, service: Service, app: Option<&FilePath>) -> Router 
         .layer(DefaultBodyLimit::max(ENVELOPE_MAX_BYTES))
         .with_state(relay)
         .layer(from_fn(security_headers))
+}
+
+/// Calculé à chaque lecture : remplacer les fichiers de l'app suffit à la mettre à jour.
+async fn read_worker(app: PathBuf) -> Result<Response, ApiError> {
+    let worker = tokio::task::spawn_blocking(move || {
+        let Some(worker) = read_if_present(&app.join("sw.js"))? else {
+            return Ok(None);
+        };
+        mnesie_app_version::stamp(&worker, |name| {
+            fs::read(app.join(name)).context("reading a file of the app")
+        })
+        .map(Some)
+    })
+    .await
+    .context("reading the service worker")??
+    .ok_or(ApiError::NotFound)?;
+    Ok(([(CONTENT_TYPE, "text/javascript")], worker).into_response())
+}
+
+fn read_if_present(path: &FilePath) -> anyhow::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("reading the service worker"),
+    }
 }
 
 async fn limit_pages(State(relay): State<Relay>, request: Request, next: Next) -> Response {

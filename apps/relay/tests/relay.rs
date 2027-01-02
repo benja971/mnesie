@@ -423,6 +423,44 @@ fn the_app_is_served_without_a_token_from_the_same_origin() {
 }
 
 #[test]
+fn replacing_a_file_of_the_app_changes_its_version() {
+    let relay = Relay::with_phone();
+    let app = relay.directory.join("app");
+    std::fs::create_dir_all(&app).expect("dossier de l'app");
+    let worker = || relay.call("GET", "/sw.js", "", b"");
+    assert_eq!(worker().0, 404);
+    let source = "const VERSION = 'dev';\nconst FILES = [\n  '/',\n];\n";
+    std::fs::write(app.join("sw.js"), source).expect("service worker");
+    assert_eq!(worker().0, 500, "un fichier manque");
+    std::fs::write(app.join("index.html"), "un").expect("page");
+    let first = worker();
+    assert_eq!(first.0, 200);
+    assert_ne!(first.1, source.as_bytes());
+    assert_eq!(first, worker());
+    std::fs::write(app.join("index.html"), "deux").expect("page");
+    assert_ne!(first, worker());
+}
+
+/// `mnesie serve` a le même test : les deux donnent la même empreinte.
+#[test]
+fn the_real_app_has_the_version_of_its_files() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/interface");
+    let read = |name: &str| Ok(std::fs::read(app.join(name))?);
+    let source = std::fs::read_to_string(app.join("sw.js")).expect("service worker");
+    let expected = mnesie_app_version::stamp(&source, read).expect("empreinte");
+    let relay = Relay::with(&[("MNESIE_RELAY_APP", app.to_str().expect("chemin UTF-8"))]);
+    let mut response = ureq::get(format!("{}/sw.js", relay.url))
+        .call()
+        .expect("service worker");
+    assert_eq!(response.headers()["content-type"], "text/javascript");
+    assert_eq!(response.headers()["cache-control"], "no-cache");
+    assert_eq!(
+        response.body_mut().read_to_string().expect("corps"),
+        expected
+    );
+}
+
+#[test]
 fn a_new_pc_signs_up_alone_and_uses_its_own_account() {
     let relay = Relay::open();
     let (status, body) = relay.call("GET", "/v1/relay", "", b"");

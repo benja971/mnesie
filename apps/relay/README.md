@@ -36,7 +36,7 @@ son code et n'a pas cette limite.
 | `MNESIE_RELAY_PROXIED` | `true` derrière un proxy : l'adresse du client est la dernière de `X-Forwarded-For` | `false` |
 | `MNESIE_RELAY_LISTEN` | Adresse d'écoute | `127.0.0.1:8080`, `0.0.0.0:8080` dans l'image |
 | `MNESIE_RELAY_DATABASE` | Fichier SQLite | `relay.db`, `/data/relay.db` dans l'image |
-| `MNESIE_RELAY_APP` | Dossier des fichiers statiques de l'app | aucun, `/app` dans l'image |
+| `MNESIE_RELAY_APP` | Dossier des fichiers statiques de l'app, de la même version que le relais, qui pose leur empreinte dans `sw.js` | aucun, `/app` dans l'image |
 | `MNESIE_RELAY_LAPTOP_TOKEN_SHA256` | Empreinte SHA-256, en hexadécimal, du jeton du propriétaire | aucun propriétaire |
 | `MNESIE_RELAY_MAILBOX_BYTES` | Messages en attente, par Appareil du propriétaire | 500 Mio |
 | `MNESIE_RELAY_GUEST_MAILBOX_BYTES` | Messages en attente, par Appareil invité | 100 Mio |

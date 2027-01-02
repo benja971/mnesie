@@ -41,6 +41,8 @@ const RESUME_INTERVAL: Duration = Duration::from_secs(30);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' blob: data:; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+const WORKER: &str = include_str!("../../../../packages/interface/sw.js");
+
 /// Fichiers de `packages/interface/`, embarqués pour que l'app et le binaire restent accordés.
 const APP_FILES: &[(&str, &str, &[u8])] = &[
     (
@@ -147,11 +149,6 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         "/drop.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../../../packages/interface/drop.js"),
-    ),
-    (
-        "/sw.js",
-        "text/javascript; charset=utf-8",
-        include_bytes!("../../../../packages/interface/sw.js"),
     ),
     (
         "/vendor/snowball.js",
@@ -289,7 +286,7 @@ async fn serve(port: u16) -> Result<()> {
             eprintln!("Anciens dépôts non effacés : {error:#}");
         }
     });
-    let app = router(address, download).into_make_service_with_connect_info::<Caller>();
+    let app = router(address, download)?.into_make_service_with_connect_info::<Caller>();
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             drop(tokio::signal::ctrl_c().await);
@@ -298,15 +295,31 @@ async fn serve(port: u16) -> Result<()> {
         .context("serving the app")
 }
 
-fn router(address: SocketAddr, download: Arc<Download>) -> Router {
-    let mut router = Router::new();
+fn router(address: SocketAddr, download: Arc<Download>) -> Result<Router> {
+    let worker = mnesie_app_version::stamp(WORKER, |name| {
+        let wanted = match name {
+            "index.html" => "/".to_string(),
+            name => format!("/{name}"),
+        };
+        APP_FILES
+            .iter()
+            .find(|(path, ..)| *path == wanted)
+            .map(|&(.., content)| content)
+            .context("missing from the embedded app")
+    })?;
+    let mut router = Router::new().route(
+        "/sw.js",
+        get(move |headers: HeaderMap| async move {
+            cached(&headers, "text/javascript; charset=utf-8", worker.into())
+        }),
+    );
     for &(path, mime, content) in APP_FILES {
         router = router.route(
             path,
             get(move |headers: HeaderMap| async move { cached(&headers, mime, content.into()) }),
         );
     }
-    router
+    Ok(router
         .route("/api/library", get(read_library))
         .route(
             "/api/entries/{entry_id}",
@@ -350,7 +363,7 @@ fn router(address: SocketAddr, download: Arc<Download>) -> Router {
                     .and(NotForContentType::const_new("font/")),
             ),
         )
-        .layer(middleware::from_fn_with_state(address.port(), guard))
+        .layer(middleware::from_fn_with_state(address.port(), guard)))
 }
 
 /// Refuse les requêtes d'un autre compte ou d'une autre page web, puis pose les en-têtes communs.

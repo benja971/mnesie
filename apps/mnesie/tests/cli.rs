@@ -8248,6 +8248,22 @@ impl RunningServe {
     }
 }
 
+/// Le relais a le même test : les deux donnent la même empreinte.
+#[test]
+fn the_app_has_the_version_of_its_files() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/interface");
+    let source = fs::read_to_string(app.join("sw.js")).expect("service worker");
+    let expected = mnesie_app_version::stamp(&source, |name| Ok(fs::read(app.join(name))?))
+        .expect("empreinte");
+    let env = TestEnv::new("app-version");
+    let serve = RunningServe::start(&env);
+    let served = std::process::Command::new("curl")
+        .args(["-sSf", &format!("{}/sw.js", serve.url)])
+        .output()
+        .expect("curl");
+    assert_eq!(String::from_utf8_lossy(&served.stdout), expected);
+}
+
 #[test]
 fn files_dropped_on_the_window_are_added_known_or_refused() {
     let env = TestEnv::new("dropped-files");

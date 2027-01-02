@@ -2,6 +2,6 @@
 !apps/relay/Cargo.toml
 !apps/relay/Cargo.lock
 !apps/relay/src
+!packages/app-version
 !packages/interface
 packages/interface/test
-packages/interface/version.mjs
