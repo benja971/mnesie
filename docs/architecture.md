@@ -41,7 +41,7 @@ Les chemins en `src/` sont dans `apps/mnesie/`.
    par le modèle distant s'il est configuré (`src/remote_derive.rs`).
 5. **L'Entrée** réunit les Captures et les Fiches d'une même Source (`src/agent/entries.rs`). C'est ce
    que montrent l'app et le téléphone.
-6. **La recherche** se fait avec Tantivy sur le PC (`src/agent/text_search.rs` pour les textes, `src/agent.rs` pour les Fiches). `packages/interface/search.js`
+6. **La recherche** se fait avec Tantivy sur le PC (`src/agent/text_search.rs` pour les textes, `src/agent/knowledge_search.rs` pour les Fiches). `packages/interface/search.js`
    en est une copie en JavaScript, pour chercher PC éteint. Un test compare les deux
    (`packages/interface/test/search.test.mjs`).
 
@@ -94,7 +94,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Ce que le modèle écrit dans une fiche | `src/remote_derive.rs`, `src/detail_derive.rs` |
 | L'appel au modèle distant | `src/inference.rs`, puis un fichier par service dans `src/inference/` |
 | Le choix de l'IA et sa clé | `src/ai.rs`, `src/agent/own_ai.rs`, `packages/interface/ai-page.js` |
-| Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
+| Le classement des résultats | `ranked_knowledge` dans `src/agent/knowledge_search.rs`, et `packages/interface/search.js` |
 | L'écriture sur le disque et ses verrous | `src/agent/storage.rs` |
 | Le manifeste d'une Capture ou un Job | `src/agent/model.rs` |
 | Ce qu'une capture a le droit de faire | `src/agent/policy.rs` |
@@ -117,7 +117,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Un champ d'une fiche ou d'un Envoi | sa structure en Rust dans `src/agent/`, puis `packages/interface/types/library.d.ts` |
 
 `src/agent.rs` est le plus gros fichier, et se découpe module par module. Il contient encore ensemble les
-arguments de la commande, les Jobs, la capture des fichiers locaux et la recherche dans les Fiches. Ses sous-modules,
+arguments de la commande, les Jobs et la capture des fichiers locaux. Ses sous-modules,
 dans `src/agent/`, ont chacun un seul sujet, dit dans leurs premières lignes pour la plupart.
 
 Le code emploie les mots du [glossaire](../CONTEXT.md). Les choix importants ont leur page dans
