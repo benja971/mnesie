@@ -11,7 +11,8 @@ use serde_json::Value;
 use super::{
     DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
     REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, additions,
-    entries, is_terminal, jobs_dir, read_json, reconcile_interrupted, repository_dir, validate_id,
+    entries, is_terminal, jobs_dir, now_secs, read_json, reconcile_interrupted, repository_dir,
+    validate_id,
 };
 use crate::config::Config;
 
@@ -200,13 +201,39 @@ fn current_job(path: &Path) -> Result<Job> {
     reconcile_interrupted(&job.id)
 }
 
+/// Ce que devient un lien que la personne enregistre.
+pub(super) enum Started {
+    /// Sa Fiche est déjà là : rien n'est relancé.
+    Known(String),
+    /// Son Envoi est en route, depuis cette date.
+    InProgress(u64),
+}
+
 /// Confie un lien que la personne enregistre.
-pub(super) fn start(url: &str) -> Result<()> {
+pub(super) fn start(url: &str) -> Result<Started> {
     let source = entries::shared_source(url)
         .map_err(anyhow::Error::msg)?
         .into_url();
     additions::claim_link(&source)?;
-    start_unclaimed(&source)
+    if let Some(entry_id) = entries::finished(&source)? {
+        return Ok(Started::Known(entry_id));
+    }
+    if let Some(sent_at) = active_since(&source)? {
+        return Ok(Started::InProgress(sent_at));
+    }
+    let now = now_secs();
+    start_unclaimed(&source)?;
+    Ok(Started::InProgress(now))
+}
+
+/// Date de l'Envoi de ce lien qui n'est pas encore fini.
+pub(super) fn active_since(source: &str) -> Result<Option<u64>> {
+    Ok(list()?
+        .iter()
+        .find(|send| {
+            send.source == source && !matches!(send.state, SendState::Done | SendState::Failed)
+        })
+        .map(|send| send.sent_at))
 }
 
 /// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré, sans dire

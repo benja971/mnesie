@@ -2,7 +2,7 @@
 
 ## Status
 
-proposed
+accepted
 
 L'app du téléphone ne recevait rien hors de l'écran. Entre le 30 décembre 2026 et le 1er janvier 2027, la fiche était prête sur le PC en moins de 5 minutes pour 18 partages sur 19, et sur le téléphone pour un seul.
 

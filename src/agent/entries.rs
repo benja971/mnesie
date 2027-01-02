@@ -24,6 +24,7 @@ use super::{
     record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, unique_id,
     write_json, youtube_capture,
 };
+use crate::config::Config;
 use crate::remote_derive::THEMES;
 
 const OTHER_THEME: &str = "Autre";
@@ -130,9 +131,14 @@ impl Facts {
     }
 }
 
-/// Ce qui distingue une adresse. Un post `LinkedIn` en a plusieurs, qui citent son numéro.
-fn address(url: &str) -> &str {
-    let bare = url.split_once("://").map_or(url, |(_, rest)| rest);
+/// Ce qui distingue une adresse, quels que soient `http`, `www`, le `/` final et la provenance
+/// du lien. Un post `LinkedIn` en a plusieurs, qui citent son numéro. Même règle que
+/// `addressOf` de `app/phone.js`.
+fn address(url: &str) -> String {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    // Un `#/` qui choisit la page, comme un `#` après les paramètres.
+    let (query, fragment) = query.split_once('#').unwrap_or((query, ""));
+    let bare = path.split_once("://").map_or(path, |(_, rest)| rest);
     let bare = bare.strip_prefix("www.").unwrap_or(bare);
     bare.starts_with("linkedin.com/")
         .then(|| {
@@ -140,7 +146,46 @@ fn address(url: &str) -> &str {
                 .find(|number| number.len() >= LINKEDIN_NUMBER_DIGITS)
         })
         .flatten()
-        .unwrap_or_else(|| bare.trim_end_matches('/'))
+        .map_or_else(
+            || {
+                let mut address = bare.trim_end_matches('/').to_string();
+                let kept = query
+                    .split('&')
+                    .filter(|pair| {
+                        !pair.is_empty()
+                            && !is_tracking(pair)
+                            && !REFERRERS.contains(&name_of(pair))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("&");
+                for (mark, part) in [('?', kept.as_str()), ('#', fragment)] {
+                    if !part.is_empty() {
+                        address.push(mark);
+                        address.push_str(part);
+                    }
+                }
+                address
+            },
+            ToString::to_string,
+        )
+}
+
+/// Paramètres qui disent d'où vient un lien. Un site peut aussi s'en servir : ils comptent pour
+/// comparer deux adresses, mais restent dans celle que la Capture ouvre.
+const REFERRERS: [&str; 3] = ["ref", "ref_src", "si"];
+
+fn name_of(pair: &str) -> &str {
+    pair.split('=').next().unwrap_or_default()
+}
+
+/// Vrai pour un paramètre de suivi, qui change à chaque partage de la même page.
+fn is_tracking(pair: &str) -> bool {
+    let name = name_of(pair);
+    name.starts_with("utm_")
+        || matches!(
+            name,
+            "fbclid" | "gclid" | "igsh" | "mc_cid" | "mc_eid" | "msclkid" | "srsltid"
+        )
 }
 
 /// Un post vu sur un profil. Il n'a sa propre Entrée que si la personne le garde.
@@ -302,6 +347,13 @@ fn time_secs(image: &Reference) -> Option<f64> {
 }
 
 impl Entry {
+    /// Vrai si ce lien mène à cette Entrée.
+    pub(super) fn is_at(&self, url: &str) -> bool {
+        self.url
+            .as_deref()
+            .is_some_and(|known| is_same_address(known, url))
+    }
+
     pub(super) fn cover_ids(&self) -> impl Iterator<Item = &str> {
         self.posts
             .iter()
@@ -746,6 +798,36 @@ pub(super) fn saved_post(link: &str) -> Result<Option<Facts>> {
     ))
 }
 
+/// L'Entrée prête que désigne un lien, ou `None` s'il reste à capturer ou à décrire.
+pub(super) fn finished(url: &str) -> Result<Option<String>> {
+    let id = entry_id_for_url(url);
+    let needs_description = Config::load()?.remote_derive.is_some();
+    // Sans Index lisible, le lien suit son parcours : sa Capture sera réutilisée.
+    Ok(knowledge_facts().ok().and_then(|indexed| {
+        indexed
+            .into_iter()
+            .filter(|facts| facts.summary.is_some() || !needs_description)
+            .find(|facts| id.as_ref() == Some(&facts.entry_id) || facts.is_at(url))
+            .map(|facts| facts.entry_id)
+    }))
+}
+
+/// Vrai si cette Capture est celle de la page à cette adresse.
+pub(super) fn is_page_at(manifest: &Manifest, url: &str) -> bool {
+    let is_page = manifest.proof.mime == "text/html"
+        && manifest
+            .remote_provenance
+            .as_ref()
+            .is_some_and(|remote| remote.platform.is_none());
+    is_page && is_same_address(&manifest.source.locator, url)
+}
+
+/// Vrai si deux adresses mènent à la même Source.
+pub(super) fn is_same_address(left: &str, right: &str) -> bool {
+    let of = |link| shared_source(link).map(|source| address(&source.into_url()));
+    matches!((of(left), of(right)), (Ok(left), Ok(right)) if left == right)
+}
+
 /// La Source que désigne le code d'une adresse, comme `DGh3xYz` dans `/reel/DGh3xYz/`.
 pub(super) fn has_code(facts: &Facts, code: &str) -> bool {
     ["instagram", youtube_capture::PLATFORM]
@@ -792,6 +874,12 @@ pub(super) fn entry_id_for_url(url: &str) -> Option<String> {
         SharedSource::LinkedIn { .. } => None,
         SharedSource::Page { url } => Some(entry_id_for_content(&sha256_bytes(url.as_bytes()))),
     }
+}
+
+/// Comme [`entry_id_for_url`], sauf pour une page : une redirection peut mener sa Capture à une
+/// autre Entrée.
+pub(super) fn post_id_for_url(url: &str) -> Option<String> {
+    entry_id_for_url(url).filter(|_| !matches!(shared_source(url), Ok(SharedSource::Page { .. })))
 }
 
 /// Identifiant de l'Entrée d'un fichier, d'après l'empreinte de son contenu.
@@ -900,10 +988,6 @@ pub(super) fn shared_source(link: &str) -> std::result::Result<SharedSource, &'s
 fn remove_tracking(url: &mut Url) {
     let Some(query) = url.query() else {
         return;
-    };
-    let is_tracking = |pair: &str| {
-        let name = pair.split('=').next().unwrap_or_default();
-        name.starts_with("utm_") || matches!(name, "fbclid" | "gclid" | "igsh" | "mc_eid")
     };
     let kept = query
         .split('&')
@@ -1260,19 +1344,38 @@ pub(super) fn capture(capture_id: &str) -> Result<(PathBuf, Manifest)> {
 }
 
 /// Enregistre la note et le thème choisis. Un champ absent garde sa valeur, un
-/// champ vide l'efface.
+/// champ vide l'efface. Une note déjà plus longue que la limite se corrige sans s'allonger.
 pub(super) fn annotate(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
+    let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
+    let max_note = MAX_NOTE_CHARS.max(known.chars().count());
     let change = Change {
         title: None,
         theme,
         note,
     };
-    change_annotation(entry_id, &change, History::Skip).map(drop)
+    change_annotation(entry_id, &change, max_note, History::Skip).map(drop)
+}
+
+/// Pose la note et le thème donnés avec un Envoi. Une note déjà là est gardée : la nouvelle la
+/// suit, même si les deux ensemble dépassent la limite.
+pub(super) fn annotate_send(entry_id: &str, note: Option<&str>, theme: Option<&str>) -> Result<()> {
+    validate_note(note, MAX_NOTE_CHARS)?;
+    let known = read_annotation(entry_id)?.labels.note.unwrap_or_default();
+    let note = note
+        .map(str::trim)
+        .filter(|note| !format!("\n{known}\n").contains(&format!("\n{note}\n")));
+    let joined = note.map(|note| format!("{known}\n{note}").trim().to_string());
+    let change = Change {
+        title: None,
+        theme,
+        note: joined.as_deref(),
+    };
+    change_annotation(entry_id, &change, usize::MAX, History::Skip).map(drop)
 }
 
 /// Fait un changement que la personne a dicté à un Agent. L'état d'avant est gardé et rendu.
 pub(super) fn amend(entry_id: &str, change: &Change<'_>) -> Result<Labels> {
-    change_annotation(entry_id, change, History::Keep)
+    change_annotation(entry_id, change, MAX_NOTE_CHARS, History::Keep)
 }
 
 #[derive(Clone, Copy)]
@@ -1281,8 +1384,13 @@ enum History {
     Skip,
 }
 
-fn change_annotation(entry_id: &str, change: &Change<'_>, history: History) -> Result<Labels> {
-    let title = validate_change(change)?;
+fn change_annotation(
+    entry_id: &str,
+    change: &Change<'_>,
+    max_note: usize,
+    history: History,
+) -> Result<Labels> {
+    let title = validate(change, max_note)?;
     let Change { theme, note, .. } = *change;
     let path = annotation_path(entry_id)?;
     let mut annotation = read_annotation(entry_id)?;
@@ -1333,19 +1441,25 @@ fn write_annotation(path: &Path, annotation: &Annotation) -> Result<()> {
 
 /// Refuse un changement impossible avant de rien écrire. Rend son titre, sur une ligne.
 pub(super) fn validate_change(change: &Change<'_>) -> Result<Option<String>> {
+    validate(change, MAX_NOTE_CHARS)
+}
+
+fn validate(change: &Change<'_>, max_note: usize) -> Result<Option<String>> {
     if let Some(theme) = change.theme
         && !theme.is_empty()
         && !THEMES.contains(&theme)
     {
         bail!("unknown theme");
     }
-    if change
-        .note
-        .is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS)
-    {
-        bail!("note must not exceed {MAX_NOTE_CHARS} characters");
-    }
+    validate_note(change.note, max_note)?;
     change.title.map(valid_title).transpose()
+}
+
+fn validate_note(note: Option<&str>, max: usize) -> Result<()> {
+    if note.is_some_and(|note| note.chars().count() > max) {
+        bail!("note must not exceed {max} characters");
+    }
+    Ok(())
 }
 
 /// Titre sur une ligne, vide ou non.
@@ -1409,7 +1523,7 @@ fn annotation_path(entry_id: &str) -> Result<PathBuf> {
 mod tests {
     use super::{
         OTHER_THEME, SharedSource, THEMES, entry_id, entry_id_for_url, inferred_theme,
-        shared_source, title_from,
+        is_same_address, shared_source, title_from,
     };
 
     #[test]
@@ -1435,6 +1549,27 @@ mod tests {
             entry_id_for_url("https://www.instagram.com/reels/audio/123/"),
             None
         );
+    }
+
+    #[test]
+    fn links_to_one_page_are_recognised_as_the_same() {
+        let page = "https://example.com/a?id=2";
+        for same in [
+            "http://www.example.com/a/?id=2",
+            "https://example.com/a?ref=newsletter&id=2&si=x",
+            "https://example.com/a?id=2&utm_source=x#part",
+        ] {
+            assert!(is_same_address(page, same), "{same}");
+        }
+        for other in [
+            "https://example.com/a",
+            "https://example.com/a?id=3",
+            "https://example.com/a?id=2#/autre",
+            "https://blog.example.com/a?id=2",
+            "pas un lien",
+        ] {
+            assert!(!is_same_address(page, other), "{other}");
+        }
     }
 
     #[test]

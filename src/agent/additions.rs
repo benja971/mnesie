@@ -161,10 +161,7 @@ pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
             capture_id: Some(facts.capture_id),
         });
     }
-    let is_active = sends::list()?.iter().any(|send| {
-        send.source == url && !matches!(send.state, SendState::Done | SendState::Failed)
-    });
-    if !is_active {
+    if sends::active_since(&url)?.is_none() {
         let addition = Addition {
             agent: agent_name(agent),
             title: None,
@@ -323,7 +320,8 @@ fn latest(key: &str, url: Option<&str>) -> Result<Option<Manifest>> {
     Ok(list_manifests()?
         .into_iter()
         .filter(|manifest| {
-            entry_id(manifest) == key || url == Some(manifest.source.locator.as_str())
+            entry_id(manifest) == key
+                || url.is_some_and(|url| entries::is_same_address(&manifest.source.locator, url))
         })
         .max_by_key(|manifest| manifest.published_at))
 }

@@ -9,8 +9,19 @@ const request = async (path, options) => {
   throw new Error(body?.error?.message ?? `Mnésie a répondu ${response.status}`);
 };
 
+// Combien de changements ont abouti : une lecture partie avant le dernier est périmée.
+let changes = 0;
+
+const alter = async (path, options) => {
+  try {
+    return await request(path, options);
+  } finally {
+    changes += 1;
+  }
+};
+
 const write = (method, path, body, options) =>
-  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options });
+  alter(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options });
 
 // Le relais, lui, répond 404. Une erreur du serveur local s'affiche dans l'app.
 export const isLaptop = async () => {
@@ -32,7 +43,12 @@ export const openLaptop = () => {
 
   // Compare le texte reçu : l'écran ne bouge que si le contenu a changé.
   const read = async (path) => {
-    const text = await (await request(path)).text();
+    let text;
+    let before;
+    do {
+      before = changes;
+      text = await (await request(path)).text();
+    } while (before !== changes);
     if (seen[path] === text) return false;
     seen[path] = text;
     Object.assign(state, JSON.parse(text));
@@ -118,18 +134,22 @@ export const openLaptop = () => {
       await refresh();
     },
     remove: async (entry) => {
-      await request(`/api/entries/${entry.id}`, { method: 'DELETE' });
+      await alter(`/api/entries/${entry.id}`, { method: 'DELETE' });
       readAt = 0;
       await refresh();
     },
     restore: async (entry) => {
-      await request(`/api/entries/${entry.id}/restore`, { method: 'POST' });
+      await alter(`/api/entries/${entry.id}/restore`, { method: 'POST' });
       readAt = 0;
       await refresh();
     },
+    /** Rend l'identifiant de la fiche si ce lien est déjà gardé. */
     send: async (text) => {
-      await write('POST', '/api/sends', { url: text });
+      const { known_entry_id: known } = await (await write('POST', '/api/sends', { url: text })).json();
+      // Cette fiche a pu perdre sa signature, ou revenir d'un retrait.
+      if (known) readAt = 0;
       await refresh();
+      return known;
     },
     invite: async (relay) => {
       const invitation = await (await write('POST', '/api/devices', relay)).json();
@@ -142,11 +162,11 @@ export const openLaptop = () => {
       await refresh();
     },
     revoke: async (name) => {
-      await request(`/api/devices/${name}`, { method: 'DELETE' });
+      await alter(`/api/devices/${name}`, { method: 'DELETE' });
       await refresh();
     },
     forget: async (send) => {
-      await request(`/api/sends/${send.job_id}/${send.position}`, { method: 'DELETE' });
+      await alter(`/api/sends/${send.job_id}/${send.position}`, { method: 'DELETE' });
       await refresh();
     },
     retry: async (send) => {

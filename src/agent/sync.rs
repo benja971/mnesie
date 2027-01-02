@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
+use super::additions;
 use super::descriptions::Descriptions;
 use super::entries::{self, Entry, SharedSource};
-use super::sends::{self, Send, SendState};
+use super::sends::{self, Send, SendState, Started};
 use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
@@ -211,6 +212,14 @@ impl Share {
         })
     }
 
+    /// La Fiche de ce lien est déjà là.
+    fn settle(&mut self, entry_id: String) {
+        self.state = ShareState::Done;
+        self.error = None;
+        self.record_id = Some(entry_id);
+        self.annotate();
+    }
+
     fn fail(&mut self, error: String, now: u64) {
         self.error = Some(error);
         let delay = self
@@ -264,7 +273,7 @@ impl Share {
         if note.is_none() && theme.is_none() {
             return false;
         }
-        if let Err(error) = entries::annotate(record_id, note.as_deref(), theme.as_deref()) {
+        if let Err(error) = entries::annotate_send(record_id, note.as_deref(), theme.as_deref()) {
             eprintln!("note de {} ignorée : {error:#}", self.phone);
         }
         true
@@ -568,6 +577,7 @@ impl Sync {
                 note,
                 theme,
             } => {
+                let is_send = record_id.is_none();
                 let entry_id = match (record_id, share_id) {
                     (Some(record_id), _) => Some(record_id),
                     (None, Some(share_id)) => match self.shares.get_mut(&share_id) {
@@ -583,9 +593,15 @@ impl Sync {
                     },
                     (None, None) => None,
                 };
+                // Une note donnée avec un Envoi complète celle de la Fiche ; une note relue sur
+                // la Fiche la remplace.
+                let annotate = if is_send {
+                    entries::annotate_send
+                } else {
+                    entries::annotate
+                };
                 if let Some(entry_id) = entry_id
-                    && let Err(error) =
-                        entries::annotate(&entry_id, note.as_deref(), theme.as_deref())
+                    && let Err(error) = annotate(&entry_id, note.as_deref(), theme.as_deref())
                 {
                     eprintln!("note de {} ignorée : {error:#}", phone.name);
                 }
@@ -617,7 +633,7 @@ impl Sync {
         self.shares.insert(
             id.to_string(),
             Share {
-                record_id: entries::entry_id_for_url(&url),
+                record_id: entries::post_id_for_url(&url),
                 url,
                 refused_link: link.filter(|_| !supported).map(ToString::to_string),
                 state: if supported {
@@ -694,7 +710,7 @@ impl Sync {
 
     /// Suit les Captures en cours, puis lance la prochaine. Une seule à la fois :
     /// vingt liens reçus d'un coup ne saturent pas le PC. Rend `true` si une Entrée a
-    /// reçu la note gardée avec son Envoi.
+    /// changé : une note gardée avec son Envoi, ou une signature enlevée.
     fn advance(&mut self, entries: &[Entry]) -> Result<bool> {
         if self
             .shares
@@ -704,7 +720,7 @@ impl Sync {
             return Ok(false);
         }
         let now = now_secs();
-        let mut annotated = false;
+        let mut changed = false;
         let sends = sends::list()?;
         for share in self.shares.values_mut() {
             if share.state != ShareState::Done
@@ -714,17 +730,21 @@ impl Sync {
                     .find(|send| Some(send.source.as_str()) == share.source())
                 && share.started_at <= send.sent_at
             {
-                annotated |= share.follow(send, now);
+                changed |= share.follow(send, now);
             }
         }
-        // Une Source déjà décrite n'est pas capturée de nouveau.
+        // Une Source déjà décrite n'est pas capturée de nouveau. Partagée, elle est à la personne.
         for share in self.shares.values_mut() {
-            let known = entries
-                .iter()
-                .any(|entry| entry.described && Some(&entry.id) == share.record_id.as_ref());
-            if known && share.state == ShareState::Queued {
-                share.state = ShareState::Done;
-                share.error = None;
+            if share.state == ShareState::Queued
+                && !share.url.is_empty()
+                && let Some(entry) = entries.iter().find(|entry| {
+                    entry.described
+                        && (Some(&entry.id) == share.record_id.as_ref() || entry.is_at(&share.url))
+                })
+            {
+                additions::claim_link(&share.url)?;
+                share.settle(entry.id.clone());
+                changed = true;
             }
         }
         if !self
@@ -745,11 +765,17 @@ impl Sync {
             share.started_at = now;
             share.state = ShareState::Running;
             let started = match share.file.as_ref().and_then(|file| file.path.as_deref()) {
-                Some(path) => sends::start_file(path),
+                Some(path) => sends::start_file(path).map(|()| Started::InProgress(now)),
                 None => sends::start(&share.url),
             };
-            if let Err(error) = started {
-                share.fail(format!("{error:#}"), now);
+            match started {
+                // Le PC capture peut-être déjà ce lien : cet Envoi suit le même lot.
+                Ok(Started::InProgress(sent_at)) => share.started_at = sent_at,
+                Ok(Started::Known(entry_id)) => {
+                    share.settle(entry_id);
+                    changed = true;
+                }
+                Err(error) => share.fail(format!("{error:#}"), now),
             }
         }
         for (id, share) in &mut self.shares {
@@ -761,7 +787,7 @@ impl Sync {
             }
         }
         self.save_shares()?;
-        Ok(annotated)
+        Ok(changed)
     }
 
     fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
