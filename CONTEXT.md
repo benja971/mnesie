@@ -251,7 +251,7 @@ ses erreurs structurées.
 
 **Appareil**:
 Le laptop, ou un téléphone ou un navigateur appairé, avec son jeton et sa boîte de réception sur
-le Relais.
+le Relais. Il propose son nom, que l'utilisateur peut changer. Le Relais ne voit pas ce nom.
 
 **Compte**:
 Un PC inscrit sur un Relais, avec ses Appareils et leurs messages. Il ne voit rien des

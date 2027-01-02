@@ -36,7 +36,7 @@ pub(super) fn enable() -> Result<()> {
     start()
 }
 
-/// La synchronisation en cours s'arrête seule, sans appareil.
+/// La synchronisation en cours s'arrête seule, sans appareil et ses Envois finis.
 pub(super) fn disable() -> Result<()> {
     autostart::remove(SYNC)
 }
@@ -56,7 +56,7 @@ pub(super) fn keep_syncing() {
     }
 }
 
-fn start() -> Result<()> {
+pub(super) fn start() -> Result<()> {
     if sync::lock(&relay::directory()?)?.is_none() {
         return Ok(());
     }

@@ -10,11 +10,11 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use serde_json::json;
 
 use super::{entries, repository_dir};
 use crate::config::{Config, RemoteDeriveConfig};
-use crate::{local_derive, remote_derive};
+use crate::inference::{self, Content, Question};
+use crate::local_derive;
 
 const POLL_DELAY: Duration = Duration::from_secs(2);
 /// Délai après un échec, le plus souvent un réseau coupé.
@@ -110,17 +110,14 @@ fn tidied(remote: &RemoteDeriveConfig, dictated: &str) -> Result<Option<String>>
 }
 
 fn ask(remote: &RemoteDeriveConfig, dictated: &str, scratch: &Path) -> Result<String> {
-    let body = json!({
-        "model": remote.model,
-        "temperature": 0,
-        "max_tokens": dictated.chars().count().saturating_add(SPARE_TOKENS),
-        "messages": [
-            {"role": "system", "content": INSTRUCTIONS},
-            {"role": "user", "content": dictated},
-        ],
-        "chat_template_kwargs": {"enable_thinking": false},
-    });
-    remote_derive::complete(remote, &body, scratch)
+    let question = Question {
+        instructions: Some(INSTRUCTIONS),
+        ..Question::new(
+            Content::Text(dictated.to_string()),
+            dictated.chars().count().saturating_add(SPARE_TOKENS),
+        )
+    };
+    inference::complete(remote, &question, scratch)
 }
 
 /// Un nettoyage raccourcit la note. Un texte nettement plus long est une réponse, et une lettre

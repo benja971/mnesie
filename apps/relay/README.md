@@ -214,6 +214,7 @@ Du téléphone au laptop :
 | `retry` | `share_id` | Relance un envoi en échec |
 | `reread` | `record_id` | Relit la page web d'une fiche. Le `message_id` est l'identifiant de l'envoi |
 | `resync` | aucun | Redemande toute la bibliothèque |
+| `device` | `name`, `kind` | Comment reconnaître cet Appareil : son modèle ou son navigateur, et `phone`, `tablet` ou `browser`. Envoyé à l'ouverture, puis toutes les cinq minutes tant que l'app est à l'écran. Chiffré comme le reste : le relais ne voit que l'identifiant de l'appairage |
 
 Du laptop au téléphone :
 
