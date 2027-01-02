@@ -308,7 +308,8 @@ fn refusal(detail: &str) -> anyhow::Error {
     let last = detail
         .lines()
         .rfind(|line| line.starts_with("ERROR:"))
-        .unwrap_or(detail)
+        .or_else(|| detail.lines().next_back())
+        .unwrap_or("yt-dlp n'a rien dit")
         .trim();
     if says(&["not a bot", "HTTP Error 429"]) {
         coded_error(
@@ -336,6 +337,12 @@ fn refusal(detail: &str) -> anyhow::Error {
             AgentErrorCode::YoutubeRefused,
             "Cette vidéo est privée, supprimée ou bloquée dans ton pays.",
         )
+    } else if says(&["ffmpeg is not installed", "ffmpeg not found"]) {
+        coded_error(
+            AgentErrorCode::YoutubeNotReady,
+            "`ffmpeg` est introuvable, et il réunit l'image et le son de cette vidéo. Mets Mnésie \
+             à jour, ou installe `ffmpeg`, puis réessaie.",
+        )
     } else {
         coded_error(
             AgentErrorCode::YoutubeNotReady,
@@ -351,6 +358,18 @@ fn succeeded(output: &Output) -> Result<()> {
         return Ok(());
     }
     Err(refusal(&String::from_utf8_lossy(&output.stderr)))
+}
+
+/// `yt-dlp` finit aussi sans erreur quand il renonce à une vidéo, ou ne peut pas réunir
+/// l'image et le son.
+fn missing_video(output: &Output) -> anyhow::Error {
+    if String::from_utf8_lossy(&output.stdout).contains("File is larger than max-filesize") {
+        return coded_error(
+            AgentErrorCode::YoutubeRefused,
+            "Cette vidéo est trop lourde pour Mnésie.",
+        );
+    }
+    refusal(&String::from_utf8_lossy(&output.stderr))
 }
 
 /// Formats à essayer, dans l'ordre. `YouTube` en donne deux séries, et refuse souvent en
@@ -429,12 +448,10 @@ impl Download<'_> {
                 break;
             }
         }
-        succeeded(&output.context("no YouTube format to try")?)?;
+        let output = output.context("no YouTube format to try")?;
+        succeeded(&output)?;
         if !path.is_file() {
-            return Err(coded_error(
-                AgentErrorCode::YoutubeRefused,
-                "Cette vidéo est trop lourde pour Mnésie.",
-            ));
+            return Err(missing_video(&output));
         }
         Ok(path)
     }
@@ -681,15 +698,40 @@ pub(super) fn text_extraction(
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "un test doit échouer bruyamment")]
 mod tests {
+    use std::process::{ExitStatus, Output};
+
     use serde_json::json;
 
-    use super::{Subtitles, Target, Video, clock, refusal, speech};
+    use super::{Subtitles, Target, Video, clock, missing_video, refusal, speech};
     use crate::agent::error::{AgentErrorCode, CodedError};
 
     const ID: &str = "7gT8VyDOW-I";
 
     fn video(value: serde_json::Value) -> Video {
         serde_json::from_value(value).expect("métadonnées")
+    }
+
+    #[test]
+    fn a_missing_video_says_why() {
+        let why = |stdout: &str, stderr: &str| {
+            missing_video(&Output {
+                status: ExitStatus::default(),
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            })
+            .to_string()
+        };
+        let heavy = "[download] File is larger than max-filesize (9 bytes > 5 bytes). Aborting.";
+        assert!(why(heavy, "").contains("trop lourde"));
+        let split = "WARNING: You have requested merging of multiple formats but ffmpeg is not \
+                     installed. The formats won't be merged";
+        assert!(why("", split).contains("`ffmpeg` est introuvable"));
+        let remux = "ERROR: Postprocessing: ffmpeg not found. Please install or provide the path";
+        assert!(why("", remux).contains("`ffmpeg` est introuvable"));
+        let other = why("", "WARNING: premier\nWARNING: dernier\n");
+        assert!(other.contains("WARNING: dernier"), "{other}");
+        assert!(!other.contains("premier"), "{other}");
+        assert!(why("", "").contains("n'a rien dit"));
     }
 
     #[test]
