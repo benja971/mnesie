@@ -610,6 +610,8 @@ printf '{"initial_url":"%s","final_url":"%s","browser":"firefox"}' "$url" "$url"
     await versions.getByRole('button', { name: 'Relire la page' }).click();
     await versions.getByText('le texte avait changé').waitFor();
     await page.locator('.card').getByText('coûte 15 euros').first().waitFor();
+    // L'heure distingue deux versions du même jour.
+    assert.match(await versions.locator('summary').innerText(), /^Version d'avant, lue le \d+ \S+ à \d+:\d+$/);
     await versions.locator('summary').click();
     await versions.getByText('coûte 10 euros').waitFor();
     await shot(page, 'pc-versions');

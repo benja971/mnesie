@@ -10,6 +10,8 @@ const date = (seconds) => {
   return (at.getFullYear() === new Date().getFullYear() ? day : fullDate).format(at);
 };
 
+const time = new Intl.DateTimeFormat('fr', { hour: 'numeric', minute: '2-digit' });
+
 export const canReread = (source, entry) => Boolean(source.reread && kindOf(entry) === 'page' && webLink(entry.url));
 
 /** La dernière relecture demandée pour cette fiche. */
@@ -63,7 +65,7 @@ const version = ({ captured_at: at, summary, points, text }) =>
   h(
     'details',
     { class: 'read' },
-    h('summary', {}, icon('down', 12), `Version d'avant, lue le ${date(at)}`),
+    h('summary', {}, icon('down', 12), `Version d'avant, lue le ${date(at)} à ${time.format(at * 1000)}`),
     summary && h('p', { class: 'strong' }, summary),
     points.length > 0 && h('ul', {}, points.map((point) => h('li', {}, point))),
     text && h('p', {}, text),
