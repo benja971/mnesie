@@ -23,7 +23,8 @@ mène, ports 80 et 443 ouverts. Un petit serveur suffit : le relais est limité 
 
    Caddy obtient le certificat HTTPS. `https://<ton domaine>` affiche l'app.
 
-3. Sur ton PC :
+3. Sur ton PC, ouvre **Paramètres**, **Relais**, puis **Changer de relais**. Donne ton domaine et
+   le code, puis relie tes appareils. Ou, dans un terminal :
 
    ```bash
    mnesie relay join <ton domaine> --code <code>

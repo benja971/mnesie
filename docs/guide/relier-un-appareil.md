@@ -16,3 +16,8 @@ mnesie device pair telephone     # affiche le QR code à scanner
 
 Le relais transmet des messages chiffrés qu'il ne peut pas lire. Tu peux
 [héberger le tien](../../apps/relay/host/README.md). `mnesie relay leave` y efface tout.
+
+La page **Relais** des Paramètres montre celui de ce PC et permet d'en changer à tout moment. Chaque
+appareil est alors à relier de nouveau, et les fiches restent sur le PC.
+
+La page **Appareils** donne le nom, le type et la dernière visite de chacun. Le crayon change le nom.

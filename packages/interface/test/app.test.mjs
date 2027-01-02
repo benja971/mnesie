@@ -12,10 +12,11 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { brief, noise } from '../entry.js';
+import { describeDevice } from '../phone.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
-import { startRelay } from './relay.mjs';
+import { startCodeRelay, startRelay } from './relay.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
@@ -77,6 +78,26 @@ test('une recapture sans média ni description garde la fiche décrite', async (
   child.kill();
   assert.equal(entries.length, 1);
   assert.deepEqual([entries[0].described, entries[0].title, entries[0].has_thumbnail], [true, reel.title, true]);
+});
+
+test("un appareil se présente par son modèle et son navigateur", async () => {
+  const chrome = (system, mobile) => `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 ${mobile ? 'Mobile ' : ''}Safari/537.36`;
+  const cases = [
+    [chrome('Linux; Android 16; Pixel 9 Build/BP1A.250; wv', true), 'Chrome sur Pixel 9', 'phone'],
+    [chrome('Linux; Android 14; SM-X710', false), 'Chrome sur SM-X710', 'tablet'],
+    [chrome('Linux; Android 10; K', true), 'Chrome sur Android', 'phone'],
+    ['Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0', 'Firefox sur Android', 'phone'],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox sur Linux', 'browser'],
+    [`${chrome('Windows NT 10.0; Win64; x64', false)} Edg/140.0`, 'Edge sur Windows', 'browser'],
+    ['inconnu', 'Navigateur', 'browser'],
+  ];
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
+  assert.deepEqual(await describeDevice({ userAgent: mac, maxTouchPoints: 5 }), { name: 'Safari sur iPad', kind: 'tablet' });
+  assert.deepEqual(await describeDevice({ userAgent: mac, maxTouchPoints: 0 }), { name: 'Safari sur Mac', kind: 'browser' });
+  for (const [userAgent, name, kind] of cases) assert.deepEqual(await describeDevice({ userAgent }), { name, kind });
+  // Chrome sur Android ne donne son modèle qu'à qui le demande.
+  const userAgentData = { getHighEntropyValues: async () => ({ model: 'Pixel 9' }) };
+  assert.equal((await describeDevice({ userAgent: chrome('Linux; Android 10; K', true), userAgentData })).name, 'Chrome sur Pixel 9');
 });
 
 test('la durée est lue dans la vidéo quand la plateforme ne la donne pas', async () => {
@@ -171,17 +192,33 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
   await new Promise((ready) => child.stdout.once('data', ready));
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
+  const other = await startCodeRelay('un-code-assez-long');
+  t.after(other.close);
   try {
     const page = await openPage(context, `http://localhost:${PORT + 8}`);
     await page.getByRole('link', { name: 'Relier un appareil' }).click();
-    await page.getByText('Utiliser un autre relais').click();
-    await page.getByLabel('Adresse du relais').fill('http://example.org');
-    await page.getByRole('button', { name: 'Afficher le QR code' }).click();
+    await page.getByRole('link', { name: 'Voir ou changer le relais' }).click();
+    await page.getByText('Relais du projet · pas encore utilisé').waitFor();
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    const verify = page.getByRole('button', { name: 'Vérifier ce relais' });
+    await verify.click();
+    await page.getByText("Écris l'adresse du relais").waitFor();
+    await page.getByLabel('Adresse').fill('http://example.org');
+    await verify.click();
     await page.getByText("L'adresse du relais doit commencer par https://.").waitFor();
-    await page.getByLabel('Adresse du relais').fill(relay.origin.replace('localhost', '127.0.0.1'));
+    await page.getByLabel('Adresse').fill('http://127.0.0.1:9');
+    await verify.click();
+    await page.getByText("ne répond pas : vérifie l'adresse").waitFor();
+    await page.getByLabel('Adresse').fill(relay.origin.replace('localhost', '127.0.0.1'));
+    await verify.click();
+    await page.getByRole('heading', { name: '127.0.0.1:8431 répond' }).waitFor();
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByText('Ton relais · répond').waitFor();
+    await page.getByRole('link', { name: 'Appareils', exact: true }).click();
     await page.getByRole('button', { name: 'Afficher le QR code' }).click();
     const code = page.getByAltText("QR code d'appairage");
     await code.waitFor();
+    await page.getByText('En attente du scan').waitFor();
     assert.ok(await code.evaluate((image) => image.complete && image.naturalWidth >= 240));
     await page.getByRole('button', { name: 'Copier le lien' }).click();
     const link = await page.evaluate(() => navigator.clipboard.readText());
@@ -197,8 +234,49 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
     await mobile.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
     await mobile.waitForFunction((count) => document.querySelectorAll('.row').length === count, REELS.length, { timeout: 30_000 });
 
+    await page.getByRole('heading', { name: 'Chrome sur Pixel 7 est relié' }).waitFor({ timeout: 15_000 });
+    await shot(page, 'pc-relie');
     await page.getByRole('button', { name: 'Terminé' }).click();
     await page.getByRole('heading', { name: 'Relier un autre appareil' }).waitFor();
+    // Le téléphone a dit son nom en s'ouvrant.
+    const row = page.locator('.who li').filter({ hasText: 'Chrome sur Pixel 7' });
+    await row.getByText("Téléphone · Actif à l'instant").waitFor({ timeout: 15_000 });
+    await row.getByText(/^Relié le \d+/).waitFor();
+    await page.locator('.who li').first().getByText('Cet appareil, qui garde ta bibliothèque').waitFor();
+    await shot(page, 'pc-appareils');
+    await row.getByRole('button', { name: 'Renommer Chrome sur Pixel 7' }).click();
+    await page.getByLabel("Nom de l'appareil").fill('Mon téléphone');
+    await page.keyboard.press('Escape');
+    await row.waitFor();
+    await row.getByRole('button', { name: 'Renommer Chrome sur Pixel 7' }).click();
+    await page.getByLabel("Nom de l'appareil").fill('Mon téléphone');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Renommer Mon téléphone' }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-appareils');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Changer avec un appareil relié dit ce qu'il en coûte. Un refus laisse tout en place.
+    await page.getByRole('link', { name: 'Relais', exact: true }).click();
+    await shot(page, 'pc-relais');
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByRole('radio', { name: /Un autre/ }).check();
+    await page.getByLabel('Adresse').fill(other.url);
+    await page.getByRole('button', { name: 'Vérifier ce relais' }).click();
+    await page.getByText("Ce relais demande un code d'inscription").waitFor();
+    await shot(page, 'pc-relais-code');
+    await page.getByLabel("Code d'inscription").fill('faux');
+    await page.getByRole('button', { name: 'Vérifier ce relais' }).click();
+    await page.getByText('Ton appareil sera à relier de nouveau').waitFor();
+    await shot(page, 'pc-relais-accord');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-relais');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByText("Ce code d'inscription n'est pas le bon.").waitFor();
+    assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    await page.getByRole('link', { name: 'Appareils', exact: true }).click();
     await page.getByRole('button', { name: 'Retirer' }).click();
     assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
     await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
@@ -1586,8 +1664,9 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     await receiveShare(page, id, 'https://www.instagram.com/reel/NATIF/?igsh=abc');
     await page.getByText('Envoyé à Mnésie').waitFor();
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('kept')));
-    assert.deepEqual(kept.map((message) => message.id), [id]);
-    assert.match(Buffer.from(kept[0].envelope, 'base64').toString('latin1'), /^SCR1/);
+    const [envelope, ...others] = kept.filter((message) => message.id === id).map((message) => message.envelope);
+    assert.deepEqual(others, []);
+    assert.match(Buffer.from(envelope, 'base64').toString('latin1'), /^SCR1/);
     assert.equal(await page.evaluate(() => localStorage.getItem('shares')), '[]');
     await page.getByRole('button', { name: 'Terminé' }).click();
     await page.waitForFunction(() => localStorage.getItem('left') === 'true');

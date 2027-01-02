@@ -52,6 +52,29 @@ const now = () => new Date().toISOString();
 
 export const pairing = () => get('meta', 'pairing');
 
+// Comment le PC reconnaît cet appareil. `K` : le modèle que Chrome cache derrière une autre demande.
+export const describeDevice = async ({ userAgent: sent, userAgentData, maxTouchPoints } = navigator) => {
+  // Un iPad se présente comme un Mac. Aucun Mac n'a d'écran tactile.
+  const userAgent = maxTouchPoints > 1 ? sent.replace('Macintosh', 'iPad') : sent;
+  const isTablet = /iPad|Tablet/.test(userAgent) || (/Android/.test(userAgent) && !/Mobile/.test(userAgent));
+  const kind = isTablet ? 'tablet' : /Android|iPhone/.test(userAgent) ? 'phone' : 'browser';
+  const written = /Android [^;)]+; ([^;)]+?)(?: Build\/[^;)]*)?[;)]/.exec(userAgent)?.[1];
+  const asked = written === 'K' ? await userAgentData?.getHighEntropyValues?.(['model']).catch(() => null) : null;
+  const model = asked?.model || (/^(?:K|wv|Mobile|Tablet|rv:.*)$/.test(written ?? 'K') ? null : written);
+  const machine = model ?? [[/iPad/, 'iPad'], [/iPhone/, 'iPhone'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS/, 'Mac'], [/Linux/, 'Linux']].find(([pattern]) => pattern.test(userAgent))?.[1];
+  if (android) return { name: machine ?? 'Android', kind };
+  const program = [[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(([pattern]) => pattern.test(userAgent))?.[1] ?? 'Navigateur';
+  return { name: machine ? `${program} sur ${machine}` : program, kind };
+};
+
+// Dit au PC que cet appareil sert, et comment il s'appelle. Rarement : le message tient lieu de visite.
+const VISIT_MS = 5 * 60_000;
+const visit = async () => {
+  const [device, known] = await Promise.all([describeDevice(), get('meta', 'visit')]);
+  if (known?.name === device.name && known.kind === device.kind && Date.now() - known.at < VISIT_MS) return;
+  await queue({ type: 'device', ...device }, undefined, ['meta'], (store) => store('meta').put({ ...device, at: Date.now() }, 'visit'));
+};
+
 class ShareError extends Error {}
 
 const linkIn = (text) => /https?:\/\/[^\s"<>]+/.exec(text)?.[0] ?? null;
@@ -445,6 +468,8 @@ export const openPhone = () => {
       // Une première lecture sans attente dit tout de suite si le relais répond.
       let wait = 0;
       while (!control.signal.aborted) {
+        // Sans elle, les fiches arrivent quand même.
+        await visit().catch((error) => console.warn(`Visite pas annoncée : ${error.message}`));
         await flush();
         const moved = await receive(relay, progress, wait, control.signal, showProgress);
         state.receiving = false;

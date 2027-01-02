@@ -8,6 +8,7 @@ mod detail_derive;
 mod fake_binary;
 mod former_name;
 mod frames;
+mod inference;
 mod language;
 mod local_derive;
 mod model;
