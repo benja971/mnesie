@@ -21,6 +21,7 @@ use url::Url;
 use super::additions;
 use super::assistants::{self, Overview};
 use super::descriptions::Descriptions;
+use super::devices::{self, Kind};
 use super::dictations;
 use super::entries::{self, Change, Entry, SharedSource, Wording};
 use super::sends::{self, Send, SendState, Started};
@@ -139,6 +140,11 @@ enum FromPhone {
         remark: Remark,
     },
     Resync,
+    /// L'Appareil dit comment le reconnaître.
+    Device {
+        name: String,
+        kind: Kind,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -513,18 +519,7 @@ pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
     let lock = lock(&directory)?.context("another mnesie sync is already running")?;
-    let shares_path = directory.join("shares.json");
-    let mut sync = Sync {
-        client: Client::connect()?,
-        shares: read_private(&shares_path)?,
-        shares_path,
-        after: 0,
-        reread_at: Instant::now(),
-        reported: HashSet::new(),
-        published: None,
-        phones_modified: None,
-        descriptions: Descriptions::default(),
-    };
+    let mut sync = Sync::open(&directory)?;
     remove_stale_temporaries(&directory)?;
     shared_file::remove_stale()?;
     // Un arrêt a pu tomber entre le dernier morceau et la réunion du fichier.
@@ -551,7 +546,7 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let mut failing = false;
     loop {
         if command.background {
-            if relay::phones()?.is_empty() {
+            if relay::phones()?.is_empty() && !sync.is_busy() {
                 return Ok(());
             }
             let current = background::installed_file();
@@ -579,7 +574,78 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
     }
 }
 
+/// Combien de temps laisser à une synchronisation en cours pour tout recevoir.
+const DRAIN_LIMIT: Duration = Duration::from_secs(20);
+/// Un message plus vieux que la synchronisation a laissé au Relais est illisible, ou orphelin.
+const STUCK_AGE: Duration = Duration::from_mins(5);
+
+/// Ce qui reste après avoir vidé un Relais.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drained {
+    Empty,
+    /// Des Envois reçus attendent encore leur Capture.
+    Unfinished,
+    /// Le Relais ne répond plus, ou ne connaît plus ce PC.
+    Unreachable,
+}
+
+/// Reçoit ce qui attend ce PC, avant qu'il quitte ce Relais.
+pub(super) fn drain(client: &Client) -> Result<Drained> {
+    let directory = relay::directory()?;
+    let started = Instant::now();
+    loop {
+        let waiting = match client.pending(0, Duration::ZERO, || Ok(false)) {
+            Ok(waiting) => waiting,
+            Err(error) => {
+                eprintln!("ancien relais : {error:#}");
+                return Ok(Drained::Unreachable);
+            }
+        };
+        if let Some(_lock) = lock(&directory)? {
+            let mut sync = Sync::open(&directory)?;
+            sync.receive(Duration::ZERO)
+                .context("des partages n'ont pas pu être reçus : réessaie dans une minute")?;
+            return Ok(if sync.is_busy() {
+                Drained::Unfinished
+            } else {
+                Drained::Empty
+            });
+        }
+        // La synchronisation en cours s'en charge, et finit ses Envois.
+        let now = now_secs();
+        if waiting
+            .iter()
+            .all(|message| is_stuck(message.received_at, now))
+        {
+            return Ok(Drained::Empty);
+        }
+        if started.elapsed() >= DRAIN_LIMIT {
+            bail!("des partages arrivent encore de tes appareils : réessaie dans une minute");
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn is_stuck(received_at: u64, now: u64) -> bool {
+    Duration::from_secs(now.saturating_sub(received_at)) >= STUCK_AGE
+}
+
 impl Sync {
+    fn open(directory: &Path) -> Result<Self> {
+        let shares_path = directory.join("shares.json");
+        Ok(Self {
+            client: Client::connect()?,
+            shares: read_private(&shares_path)?,
+            shares_path,
+            after: 0,
+            reread_at: Instant::now(),
+            reported: HashSet::new(),
+            published: None,
+            phones_modified: relay::phones_modified()?,
+            descriptions: Descriptions::default(),
+        })
+    }
+
     fn is_busy(&self) -> bool {
         self.shares.values().any(|share| {
             share.state == ShareState::Running
@@ -589,7 +655,20 @@ impl Sync {
         })
     }
 
+    /// L'app a pu choisir un autre Relais depuis le tour précédent.
+    fn follow_relay(&mut self) -> Result<()> {
+        let client = Client::connect()?;
+        if client != self.client {
+            self.client = client;
+            self.after = 0;
+            self.reported.clear();
+            self.published = None;
+        }
+        Ok(())
+    }
+
     fn exchange(&mut self, wait: Duration) -> Result<()> {
+        self.follow_relay()?;
         self.descriptions.resume();
         // Publie d'abord : un changement fait sur le PC n'attend pas le téléphone.
         self.publish()?;
@@ -711,6 +790,9 @@ impl Sync {
                 return Ok(Outcome::Later);
             }
         };
+        if let Err(error) = devices::saw(phone, message.received_at) {
+            eprintln!("passage de {} pas gardé : {error:#}", phone.name);
+        }
         let content = match serde_json::from_slice(&clear) {
             Ok(content) => content,
             Err(error) => {
@@ -783,6 +865,10 @@ impl Sync {
             }
             FromPhone::Resync => {
                 write_private(&relay::phone_state_path(&phone.name)?, &Sent::default())?;
+                Ok(Outcome::Handled)
+            }
+            FromPhone::Device { name, kind } => {
+                devices::introduce(phone, &name, kind)?;
                 Ok(Outcome::Handled)
             }
             FromPhone::Annotate { .. } | FromPhone::Unknown => Ok(Outcome::Handled),
@@ -1383,6 +1469,12 @@ mod tests {
     use assert_fs::TempDir;
 
     use super::{Failure, StructuredError, remove_stale_temporaries, stamp};
+
+    #[test]
+    fn only_an_old_message_is_left_behind() {
+        assert!(!super::is_stuck(1_000, 1_000 + 299));
+        assert!(super::is_stuck(1_000, 1_000 + 300));
+    }
 
     #[test]
     fn an_open_session_is_repeated_before_the_phone_believes_it_ended() {

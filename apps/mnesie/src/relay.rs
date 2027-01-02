@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -120,8 +120,14 @@ fn random_bytes<const LENGTH: usize>() -> Result<[u8; LENGTH]> {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phone {
+    /// Identifiant de l'appairage, le seul nom que voit le Relais.
     pub name: String,
     pub key: Key,
+    /// Nom donné par la personne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<u64>,
 }
 
 /// Dossier privé des clés et de l'état de synchronisation.
@@ -171,6 +177,17 @@ pub fn phones() -> Result<Vec<Phone>> {
     read_private(&phones_path()?)
 }
 
+/// Garde le nom que la personne donne à un appareil.
+pub fn rename(name: &str, label: String) -> Result<()> {
+    let mut phones = phones()?;
+    let phone = phones
+        .iter_mut()
+        .find(|phone| phone.name == name)
+        .context("cet appareil n'est plus relié")?;
+    phone.label = Some(label);
+    write_private(&phones_path()?, &phones)
+}
+
 /// Faux dès que l'appareil est retiré, même s'il est relié de nouveau sous le même nom.
 pub fn is_paired(phone: &Phone) -> Result<bool> {
     Ok(phones()?
@@ -193,9 +210,15 @@ pub fn phone_state_path(name: &str) -> Result<PathBuf> {
     Ok(directory()?.join(format!("phone-{name}.json")))
 }
 
+/// Ce qu'un téléphone a dit de lui, et sa dernière visite.
+pub fn presence_path(name: &str) -> Result<PathBuf> {
+    Ok(directory()?.join(format!("presence-{name}.json")))
+}
+
 #[derive(Deserialize)]
 pub struct Pending {
     pub seq: u64,
+    pub received_at: u64,
     pub message_id: String,
     pub sender: String,
 }
@@ -208,16 +231,49 @@ pub enum Delivery {
     Gone,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Client {
     url: String,
     token: String,
 }
 
-/// Inscription de ce PC, écrite par `mnesie relay join`.
+/// Inscription de ce PC, écrite par `mnesie relay join` ou par l'app.
 #[derive(Serialize, Deserialize)]
 struct Registration {
     url: String,
     token: String,
+    /// Choisie dans l'app alors que config.toml donne un autre Relais.
+    #[serde(default)]
+    overrides_config: bool,
+    /// Un Relais efface vite un PC sans appareil : ce code l'inscrit de nouveau.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+}
+
+/// D'où vient le Relais de ce PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    App,
+    Config,
+}
+
+enum Active {
+    Registration(Registration),
+    Config(RelayConfig),
+}
+
+fn active() -> Result<Option<Active>> {
+    let registration = read_registration()?;
+    if registration
+        .as_ref()
+        .is_some_and(|registration| registration.overrides_config)
+    {
+        return Ok(registration.map(Active::Registration));
+    }
+    Ok(configured_relay()?
+        .map(Active::Config)
+        .or_else(|| registration.map(Active::Registration)))
 }
 
 fn registration_path() -> Result<PathBuf> {
@@ -282,22 +338,60 @@ fn configured_relay() -> Result<Option<RelayConfig>> {
     Ok(Config::load()?.relay)
 }
 
-/// L'adresse du Relais que ce PC utilise déjà.
+/// Le Relais que ce PC utilise déjà.
+pub fn current() -> Result<Option<(String, Origin)>> {
+    Ok(active()?.map(|active| match active {
+        Active::Registration(registration) => (registration.url, Origin::App),
+        Active::Config(relay) => (relay.url, Origin::Config),
+    }))
+}
+
 pub fn current_url() -> Result<Option<String>> {
-    Ok(match configured_relay()? {
-        Some(relay) => Some(relay.url),
-        None => read_registration()?.map(|registration| registration.url),
-    })
+    Ok(current()?.map(|(url, _)| url))
+}
+
+/// Le Relais de config.toml, même si l'app en a choisi un autre.
+pub fn configured_url() -> Result<Option<String>> {
+    Ok(configured_relay()?.map(|relay| relay.url))
+}
+
+/// Ce PC passe à un autre Relais, ou revient à celui de config.toml sans `client`. Les appareils
+/// de l'ancien ne valent plus.
+pub fn switch(client: Option<Client>, code: Option<&str>) -> Result<()> {
+    let registration = match client {
+        Some(client) => Some(Registration {
+            overrides_config: configured_relay()?.is_some(),
+            code: code.map(ToString::to_string),
+            url: client.url,
+            token: client.token,
+        }),
+        None => None,
+    };
+    write_private(&registration_path()?, &registration)?;
+    forget_phones()
+}
+
+fn forget_phones() -> Result<()> {
+    for phone in phones()? {
+        forget_phone_state(&phone.name)?;
+    }
+    write_private(&phones_path()?, &Vec::<Phone>::new())
 }
 
 impl Client {
-    /// Le Relais de la configuration, sinon celui de l'inscription.
     pub fn connect() -> Result<Self> {
-        let Some(RelayConfig { url, token_file }) = configured_relay()? else {
-            let Registration { url, token } = read_registration()?
-                .context("ce PC n'a pas encore de relais : lance `mnesie relay join`")?;
-            return Ok(Self { url, token });
-        };
+        match active()?.context("ce PC n'a pas encore de relais : lance `mnesie relay join`")? {
+            Active::Registration(Registration { url, token, .. }) => Ok(Self { url, token }),
+            Active::Config(relay) => Self::from_config(relay),
+        }
+    }
+
+    /// Le Relais de config.toml, même si l'app en a choisi un autre.
+    pub fn configured() -> Result<Option<Self>> {
+        configured_relay()?.map(Self::from_config).transpose()
+    }
+
+    fn from_config(RelayConfig { url, token_file }: RelayConfig) -> Result<Self> {
         let url = url.trim_end_matches('/').to_string();
         require_https(&url)?;
         let token = fs::read_to_string(&token_file)
@@ -320,7 +414,7 @@ impl Client {
     }
 
     pub fn describe(&self) -> Result<Description> {
-        match self.call("GET", "/v1/relay", None)? {
+        match self.reach("GET", "/v1/relay", None)? {
             (200, body) => serde_json::from_slice(&body)
                 .with_context(|| format!("{} n'est pas un relais Mnésie", self.url)),
             (404, _) => bail!("{} n'est pas un relais Mnésie à jour", self.url),
@@ -328,28 +422,41 @@ impl Client {
         }
     }
 
-    /// Inscrit ce PC et garde son jeton.
-    pub fn sign_up(self, code: Option<&str>) -> Result<()> {
+    /// Ouvre un Compte pour ce jeton. Rien ne change encore sur ce PC.
+    pub fn sign_up(&self, code: Option<&str>) -> Result<()> {
         let body = json!({"code": code}).to_string();
         let body = Some(("application/json", body.as_bytes()));
-        let (status, answer) = self.call("POST", "/v1/accounts", body)?;
+        let (status, answer) = self.reach("POST", "/v1/accounts", body)?;
         let answer = serde_json::from_slice::<Value>(&answer).unwrap_or_default();
         let error = answer.get("error").and_then(Value::as_str);
         match (status, error.unwrap_or_default()) {
-            (200 | 201, _) => {}
+            (200 | 201, _) => Ok(()),
             (_, "signup_closed") => bail!("ce relais n'accepte pas de nouveau PC"),
             (_, "wrong_code") => bail!("ce code d'inscription n'est pas le bon"),
             (_, "relay_full") => bail!("ce relais est complet : essaie plus tard, ou un autre"),
             (429, _) => bail!("trop d'inscriptions depuis ton réseau : réessaie demain"),
             (status, _) => bail!("l'inscription a échoué : le relais a répondu {status}"),
         }
-        let Self { url, token } = self;
-        write_private(&registration_path()?, &Some(Registration { url, token }))
+    }
+
+    /// Inscrit de nouveau ce PC si le Relais l'a oublié.
+    pub fn renew() -> Result<()> {
+        let Some(Active::Registration(Registration {
+            url, token, code, ..
+        })) = active()?
+        else {
+            return Ok(());
+        };
+        let client = Self { url, token };
+        if client.account()?.is_none() {
+            client.sign_up(code.as_deref())?;
+        }
+        Ok(())
     }
 
     /// Ce que le Relais garde, ou `None` s'il ne connaît plus ce PC.
     pub fn account(&self) -> Result<Option<Account>> {
-        match self.call("GET", "/v1/account", None)? {
+        match self.reach("GET", "/v1/account", None)? {
             (200, body) => serde_json::from_slice(&body)
                 .context("réponse du relais illisible")
                 .map(Some),
@@ -360,21 +467,50 @@ impl Client {
 
     /// Fait tout effacer par le Relais, puis oublie ici les appareils reliés.
     pub fn leave() -> Result<String> {
-        if configured_relay()?.is_some() {
-            bail!("ce relais vient de config.toml : retire la section [relay] pour en changer");
+        if matches!(current()?, Some((_, Origin::Config))) {
+            bail!(
+                "ce relais vient de config.toml : change-le dans les Paramètres de l'app, ou retire la section [relay]"
+            );
         }
         let client = Self::connect()?;
-        match client.call("DELETE", "/v1/account", None)?.0 {
+        client.close()?;
+        switch(None, None)?;
+        Ok(client.url)
+    }
+
+    /// Efface ce Compte du Relais.
+    pub fn close(&self) -> Result<()> {
+        match self.call("DELETE", "/v1/account", None)?.0 {
             // 401 : le Relais avait déjà effacé ce PC.
-            204 | 401 => {}
+            204 | 401 => Ok(()),
             status => bail!("le relais n'a rien effacé : il a répondu {status}"),
         }
-        for phone in phones()? {
-            forget_phone_state(&phone.name)?;
+    }
+
+    /// Retire un appareil du Relais. Rend `false` si le Relais ne le connaissait pas.
+    pub fn remove_device(&self, name: &str) -> Result<bool> {
+        match self.call("DELETE", &format!("/v1/devices/{name}"), None)?.0 {
+            204 => Ok(true),
+            // 401 : le Relais ne connaît plus ce PC, ni donc ses appareils.
+            401 | 404 => Ok(false),
+            status => bail!("revoking returned {status}"),
         }
-        write_private(&phones_path()?, &Vec::<Phone>::new())?;
-        write_private(&registration_path()?, &None::<Registration>)?;
-        Ok(client.url)
+    }
+
+    /// Comme `call`, avec une panne dite à la personne.
+    fn reach(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+    ) -> Result<(u16, Vec<u8>)> {
+        self.call(method, path, body).map_err(|error| {
+            eprintln!("{} : {error:#}", self.url);
+            anyhow!(
+                "{} ne répond pas : vérifie l'adresse, et que le relais est démarré",
+                self.url
+            )
+        })
     }
 
     fn call(
@@ -469,7 +605,7 @@ impl Client {
                 .context("parsing relay messages")?
                 .messages),
             (401, _) => bail!(
-                "{} ne connaît plus ce PC : lance `mnesie relay leave`, puis `mnesie relay join`, et relie tes appareils",
+                "{} ne connaît plus ce PC : choisis un relais dans les Paramètres de l'app, ou lance `mnesie relay leave`, puis `mnesie relay join`, et relie tes appareils",
                 self.url
             ),
             (status, _) => bail!("listing relay messages returned {status}"),
@@ -551,6 +687,11 @@ impl Client {
         phones.push(Phone {
             name: name.to_string(),
             key,
+            label: None,
+            added_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|age| age.as_secs()),
         });
         write_private(&phones_path()?, &phones)?;
         Ok(link)
@@ -558,12 +699,7 @@ impl Client {
 
     /// Retire un téléphone du Relais, puis sa clé de ce PC.
     pub fn revoke(&self, name: &str) -> Result<()> {
-        let path = format!("/v1/devices/{name}");
-        let known_by_relay = match self.call("DELETE", &path, None)?.0 {
-            204 => true,
-            404 => false,
-            status => bail!("revoking returned {status}"),
-        };
+        let known_by_relay = self.remove_device(name)?;
         let mut phones = phones()?;
         let paired = phones.len();
         phones.retain(|phone| phone.name != name);
@@ -584,13 +720,15 @@ fn relay_status(output: &Output) -> Result<u16> {
 }
 
 fn forget_phone_state(name: &str) -> Result<()> {
-    let path = phone_state_path(name)?;
-    match fs::remove_file(&path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(error).with_context(|| format!("removing {}", path.display()))
+    for path in [phone_state_path(name)?, presence_path(name)?] {
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("removing {}", path.display()));
+            }
+            _ => {}
         }
-        _ => Ok(()),
     }
+    Ok(())
 }
 
 struct TemporaryFile(PathBuf);

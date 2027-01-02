@@ -39,6 +39,11 @@ const serve = (state) => async (request, response) => {
   }
   const caller = [...state.devices].find(([, known]) => known === token)?.[0];
   if (!caller) return reply(401);
+  if (resource === 'account') {
+    if (request.method === 'GET') return reply(200, JSON.stringify({ id: 'essai', created_at: 0, devices: state.devices.size - 1, stored_bytes: 0 }));
+    state.devices.clear();
+    return reply(204);
+  }
   if (resource === 'devices' && last) {
     const known = state.messages.find((message) => message.sender === caller && message.message_id === last);
     if (known) return reply(known.body.equals(body) ? 200 : 409);
@@ -125,7 +130,7 @@ export const startRelay = async () => {
     if (!response.ok) throw new Error(`${path} : ${response.status}`);
     return response;
   };
-  let key;
+  const keys = new Map();
   let after = 0;
   return {
     ...relay,
@@ -133,18 +138,19 @@ export const startRelay = async () => {
     pair: async (device) => {
       const deviceToken = randomBytes(32).toString('base64url');
       const bytes = randomBytes(32);
-      key = await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+      keys.set(device, await webcrypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']));
       await call(`devices/${device}`, { method: 'PUT', body: JSON.stringify({ token_sha256: sha256(deviceToken) }) });
       return `${origin}/#pair=v1.${device}.${deviceToken}.${bytes.toString('base64url')}`;
     },
     revoke: (device) => call(`devices/${device}`, { method: 'DELETE' }),
     send: async (device, message) => {
       const id = webcrypto.randomUUID();
-      const body = await seal(key, 'laptop', device, id, { v: 1, ...message });
+      const body = await seal(keys.get(device), 'laptop', device, id, { v: 1, ...message });
       await call(`devices/${device}/messages/${id}`, { method: 'PUT', body });
     },
-    // Attend le prochain message du téléphone, par tranches de 10 secondes.
-    next: async (tries = 1) => {
+    // Attend le prochain message du téléphone, par tranches de 10 secondes. Sa visite, qui part
+    // à chaque ouverture, n'est pas une demande : elle est lue au passage.
+    next: async function next(tries = 1) {
       let message;
       for (let left = tries; !message && left; left -= 1) {
         [message] = (await (await call(`messages?after=${after}&wait=10`)).json()).messages;
@@ -152,9 +158,22 @@ export const startRelay = async () => {
       if (!message) throw new Error(`Aucun message du téléphone en ${tries * 10} secondes`);
       after = message.seq;
       const envelope = new Uint8Array(await (await call(`messages/${message.seq}`)).arrayBuffer());
-      const content = await open(key, message.sender, 'laptop', message.message_id, envelope);
+      const content = await open(keys.get(message.sender), message.sender, 'laptop', message.message_id, envelope);
       await call(`messages/${message.seq}`, { method: 'DELETE' });
-      return { id: message.message_id, ...content };
+      return content.type === 'device' ? next(tries) : { id: message.message_id, ...content };
     },
   };
+};
+
+// Un relais qui demande un code pour inscrire un PC, sans rien de plus.
+export const startCodeRelay = async (code) => {
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    if (request.url === '/v1/relay') return response.end('{"signup":"code"}');
+    const isRight = JSON.parse(Buffer.concat(chunks).toString() || '{}').code === code;
+    return response.writeHead(isRight ? 201 : 403).end(isRight ? '{}' : '{"error":"wrong_code"}');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => (server.closeAllConnections(), server.close()) };
 };
