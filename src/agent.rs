@@ -117,6 +117,8 @@ const KNOWLEDGE_STOP_WORDS: &[&str] = &[
     "sommes sont suis va vais veut veux vont was were will would",
     // Hésitations et mots vagues.
     "bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs",
+    // Forme de la demande, qui n'est pas son sujet.
+    "example examples exemple exemples",
     // Ce que dit la personne de son souvenir.
     "aimais cherchais cherche crois disais disait pensais rappelle sais savais souviens trouvais",
     "voulais",
@@ -952,7 +954,7 @@ enum MatchKind {
     Related,
 }
 
-/// The whole query, word for word.
+/// Searched words that follow each other in the post as in the query.
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 struct PhraseMatch {
     found: bool,
@@ -4692,8 +4694,7 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
     register_knowledge_analyzer(&index);
     let fields = knowledge_fields(&index.schema())?;
     let stemmer = KnowledgeStemmer::default();
-    let words = knowledge_words(query, &stemmer);
-    let tokens = knowledge_tokens(query);
+    let (words, pairs) = knowledge_words(query, &stemmer);
     let searcher = index
         .reader()
         .map_err(|error| anyhow::anyhow!(error))
@@ -4722,10 +4723,10 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
         .iter()
         .map(|word| points(&knowledge_word_query(&fields, word)))
         .collect::<Result<Vec<_>>>()?;
-    let by_phrase = knowledge_phrase_query(&fields, &tokens)
-        .map(|query| points(&query))
-        .transpose()?
-        .unwrap_or_default();
+    let by_pair = pairs
+        .iter()
+        .map(|pair| points(&knowledge_phrase_query(&fields, pair)))
+        .collect::<Result<Vec<_>>>()?;
     let addresses = by_word
         .iter()
         .flat_map(HashMap::keys)
@@ -4745,9 +4746,12 @@ fn ranked_knowledge(query: &str) -> Result<Vec<KnowledgeMatch>> {
                 .iter()
                 .map(|points| points.get(&address).copied())
                 .collect::<Vec<_>>();
-            let phrase = by_phrase.get(&address).copied();
-            let score = word_points.iter().flatten().sum::<f64>() + phrase.unwrap_or_default();
-            let why = explain(&source.texts, &words, &word_points, phrase, &stemmer);
+            let paired = by_pair
+                .iter()
+                .filter_map(|points| points.get(&address))
+                .sum::<f64>();
+            let score = word_points.iter().flatten().sum::<f64>() + paired;
+            let why = explain(&source.texts, &words, &word_points, paired, &stemmer);
             let result = knowledge_result_for(source.candidates, &words, &stemmer)?;
             #[expect(
                 clippy::as_conversions,
@@ -4796,7 +4800,7 @@ fn explain(
     texts: &[(entries::Origin, String)],
     words: &[KnowledgeWord],
     points: &[Option<f64>],
-    phrase: Option<f64>,
+    paired: f64,
     stemmer: &KnowledgeStemmer,
 ) -> Why {
     let tokens = texts
@@ -4842,8 +4846,8 @@ fn explain(
         words: matched,
         missing,
         phrase: PhraseMatch {
-            found: phrase.is_some(),
-            points: phrase.unwrap_or_default(),
+            found: paired > 0.0,
+            points: paired,
         },
     }
 }
@@ -4918,18 +4922,16 @@ fn knowledge_word_query(fields: &KnowledgeFields, word: &KnowledgeWord) -> Boole
 }
 
 /// La phrase garde les mots vides, présents dans l'Index : « tableau de bord ».
-fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> Option<BoostQuery> {
-    (tokens.len() > 1).then(|| {
-        BoostQuery::new(
-            Box::new(PhraseQuery::new(
-                tokens
-                    .iter()
-                    .map(|token| Term::from_field_text(fields.text, token))
-                    .collect(),
-            )),
-            KNOWLEDGE_PHRASE_BOOST,
-        )
-    })
+fn knowledge_phrase_query(fields: &KnowledgeFields, tokens: &[String]) -> BoostQuery {
+    BoostQuery::new(
+        Box::new(PhraseQuery::new(
+            tokens
+                .iter()
+                .map(|token| Term::from_field_text(fields.text, token))
+                .collect(),
+        )),
+        KNOWLEDGE_PHRASE_BOOST,
+    )
 }
 
 fn is_stop_word(token: &str) -> bool {
@@ -4939,27 +4941,44 @@ fn is_stop_word(token: &str) -> bool {
         .any(|word| word == token)
 }
 
-/// Mots utiles d'une Requête. Une Requête faite seulement de mots vides les garde.
-fn knowledge_words(query: &str, stemmer: &KnowledgeStemmer) -> Vec<KnowledgeWord> {
-    let words = || {
-        knowledge_raw_tokens(query)
-            .into_iter()
-            .map(|token| stemmer.word(token))
-    };
-    let mut before = None;
-    let useful = words()
-        .filter(|word| {
-            let previous = before.replace(word.exact.clone());
-            let is_have = word.exact == "ai"
-                && previous.is_some_and(|letter| KNOWLEDGE_BEFORE_HAVE.contains(&letter.as_str()));
-            !is_have && !is_stop_word(&word.exact)
-        })
+/// Mots utiles d'une Requête, puis chaque paire de mots utiles qui se suivent, avec les mots
+/// vides qui les séparent. Une Requête faite seulement de mots vides les garde.
+fn knowledge_words(
+    query: &str,
+    stemmer: &KnowledgeStemmer,
+) -> (Vec<KnowledgeWord>, Vec<Vec<String>>) {
+    let all = knowledge_raw_tokens(query)
+        .into_iter()
+        .map(|token| stemmer.word(token))
         .collect::<Vec<_>>();
-    if useful.is_empty() {
-        words().collect()
-    } else {
-        useful
-    }
+    let exact = all
+        .iter()
+        .map(|word| word.exact.clone())
+        .collect::<Vec<_>>();
+    let is_have = |position: usize| {
+        exact.get(position).is_some_and(|token| token == "ai")
+            && position
+                .checked_sub(1)
+                .and_then(|before| exact.get(before))
+                .is_some_and(|token| KNOWLEDGE_BEFORE_HAVE.contains(&token.as_str()))
+    };
+    let is_only_stop_words = exact
+        .iter()
+        .enumerate()
+        .all(|(position, token)| is_stop_word(token) || is_have(position));
+    let (positions, words): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .enumerate()
+        .filter(|(position, word)| {
+            is_only_stop_words || !(is_stop_word(&word.exact) || is_have(*position))
+        })
+        .unzip();
+    let pairs = positions
+        .iter()
+        .zip(positions.iter().skip(1))
+        .filter_map(|(first, second)| exact.get(*first..=*second).map(<[String]>::to_vec))
+        .collect();
+    (words, pairs)
 }
 
 /// Racines déjà calculées : un mot revient des centaines de fois dans la bibliothèque.

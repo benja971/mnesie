@@ -34,7 +34,7 @@ const explanation = ({ why }) => {
       'ul',
       {},
       (why.words ?? []).map(line),
-      why.phrase?.found && h('li', {}, h('span', {}, 'Les mots se suivent, dans le même ordre')),
+      why.phrase?.found && h('li', {}, h('span', {}, 'Des mots se suivent, dans le même ordre')),
       why.missing?.length > 0 && h('li', { class: 'muted' }, `Pas trouvé : ${why.missing.join(', ')}`),
     ),
   );

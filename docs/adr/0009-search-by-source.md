@@ -17,7 +17,7 @@ La Recherche de connaissance retourne un Résultat par Source, représenté par 
 
 ## Consequences
 
-Une Requête est une phrase complète ou des mots-clés. Les mots sans sujet d'une phrase parlée sont ignorés : rares dans les Fiches, ils vaudraient plus que le sujet. Un mot qui a aussi un sujet reste comparé (« son », « font », « sans »). « ai » est ignoré seulement après une lettre élidée, car « AI » est un sujet.
+Une Requête est une phrase complète ou des mots-clés. Les mots sans sujet d'une phrase parlée sont ignorés : rares dans les Fiches, ils vaudraient plus que le sujet. Un mot qui a aussi un sujet reste comparé (« son », « font », « sans »). Deux mots utiles voisins (« graphiques animés », « tableau de bord ») ajoutent un bonus où qu'ils soient dans la Requête : exiger la Requête entière ne récompensait que les mots-clés. « ai » est ignoré seulement après une lettre élidée, car « AI » est un sujet.
 
 Deux États observés d'un même post restent actifs et cherchables, comme le demande l'ADR-0007, mais ne donnent plus qu'un Résultat. Les autres Énoncés se lisent dans la Fiche référencée. L'Index change de version : il faut lancer `mnesie knowledge index rebuild` après la mise à jour.
 

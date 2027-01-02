@@ -39,6 +39,8 @@ export const STOP_WORDS = new Set(
     'sommes sont suis va vais veut veux vont was were will would',
     // Hésitations et mots vagues.
     'bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs',
+    // Forme de la demande, qui n'est pas son sujet.
+    'example examples exemple exemples',
     // Ce que dit la personne de son souvenir.
     'aimais cherchais cherche crois disais disait pensais rappelle sais savais souviens trouvais',
     'voulais',
@@ -95,10 +97,16 @@ const TITLE_FIELDS = {
 const word = (token) => ({ typed: token, exact: fold(token), french: french(token), english: english(token) });
 
 const queryWords = (query) => {
-  const words = rawTokens(query).map(word);
+  const words = rawTokens(query).map((token, position) => ({ ...word(token), position }));
   const isHave = (exact, position) => exact === 'ai' && BEFORE_HAVE.has(words[position - 1]?.exact);
   const useful = words.filter(({ exact }, position) => !STOP_WORDS.has(exact) && !isHave(exact, position));
   return useful.length ? useful : words;
+};
+
+// Deux mots utiles qui se suivent, avec les mots sans sujet qui les séparent : « tableau de bord ».
+const queryPairs = (query, words) => {
+  const tokens = rawTokens(query).map(fold);
+  return words.slice(1).map(({ position }, rank) => tokens.slice(words[rank].position, position + 1));
 };
 
 // Tantivy garde la longueur d'un champ sur un octet : exacte jusqu'à 40, puis
@@ -213,25 +221,25 @@ const bestPoints = (index, document, wanted, fields) => {
 };
 
 const phrasePoints = (index, { fields: { text } }, phrase) => {
-  const frequency = phrase.length > 1 ? phraseFrequency(text, phrase) : 0;
+  const frequency = phraseFrequency(text, phrase);
   if (!frequency) return 0;
   const weight = phrase.reduce((sum, token) => sum + idf(index, 'text', token), 0);
   return PHRASE_BOOST * bm25(index, 'text', text.stored, frequency, weight);
 };
 
 // Les points de chaque mot classent la fiche, puis expliquent sa place.
-const rank = (index, document, words, phrase) => {
+const rank = (index, document, words, pairs) => {
   const points = words.map(
     (wanted) => bestPoints(index, document, wanted, FIELDS) + bestPoints(index, document, wanted, TITLE_FIELDS),
   );
   const matched = points.filter(Boolean).length;
-  const whole = matched ? phrasePoints(index, document, phrase) : 0;
+  const paired = pairs.reduce((sum, pair) => sum + phrasePoints(index, document, pair), 0);
   return {
     entry: document.entry,
     points,
-    whole,
+    paired,
     // La CLI compare des scores en simple précision : même arrondi, mêmes égalités.
-    score: Math.fround(points.reduce((sum, value) => sum + value, whole)),
+    score: Math.fround(points.reduce((sum, value) => sum + value, paired)),
     kept: matched >= (words.length < LONG_QUERY ? 1 : LONG_QUERY_MATCHES),
     fallback: matched < Math.ceil(words.length / 2),
   };
@@ -247,7 +255,7 @@ const matchKind = (origin, wanted, token) => {
   return close && origin !== 'author' ? 'close' : null;
 };
 
-const explain = ({ entry, points, whole, fallback }, words) => {
+const explain = ({ entry, points, paired, fallback }, words) => {
   const place = ({ origin }) => ORIGINS.indexOf(origin);
   const tokens = texts(entry)
     .sort((left, right) => place(left) - place(right))
@@ -271,7 +279,7 @@ const explain = ({ entry, points, whole, fallback }, words) => {
   return {
     words: found,
     missing: words.filter((_, position) => !points[position]).map(({ typed }) => typed),
-    phrase: { found: whole > 0, points: whole },
+    phrase: { found: paired > 0, points: paired },
     fallback,
   };
 };
@@ -298,13 +306,13 @@ const newestFirst = (left, right) =>
   (right.published_at ?? '').localeCompare(left.published_at ?? '') || right.captured_at - left.captured_at;
 
 export const search = (index, query, limit = 20) => {
-  const phrase = rawTokens(query).map(fold);
-  if (!phrase.length || !index.documents.length) return [];
   const words = queryWords(query);
+  if (!words.length || !index.documents.length) return [];
+  const pairs = queryPairs(query, words);
   // Les points seuls classent : une phrase complète contient toujours des mots absents
   // de la bonne fiche, qui ne doit pas passer derrière pour autant.
   return index.documents
-    .map((document) => rank(index, document, words, phrase))
+    .map((document) => rank(index, document, words, pairs))
     .filter(({ kept }) => kept)
     .sort((left, right) => right.score - left.score || newestFirst(left.entry, right.entry))
     .slice(0, limit)
