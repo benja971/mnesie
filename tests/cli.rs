@@ -6396,14 +6396,18 @@ fn queued_derive_starts_after_a_concurrency_slot_is_released() {
     assert_eq!(finished["state"], "succeeded", "{finished}");
 }
 
+/// Remplace le Job d'un coup : un Worker qui attend le relit sans cesse, et s'arrête sur un
+/// fichier à moitié écrit.
 fn update_job(path: &Path, change: impl FnOnce(&mut Value)) {
     let mut job = read_json_file(path);
     change(&mut job);
+    let temporary = path.with_extension("tmp");
     fs::write(
-        path,
+        &temporary,
         serde_json::to_vec(&job).expect("sérialisation du Job"),
     )
     .expect("écriture du Job");
+    fs::rename(&temporary, path).expect("remplacement du Job");
 }
 
 fn read_json_file(path: &Path) -> Value {
@@ -6439,9 +6443,9 @@ fn a_job_that_waited_longer_than_its_duration_budget_still_runs() {
     for blocker in &blockers {
         update_job(blocker, |job| job["state"] = Value::from("running"));
     }
-    let derive = request_checklist(&env, &capture_id);
     // Une capture et une analyse demandées il y a une heure, pour 30 minutes au plus.
     let capture = write_capture_worker_job(&env, "job-9003", &source, &[], 1_800);
+    let derive = request_checklist(&env, &capture_id);
     let an_hour_ago = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("horloge système après l'époque Unix")
