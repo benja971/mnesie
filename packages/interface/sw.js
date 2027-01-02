@@ -23,6 +23,8 @@ const FILES = [
   '/viewer.js',
   '/quick-actions.js',
   '/finder.js',
+  '/profile.js',
+  '/card.js',
   '/dom.js',
   '/entry.js',
   '/actions.js',

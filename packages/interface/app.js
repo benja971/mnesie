@@ -1,32 +1,31 @@
 import { SEND_STATES } from './adder.js';
-import { aiInvitation, missingDescription } from './ai-page.js';
-import { detailBlock } from './detail.js';
+import { aiInvitation } from './ai-page.js';
 import { listenToDrops } from './drop.js';
-import { isMenuOpen, leaveMenu, openMenu, toast } from './actions.js';
-import { closePack, isPackOpen, pack } from './pictures.js';
+import { isMenuOpen, leaveMenu, openMenu } from './actions.js';
+import { closePack, isPackOpen } from './pictures.js';
 import { h, icon, keys, progress } from './dom.js';
-import { addedBy, isAgentNote, ORIGINS, author, headings, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
+import { author, joined, kindOf, length, plural } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, glide, isMoving, openEntry, openSearch, rearrange, settle, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
-import { versionsBlock } from './reread.js';
 import { compact, DEVICE, setSource, source, setDrawing, saveView, seeking, ui } from './app-state.js';
 import { day, dayGroup } from './dates.js';
 import { phones } from './devices.js';
 import { offerApp, pairScreen } from './pairing.js';
-import { empty, entryLink, LOADING, openLabel, panel, themeTag, thumbnail, showPressedChip, strip } from './parts.js';
+import { empty, entryLink, LOADING, panel, themeTag, thumbnail, showPressedChip, strip } from './parts.js';
 import { sessionsScreen, settingsScreen } from './settings.js';
 import { failed, helpers, inProgress, knownAi, laptopStatus, liveSessions, modelNotice, sendSummary } from './status.js';
 import { refreshTidy } from './tidy.js';
 import { adding, dropFiles, showAdder } from './sends.js';
 import { keepShare, shareSheet } from './share-sheet.js';
-import { ADDERS, byAdder, capital, FILTERS, knownThemes, offersAdders, usefulFilters, VIEWS, visibleEntries } from './filters.js';
+import { ADDERS, byAdder, capital, knownThemes, offersAdders, usefulFilters, VIEWS, visibleEntries } from './filters.js';
 import { aloneFinder, finder, forgetResults, openedFromHome, openFinder, refreshResults, setOpenedFromHome, startTyping } from './finder.js';
-import { keepNotes, noteField } from './notes.js';
-import { act, ACTIONS, actionsFor, clearPicks, currentSubject, itemClass, mainButton, menuItems, moreButton, pickBar, quick, showSheet, subjectOf, togglePick } from './quick-actions.js';
+import { keepNotes } from './notes.js';
+import { act, ACTIONS, actionsFor, clearPicks, currentSubject, itemClass, menuItems, pickBar, quick, showSheet, subjectOf, togglePick } from './quick-actions.js';
 import { isInLibrary, route } from './route.js';
 import { view, viewing } from './viewer.js';
+import { card, detail } from './card.js';
 
 let pending = false;
 
@@ -43,7 +42,7 @@ const refine = (change) => {
   for (const node of document.querySelectorAll('[data-scroll="list"]')) node.scrollTop = 0;
   if (change.view) document.querySelector('.item > [aria-current]')?.scrollIntoView({ block: 'nearest' });
   showPressedChip(move ? 'smooth' : 'auto');
-  move?.(() => pending && !isBusy() && render());
+  move?.(drawPending);
 };
 
 const showTheme = (theme) => {
@@ -263,207 +262,6 @@ const library = (selected) => {
   return h('div', { class: 'panel' }, h('header', { class: 'head line' }, h('h1', { class: 'sr' }, title), kinds(), adderMenu(), opened && isGrid && closeCard(), viewSwitch()), content);
 };
 
-/* Fiche */
-
-const block = (title, ...content) => h('section', { class: 'block' }, h('h3', {}, title), content);
-
-const longText = (title, text) => {
-  if (!text) return null;
-  const body = h('p', { class: 'clamp' }, text);
-  const more = h(
-    'button',
-    {
-      class: 'pill',
-      type: 'button',
-      'aria-expanded': 'false',
-      onclick: () => {
-        const open = body.classList.toggle('clamp');
-        more.textContent = open ? 'Tout lire' : 'Réduire';
-        more.setAttribute('aria-expanded', String(!open));
-      },
-    },
-    'Tout lire',
-  );
-  requestAnimationFrame(() => (more.hidden = body.scrollHeight <= body.clientHeight + 2));
-  return block(title, body, more);
-};
-
-/** Un texte souvent faux, replié avec un avertissement. */
-const folded = (title, warning, text) =>
-  text && h('section', { class: 'block' }, h('details', { class: 'read' }, h('summary', {}, icon('down', 12), title), h('p', { class: 'from' }, warning), h('p', { class: 'said' }, text)));
-
-const transcript = (entry) => {
-  const [title, warning] = noise(entry) ?? [];
-  return title ? folded(title, warning, entry.transcript) : longText(transcriptTitle(entry), entry.transcript);
-};
-
-const screenText = (entry) =>
-  // La partie détaillée a déjà une meilleure lecture des mêmes images.
-  !entry.detail?.screens.length &&
-  folded(ORIGINS.screen, 'Lecture automatique, souvent fausse. Elle sert surtout à la recherche.', entry.statements.filter(({ origin }) => origin === 'screen').map(({ text }) => text).join('\n\n'));
-
-const themeField = (entry) => {
-  const select = h(
-    'select',
-    { class: 'theme', 'aria-label': 'Thème', onchange: () => source.annotate(entry, { theme: select.value }) },
-    // Un PC plus récent peut donner un thème que cette app ne connaît pas encore.
-    [...new Set([...source.state.themes, entry.theme])].map((theme) => h('option', { value: theme, selected: theme === entry.theme }, theme)),
-  );
-  return select;
-};
-
-const cover = (entry) => {
-  const isProfile = kindOf(entry) === 'profile';
-  // L'image d'un compte ne s'agrandit pas : elle mène à son profil.
-  const media = isProfile ? [] : source.media(entry);
-  const video = media.some(({ mime }) => mime.startsWith('video/')) || (!media.length && FILTERS.Vidéos(entry));
-  const content = [
-    thumbnail(entry, 28),
-    video && h('span', { class: 'play' }, compact.matches ? icon('play', 22) : icon(media.length ? 'play' : 'external', 14)),
-    entry.media.length > 1 && !isProfile && h('span', { class: 'count' }, plural(entry.media.length, 'média')),
-  ];
-  if (media.length) {
-    return h('button', { class: 'cover', type: 'button', 'aria-label': video ? 'Lire la vidéo' : "Agrandir l'image", onclick: () => view(entry, media) }, content);
-  }
-  const link = webLink(entry.url);
-  return link
-    ? h('a', { class: 'cover', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, content)
-    : h('div', { class: 'cover' }, content);
-};
-
-/* Profil : ses derniers posts, à garder un par un */
-
-const POST_KINDS = { reel: 'Reel', carousel: 'Carrousel', image: 'Photo' };
-
-const keepButton = (post) => {
-  const send = source.state.sends.find(({ entry_id: id }) => id === post.id);
-  if (SEND_STATES[send?.state]) return h('span', { class: 'pill', role: 'status' }, progress(SEND_STATES[send.state][1]), 'En cours');
-  const again = send?.state === 'failed';
-  const button = h(
-    'button',
-    {
-      class: 'pill',
-      type: 'button',
-      'data-id': `keep-${post.id}`,
-      onclick: async () => {
-        button.disabled = true;
-        try {
-          await (again ? source.retry(send) : source.send(post.url));
-          toast('Post envoyé, sa fiche arrive');
-        } catch (error) {
-          button.disabled = false;
-          toast(`Pas envoyé : ${error.message}`, { failed: true });
-        }
-      },
-    },
-    icon(again ? 'retry' : 'plus', 13),
-    again ? 'Relancer' : 'Garder',
-  );
-  return button;
-};
-
-const postTile = (profile, post) => {
-  const kept = source.state.entries.find(({ id }) => id === post.id);
-  const name = postName(post) ?? `${POST_KINDS[post.kind] ?? 'Post'} sans légende`;
-  const picture = post.cover ? h('img', { class: 'thumb', alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'thumb missing' }, icon('image', 20));
-  if (post.cover) source.cover(profile, post).then((url) => url && picture.setAttribute('src', url));
-  return h(
-    'li',
-    {},
-    h(
-      'a',
-      { href: webLink(post.url), target: '_blank', rel: 'noreferrer', title: name },
-      picture,
-      post.kind === 'reel' && h('span', { class: 'play' }, icon('play', 12)),
-      h('span', { class: 'said' }, name),
-      h('span', { class: 'meta' }, joined(POST_KINDS[post.kind], post.published_at && day.format(post.published_at * 1000))),
-    ),
-    kept ? h('a', { class: 'pill on', href: entryLink(kept) }, icon('check', 13), 'Gardé') : keepButton(post),
-  );
-};
-
-const samePerson = (left, right) => left.handle && left.handle.replace(/^@/, '').toLowerCase() === right.handle?.replace(/^@/, '').toLowerCase();
-
-const profilePosts = (profile) => {
-  if (kindOf(profile) !== 'profile') return null;
-  const shown = new Set(profile.posts.map(({ id }) => id));
-  const others = source.state.entries.filter((entry) => entry.platform === 'instagram' && kindOf(entry) === 'reel' && samePerson(entry, profile) && !shown.has(entry.id));
-  return [
-    profile.posts.length > 0 && block(`Derniers posts au ${day.format(profile.captured_at * 1000)}`, h('ul', { class: 'posts' }, profile.posts.map((post) => postTile(profile, post)))),
-    others.length > 0 &&
-      block('Ses autres posts dans ta bibliothèque', h('ul', { class: 'kept' }, others.map((entry) => h('li', {}, h('a', { href: entryLink(entry) }, thumbnail(entry), h('span', {}, entry.title)))))),
-  ];
-};
-
-// Sous un post, le nom du compte mène à son profil s'il est gardé.
-const byline = (entry) => {
-  const profile = kindOf(entry) === 'reel' && entry.platform === 'instagram' && source.state.entries.find((other) => kindOf(other) === 'profile' && samePerson(entry, other));
-  return h('p', { class: 'muted' }, profile ? h('a', { class: 'by', href: entryLink(profile) }, author(entry)) : author(entry), entry.duration_secs && ` · ${length(entry.duration_secs)}`, addedBy(entry) && ` · ${addedBy(entry)}`);
-};
-
-const card = (entry) => {
-  const link = webLink(entry.url);
-  const names = headings(entry);
-  const doing = h('div', { class: 'doing only-pc' }, mainButton(), moreButton());
-  const images = pack(source, entry, doing, () => pending && !isBusy() && render());
-  if (images) doing.append(images);
-  return h(
-    'article',
-    { class: 'card', 'aria-label': 'Fiche', 'data-scroll': `card-${entry.id}`, 'data-entry': entry.id },
-    h(
-      'div',
-      { class: 'lead' },
-      cover(entry),
-      h(
-        'div',
-        {},
-        h('h2', {}, entry.title),
-        byline(entry),
-        themeField(entry),
-        link && h('a', { class: 'pill', href: link, target: '_blank', rel: 'noreferrer' }, icon('external', 13), openLabel(entry)),
-      ),
-    ),
-    doing,
-    entry.summary && block('Résumé', h('p', { class: 'strong' }, entry.summary)),
-    entry.points.length > 0 && block(names.points, h('ul', {}, entry.points.map((point) => h('li', {}, point)))),
-    detailBlock(source, entry, view),
-    entry.visual && block(names.visual, h('p', {}, entry.visual)),
-    profilePosts(entry),
-    entry.tools && block('Outils cités', h('p', {}, entry.tools)),
-    !entry.described && !isAgentNote(entry) && block('Description', missingDescription(source, entry)),
-    transcript(entry),
-    longText(names.caption, entry.caption),
-    longText('Texte', entry.text),
-    versionsBlock(source, entry),
-    screenText(entry),
-    noteField(entry),
-  );
-};
-
-const detail = (id) => {
-  const entry = source.state.entries.find((candidate) => candidate.id === id);
-  const back = (event) => {
-    event.preventDefault();
-    if (history.length > 1) history.back();
-    else location.hash = '#/bibliotheque';
-  };
-  const link = entry && webLink(entry.url);
-  return h(
-    'div',
-    { class: 'detail', 'data-scroll': `card-${id}` },
-    h('a', { class: 'float left', href: '#/bibliotheque', 'aria-label': 'Retour', onclick: back }, icon('back', 18)),
-    entry &&
-      h(
-        'div',
-        { class: 'deck', 'data-entry': entry.id },
-        mainButton(),
-        link && h('button', { class: 'round', type: 'button', 'data-act': 'link', 'aria-label': 'Copier le lien' }, icon('link', 18)),
-        link && h('a', { class: 'round', href: link, target: '_blank', rel: 'noreferrer', 'aria-label': openLabel(entry) }, icon('external', 18)),
-      ),
-    entry ? card(entry) : !source.state.loaded ? empty(LOADING) : empty('Fiche introuvable', "Cette fiche n'est pas encore arrivée ici, ou elle a été retirée."),
-  );
-};
-
 /* Affichage */
 
 const SCREENS = {
@@ -574,7 +372,7 @@ const render = () => {
   pending = false;
   move?.(leaving, shell, {
     ready: () => startTyping(shell.querySelector('#query')),
-    ended: () => pending && !isBusy() && render(),
+    ended: drawPending,
   });
   request?.();
 };
@@ -586,8 +384,11 @@ const showRoute = () => {
   const isGrid = ({ screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);
   const move = wantsMotion() && isGrid(place()) && isGrid({ screen: shown.split('/')[0] }) && document.querySelector('[data-scroll="list"]') ? rearrange() : null;
   render();
-  move?.(() => pending && !isBusy() && render());
+  move?.(drawPending);
 };
+
+// Dessine ce qui est arrivé pendant un geste, une fois ce geste fini.
+const drawPending = () => pending && !isBusy() && render();
 
 // Une mise à jour reçue n'interrompt ni une saisie ni un partage en cours.
 const isBusy = () =>
@@ -865,7 +666,7 @@ const followCaret = () => {
 };
 
 const start = async () => {
-  setDrawing({ render, update, showRoute });
+  setDrawing({ render, update, drawPending, showRoute });
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
   window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
