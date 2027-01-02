@@ -48,8 +48,9 @@ const MIN_FADE: f64 = 1.0;
 /// [`SHARP`], pour la somme de ces images.
 const SHARP_FADE: f64 = 20.0;
 /// Mouvement à partir duquel un écran peut être pris en pleine animation. Il laisse alors sa
-/// place à une image du même écran deux fois plus calme.
-const ANIMATED: f64 = 1.0;
+/// place à une image du même écran bien plus calme.
+const ANIMATED: f64 = 0.5;
+const CALMER: f64 = 0.3;
 /// Bruit de compression d'une image fixe.
 const NOISE: f64 = 0.1;
 /// Au-delà, une image qui se répète est gardée : elle situe la suite de la vidéo.
@@ -186,7 +187,7 @@ fn chosen(pictures: &[Picture], interval: f64, params: FrameExtractionParams) ->
             None => kept.push(position),
             Some(other) => {
                 let moving = unrest(pictures, *other);
-                if moving >= ANIMATED && unrest(pictures, position) * 2.0 <= moving {
+                if moving >= ANIMATED && unrest(pictures, position) <= CALMER * moving {
                     *other = position;
                 }
             }
@@ -423,12 +424,12 @@ mod tests {
         let screen = |pause| {
             let mut images = repeated((9.0, 0), 4);
             images.extend(repeated((pause, 0), 2));
-            images.extend(repeated((3.0, 1), 4));
-            images.extend(repeated((0.5, 1), 5));
+            images.extend(repeated((1.5, 1), 4));
+            images.extend(repeated((0.1, 1), 5));
             kept(&images)
         };
-        assert_eq!(screen(1.0), [13]);
-        assert_eq!(screen(0.9), [4]);
+        assert_eq!(screen(0.5), [13]);
+        assert_eq!(screen(0.4), [4]);
     }
 
     #[test]
