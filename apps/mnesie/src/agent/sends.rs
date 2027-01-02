@@ -12,13 +12,16 @@ use super::publication::REFRESH;
 use super::{
     DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, Policy,
     REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, additions,
-    entries, is_terminal, jobs_dir, now_secs, policy_for, read_json, reconcile_interrupted,
+    derive, entries, is_terminal, jobs_dir, now_secs, policy_for, read_json, reconcile_interrupted,
     repository_dir, validate_id,
 };
 use crate::config::Config;
 
 const CAPTURE_POLICY: &str = "safe-web@1";
 const FILE_CAPTURE_POLICY: &str = "safe-local@1";
+/// Qui écrit la Fiche, et la Policy qui le permet.
+const BY_AI: (&str, &str) = (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME);
+const HERE: (&str, &str) = (LOCAL_DERIVE_PROVIDER, POLICY_NAME);
 const MAX_SENDS: usize = 100;
 
 #[derive(Debug, Serialize)]
@@ -258,9 +261,9 @@ pub(super) fn start_unclaimed(source: &str) -> Result<()> {
 
 fn start_with(source: &str, capture_policy: &str) -> Result<()> {
     let (provider, policy) = if Config::load()?.remote_derive.is_some() {
-        (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME)
+        BY_AI
     } else {
-        (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
+        HERE
     };
     launch(&[source.to_string()], capture_policy, provider, policy)
 }
@@ -284,21 +287,26 @@ pub(super) fn read_again(entry_id: &str) -> Result<u64> {
     Ok(now)
 }
 
-/// Confie un fichier partagé. Son texte reste sur ce PC : il n'est pas envoyé au
-/// modèle distant, car il peut être personnel.
+/// Confie un fichier partagé.
 pub(super) fn start_file(path: &str) -> Result<()> {
     additions::claim_file(path)?;
     start_files(&[path.to_string()])
 }
 
-/// Confie plusieurs fichiers en un lot, qui les prend un par un.
+/// Confie plusieurs fichiers en un lot, qui les prend un par un. Ils peuvent être personnels :
+/// leur texte ne part vers l'IA que si la personne l'a permis.
 pub(super) fn start_files(paths: &[String]) -> Result<()> {
-    launch(
-        paths,
-        FILE_CAPTURE_POLICY,
-        LOCAL_DERIVE_PROVIDER,
-        POLICY_NAME,
-    )
+    let leaves = Config::load()?
+        .remote_derive
+        .is_some_and(|ai| ai.sends_documents);
+    let (provider, policy) = if leaves { BY_AI } else { HERE };
+    launch(paths, FILE_CAPTURE_POLICY, provider, policy)
+}
+
+/// Confie la note d'un Agent, qui l'a déjà titrée et classée : elle reste sur ce PC.
+pub(super) fn start_note(path: &str) -> Result<()> {
+    let (provider, policy) = HERE;
+    launch(&[path.to_string()], FILE_CAPTURE_POLICY, provider, policy)
 }
 
 fn launch(sources: &[String], capture_policy: &str, provider: &str, policy: &str) -> Result<()> {
@@ -370,12 +378,12 @@ fn is_detail(job: &Job) -> bool {
 
 /// Demande la partie détaillée d'une Capture, sauf si elle est déjà en route.
 pub(super) fn detail(capture_id: &str) -> Result<()> {
-    if Config::load()?.remote_derive.is_none() {
-        bail!("Aucun modèle distant n'est configuré.");
-    }
+    let Some(ai) = Config::load()?.remote_derive else {
+        bail!("Aucune IA n'est branchée.");
+    };
     let (_, manifest) = entries::capture(capture_id)?;
-    if manifest.remote_provenance.is_none() {
-        bail!("Un fichier partagé reste sur ce PC : il n'est pas envoyé au modèle.");
+    if !derive::may_leave(&manifest, ai.sends_documents) {
+        bail!("Tes documents restent sur ce PC. Leur envoi se règle dans Paramètres, IA.");
     }
     if jobs()?
         .iter()

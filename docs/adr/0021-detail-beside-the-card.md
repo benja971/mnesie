@@ -22,3 +22,4 @@ souvenir, un second Job écrit la Partie détaillée. Le bouton « Détailler »
   ou « écrit » seulement si toutes ses valeurs se trouvent dans les paroles et la légende, ou dans le
   texte lu. Sinon, l'app n'affiche pas d'origine.
 - **Les fichiers partagés n'ont pas de détail** : ils ne partent jamais vers le Modèle distant.
+  Depuis l'ADR 0033, ils en ont un si la personne permet leur envoi.

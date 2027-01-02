@@ -224,7 +224,7 @@ Du laptop au téléphone :
 | `record` | `record_id`, `updated_at`, `record` | Crée ou remplace une fiche |
 | `thumbnail` | `record_id`, `updated_at`, `mime`, `data`, `covers` | Miniature, en base64. `covers`, présent pour un profil seulement, donne la couverture de ses posts par nom d'artefact |
 | `record_removed` | `record_id`, `updated_at` | Retire une fiche du téléphone |
-| `settings` | `model_host`, `ai`, `updated_at` | La machine du modèle distant réglé sur le PC, et son IA (`service`, `host`, `model`, `is_on_this_pc`), `null` sans modèle. Le téléphone la montre avant d'y envoyer une note. Renvoyé à chaque changement, et au plus une fois par jour sinon |
+| `settings` | `model_host`, `ai`, `updated_at` | La machine du modèle distant réglé sur le PC, et son IA (`service`, `host`, `model`, `is_on_this_pc`, `sends_documents`), `null` sans modèle. Le téléphone la montre avant d'y envoyer une note. Renvoyé à chaque changement, et au plus une fois par jour sinon |
 | `assistants` | `known`, `sessions`, `updated_at` | Les Agents connectés et leurs 30 dernières sessions : dossier, recherches, Entrées lues, modifiées ou ajoutées. Au plus une fois par minute, et rien tant qu'aucun Agent n'est connecté |
 | `library` | `record_ids`, `updated_at` | Clôt un envoi complet : toute autre fiche est à retirer |
 

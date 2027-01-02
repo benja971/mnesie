@@ -189,6 +189,10 @@ atteinte : `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` (Tai
 `fc00::/7` et les adresses de lien local. Hors de ce PC, HTTP laisse lire les contenus et la clé
 à qui écoute ce réseau. Partout ailleurs, `https://` est obligatoire.
 
+Les fichiers de la personne ne partent que si `sends_documents = true`, ou si elle l'a activé dans la
+page IA ([ADR-0033](adr/0033-documents-sent-on-choice.md)). Sinon, leur description échoue avec
+`document_kept_here`.
+
 Avec `ollama`, la partie détaillée d'une Fiche ne se fait qu'à la demande : elle lit jusqu'à
 40 images.
 
@@ -208,7 +212,7 @@ mnesie derive <capture_id> \
   --whole-capture
 ```
 
-La caption, la transcription et au plus 16 images quittent la machine. Au-delà de
+La caption, la transcription, le texte d'un document permis et au plus 16 images quittent la machine. Au-delà de
 quatre images, elles sont groupées en mosaïques 2x2. Un appel refusé ou une sortie
 tronquée échoue le Job sans rien publier. Dans un lot, la Fiche locale est déjà
 publiée et la description est reprise plus tard

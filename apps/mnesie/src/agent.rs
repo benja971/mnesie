@@ -43,6 +43,7 @@ mod admission;
 mod assistants;
 mod autostart;
 mod background;
+mod caller;
 mod derive;
 mod descriptions;
 mod devices;
@@ -1717,7 +1718,10 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             continue;
         };
         // Relue sans avoir changé, une page garde sa description.
-        if job.policy.snapshot.duplicate_mode == publication::REFRESH
+        // Un document partagé de nouveau garde la sienne aussi.
+        let is_document = Path::new(source).is_absolute();
+        if (job.policy.snapshot.duplicate_mode == publication::REFRESH
+            || is_document && provider == REMOTE_DERIVE_PROVIDER)
             && let Some(card) = derive::described_card(&capture_id)?
         {
             item.derive_job_id = Some(card.job_id);

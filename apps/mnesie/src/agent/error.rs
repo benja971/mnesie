@@ -33,6 +33,8 @@ pub enum AgentErrorCode {
     /// Une nouvelle tentative échouerait de la même façon.
     YoutubeRefused,
     YoutubeNotReady,
+    /// Un fichier de la personne, qu'elle garde sur ce PC.
+    DocumentKeptHere,
     AiAddressRefused,
     AiKeyMissing,
     AiKeyRefused,
@@ -94,6 +96,7 @@ impl AgentErrorCode {
             Self::ProfileUnavailable => "instagram_profile_unavailable",
             Self::YoutubeRefused => "youtube_video_refused",
             Self::YoutubeNotReady => "youtube_video_not_ready",
+            Self::DocumentKeptHere => "document_kept_here",
             Self::AiAddressRefused => "ai_address_refused",
             Self::AiKeyMissing => "ai_key_missing",
             Self::AiKeyringLocked => "ai_keyring_locked",

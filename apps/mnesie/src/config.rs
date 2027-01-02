@@ -87,6 +87,10 @@ pub struct RemoteDeriveConfig {
     /// Fichier qui contient seulement la clé d'API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_file: Option<PathBuf>,
+    /// Vrai si les fichiers de la personne partent aussi. Faux par défaut : une IA réglée avant
+    /// ce choix n'en recevait aucun.
+    #[serde(default)]
+    pub sends_documents: bool,
     #[serde(skip)]
     pub key: KeySource,
     /// Ollama a dit que ce modèle tourne chez lui.
@@ -106,6 +110,7 @@ impl RemoteDeriveConfig {
             base_url,
             model,
             api_key_file: None,
+            sends_documents: false,
             key,
             is_hosted: false,
         }

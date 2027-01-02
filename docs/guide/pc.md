@@ -1,7 +1,8 @@
 # L'app sur le PC
 
 `mnesie serve` ouvre l'app sur `http://localhost:8420` : bibliothèque, en liste ou en
-grille, recherche et ajout d'un lien. Elle n'est visible que depuis cet ordinateur.
+grille, recherche et ajout d'un lien. Elle n'est visible que depuis cet ordinateur,
+et de ton compte Linux.
 
 `mnesie-desktop` l'affiche dans sa propre fenêtre, avec son icône et son entrée dans le
 lanceur. L'AppImage le contient et démarre le service avec lui. Avec Nix, les deux
