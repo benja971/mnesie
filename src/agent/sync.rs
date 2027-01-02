@@ -560,9 +560,9 @@ impl Sync {
         let mut handled = false;
         let mut wait = wait;
         loop {
-            // Un appareil qu'on vient de relier n'attend pas la fin du délai.
+            // Un appareil qu'on vient de relier ou une note nettoyée n'attend pas la fin du délai.
             let messages = self.client.pending(self.after, wait, || {
-                Ok(relay::phones_modified()? != self.phones_modified)
+                Ok(relay::phones_modified()? != self.phones_modified || dictations::take_news())
             })?;
             if messages.is_empty() {
                 return Ok(handled);

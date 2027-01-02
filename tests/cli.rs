@@ -7119,6 +7119,22 @@ fn sync_until(env: &TestEnv, phone: &TestPhone, share_id: &str, state: &str) -> 
     }
 }
 
+/// Un `mnesie sync` qui attend déjà un message, pour 25 secondes.
+fn start_idle_sync(env: &TestEnv) -> RunningService {
+    let sync = RunningService(
+        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
+            .arg("sync")
+            .env("PATH", &env.bin_dir)
+            .env("XDG_CONFIG_HOME", &env.xdg_config)
+            .env("XDG_CACHE_HOME", &env.xdg_cache)
+            .env("XDG_DATA_HOME", &env.xdg_data)
+            .spawn()
+            .expect("démarrage de sync"),
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    sync
+}
+
 /// Le dernier état reçu. Une fiche peut le suivre, si sa note est lue après.
 fn last_status(messages: &[Value]) -> &Value {
     of_type(messages, "share_status")
@@ -7217,18 +7233,7 @@ fn a_device_paired_while_sync_waits_is_served_at_once() {
         &json!({"v": 1, "type": "share", "text": "https://www.instagram.com/p/post-1/", "shared_at": "2026-12-28T05:00:00Z"}),
     );
     sync_until(&env, &first, "envoi-1", "done");
-    let _sync = RunningService(
-        std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
-            .arg("sync")
-            .env("PATH", &env.bin_dir)
-            .env("XDG_CONFIG_HOME", &env.xdg_config)
-            .env("XDG_CACHE_HOME", &env.xdg_cache)
-            .env("XDG_DATA_HOME", &env.xdg_data)
-            .spawn()
-            .expect("démarrage de sync"),
-    );
-    // Le temps qu'il attende un message, pour 25 secondes.
-    std::thread::sleep(Duration::from_secs(3));
+    let _sync = start_idle_sync(&env);
 
     let second = TestPhone::pair_as(&env, "tablette");
     let paired = Instant::now();
@@ -8251,6 +8256,33 @@ fn a_dictated_note_is_tidied_and_its_original_can_come_back() {
         let record = record_after_sync(&env, &phone);
         assert_eq!(record["note"], note);
         assert_eq!(record["dictation"], dictation);
+    }
+}
+
+#[test]
+fn a_tidied_note_reaches_the_phone_without_waiting_for_the_relay() {
+    let (env, _relay, phone) = described_sync_env("sync-dictation-news", "0");
+    tidy_notes_into(&env, "Quatre colonnes");
+    share_reel(&env, &phone, "envoi-1");
+    sync_until(&env, &phone, "envoi-1", "done");
+    let _sync = start_idle_sync(&env);
+    phone.receive();
+
+    phone.send(
+        &env,
+        "dictee",
+        &json!({"v": 1, "type": "annotate", "share_id": "envoi-1", "note": "euh quatre colonnes", "dictated": true}),
+    );
+    let sent = Instant::now();
+    while of_type(&phone.receive(), "record")
+        .last()
+        .is_none_or(|message| message["record"]["note"] != "Quatre colonnes")
+    {
+        assert!(
+            sent.elapsed() < Duration::from_secs(12),
+            "la note nettoyée attend encore"
+        );
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
