@@ -302,16 +302,6 @@ try {
   const field = page.getByRole('textbox');
   let written = 'Montrer des produits comme celui-ci. '.repeat(30).trim();
   await field.fill(written);
-  // [DEBUG-k7]
-  await page.evaluate(() => {
-    window.seen = [];
-    const log = (what) => window.seen.push(`${new Date().toISOString().slice(17, 23)} ${what} ${document.visibilityState} ${document.querySelector('.sheet textarea')?.value.length}`);
-    for (const name of ['visibilitychange', 'freeze', 'resume']) document.addEventListener(name, () => log(name), true);
-    for (const name of ['pagehide', 'hashchange', 'blur', 'focus', 'mnesie-share']) window.addEventListener(name, () => log(name), true);
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (...args) { log(`put ${this.name}`); return put.apply(this, args); };
-  });
-  const seen = async (when) => console.log('[DEBUG-k7]', when, new Date().toISOString().slice(17, 23), await Promise.race([page.evaluate(() => JSON.stringify(window.seen.splice(0))), pause(5_000).then(() => 'page muette')]));
   const isKeyboardOpen = () => /mInputShown=true/.test(shell('dumpsys input_method'));
   // Les captures d'écran ne disent pas pourquoi le curseur est caché : ces mesures, si.
   const measures = () =>
@@ -353,7 +343,6 @@ try {
     written += 'x';
     await until(`la frappe arrive, ${name}`, async () => (await field.inputValue()) === written);
     await screenshot(`14-note-longue-${name}`);
-    await seen(name);
     console.log(`  ${name} : ${await measures()}`);
     assert.ok(await isCaretVisible(field), `le curseur est visible, ${name} : ${await measures()}`);
     assert.deepEqual(await outOfReach(page), [], name);
@@ -363,19 +352,12 @@ try {
   assert.equal(await field.inputValue(), written, 'la rotation garde la note');
 
   step('la note en cours part en entier quand on quitte l’app sans « Terminé »');
-  await seen('avant HOME');
+  // Branché sur la page, Playwright la fait passer pour visible même app quittée.
+  await device.close();
+  device = undefined;
   shell('input keyevent HOME');
-  for (const wait of [500, 2_000, 5_000]) {
-    await pause(wait);
-    await seen(`après HOME, devant : ${isInFront()}, file : ${shell(`run-as ${APP} ls files/outbox`).trim()}`);
-  }
-  // Changer la taille de l'écran cache un instant l'app, qui envoie alors la note déjà écrite.
-  let unfinished;
-  do {
-    unfinished = await deliveredByAndroid();
-    console.log(`  note de ${unfinished.note?.length} caractères sur ${written.length}`);
-    assert.deepEqual([unfinished.type, unfinished.share_id], ['annotate', second.id]);
-  } while (unfinished.note !== written);
+  const unfinished = await deliveredByAndroid();
+  assert.deepEqual([unfinished.type, unfinished.share_id, unfinished.note], ['annotate', second.id, written]);
 
   step('la fiche arrive app fermée, téléphone en veille profonde');
   const received = (what) => until(what, () => relay.waiting('tablette') === 0);

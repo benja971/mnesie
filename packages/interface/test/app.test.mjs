@@ -1872,7 +1872,18 @@ test('la feuille de partage : tout reste atteignable clavier ouvert, et la note 
       await shot(page, `partage-${width}x${height}`);
       assert.deepEqual(await outOfReach(page), [], name);
     }
-    assert.equal(await field.inputValue(), long + ' suite'.repeat(Object.keys(sizes).length), 'la rotation garde la note tapée');
+    await page.keyboard.type(' fin');
+    const written = `${long}${' suite'.repeat(Object.keys(sizes).length)} fin`;
+    assert.equal(await field.inputValue(), written, 'la rotation garde la note tapée');
+
+    // La note part en une fois, quand on quitte l'app, et pas à chaque touche.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal((await relay.next()).type, 'share');
+    const annotation = await relay.next();
+    assert.deepEqual([annotation.type, annotation.share_id, annotation.note], ['annotate', 'longue-note', written]);
     assert.deepEqual(page.problems, []);
   } finally {
     await context.close();

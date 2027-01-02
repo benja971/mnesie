@@ -1907,8 +1907,8 @@ const render = () => {
 };
 
 const showRoute = () => {
-  keepShare();
   if (place().key === shown && !['noter', 'envois'].includes(route().name) && !(route().name === 'recherche' && !compact.matches)) return;
+  keepShare();
   // Une fiche qui s'ouvre ou se ferme à côté de la grille en change les colonnes.
   const isGrid = ({ screen }) => !compact.matches && ui.view === 'grid' && ['bibliotheque', 'reel'].includes(screen);
   const move = wantsMotion() && isGrid(place()) && isGrid({ screen: shown.split('/')[0] }) && document.querySelector('[data-scroll="list"]') ? rearrange() : null;
