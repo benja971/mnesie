@@ -12,9 +12,9 @@ use fs2::FileExt;
 use serde::Serialize;
 
 use super::{
-    DescriptionState, Job, JobOperation, Manifest, REMOTE_DERIVE_PROVIDER, captures_dir,
-    is_not_found, is_terminal, jobs_dir, now_secs, read_json, repository_dir, sends,
-    transcriptions,
+    AgentErrorCode, DescriptionState, Job, JobOperation, Manifest, REMOTE_DERIVE_PROVIDER,
+    captures_dir, derive, is_not_found, is_terminal, jobs_dir, now_secs, read_json, repository_dir,
+    sends, transcriptions,
 };
 use crate::config::Config;
 
@@ -57,9 +57,9 @@ impl Descriptions {
         }
         self.seen = Some(modified);
         self.next_at = None;
-        if Config::load()?.remote_derive.is_none() {
+        let Some(ai) = Config::load()?.remote_derive else {
             return Ok(());
-        }
+        };
         // `sync` et `serve` tournent souvent ensemble : un seul relance à la fois.
         let lock = File::create(repository_dir()?.join("descriptions.lock"))
             .context("opening the descriptions lock")?;
@@ -83,7 +83,7 @@ impl Descriptions {
                 self.next_at = Some(attempt.due_at);
                 break;
             }
-            match describe_again(&attempt) {
+            match describe_again(&attempt, ai.sends_documents) {
                 Ok(true) => {
                     self.next_at = Some(now.saturating_add(RECHECK_SECS));
                     break;
@@ -123,21 +123,29 @@ pub(super) struct Progress {
 impl Progress {
     pub(super) fn load() -> Result<Self> {
         // Une configuration illisible ne dit pas qu'il n'y a pas de modèle.
-        let has_model = Config::load()
+        let (has_model, sends_documents) = Config::load()
             .inspect_err(|error| eprintln!("modèle distant inconnu : {error:#}"))
-            .map_or(true, |config| config.remote_derive.is_some());
+            .map_or((true, true), |config| {
+                let ai = config.remote_derive;
+                (ai.is_some(), ai.is_some_and(|ai| ai.sends_documents))
+            });
         let jobs = if has_model {
             sends::jobs_as_written()?
         } else {
             Vec::new()
         };
         // Dans le doute, la reprise est encore prévue.
-        let is_resumed = |capture_id: &str| is_remote_source(capture_id).unwrap_or(true);
-        Ok(Self::of(has_model, &jobs, is_resumed))
+        let may_leave = |capture_id: &str| {
+            may_leave(capture_id, sends_documents)
+                .inspect_err(|error| eprintln!("Capture {capture_id} illisible : {error:#}"))
+                .unwrap_or(true)
+        };
+        Ok(Self::of(has_model, &jobs, may_leave))
     }
 
-    /// `jobs` va du plus récent au plus ancien. `is_resumed` dit si une Capture repart seule.
-    fn of(has_model: bool, jobs: &[Job], is_resumed: impl Fn(&str) -> bool) -> Self {
+    /// `jobs` va du plus récent au plus ancien. `may_leave` dit si une Capture peut partir vers
+    /// l'IA.
+    fn of(has_model: bool, jobs: &[Job], may_leave: impl Fn(&str) -> bool) -> Self {
         let mut reasons = HashMap::new();
         for (capture_id, reason) in jobs.iter().flat_map(asked) {
             let known = reasons.entry(capture_id.to_string()).or_insert(reason);
@@ -147,10 +155,11 @@ impl Progress {
             }
         }
         for attempt in attempts(jobs) {
-            if is_resumed(attempt.capture_id) {
-                reasons.insert(attempt.capture_id.to_string(), Undescribed::Waiting);
-            }
+            reasons.insert(attempt.capture_id.to_string(), Undescribed::Waiting);
         }
+        // Un document que la personne garde désormais ici n'attend plus rien.
+        reasons
+            .retain(|capture_id, reason| *reason == Undescribed::NotAsked || may_leave(capture_id));
         let transcribed = reasons
             .keys()
             .filter_map(|capture_id| {
@@ -190,7 +199,12 @@ fn asked(job: &Job) -> Vec<(&str, Undescribed)> {
         _ => Undescribed::NotAsked,
     };
     if is_description(job) {
-        return vec![(&job.source, state(job.state != "succeeded"))];
+        let reason = if was_kept_here(job) {
+            Undescribed::NotAsked
+        } else {
+            state(job.state != "succeeded")
+        };
+        return vec![(&job.source, reason)];
     }
     job.batch_items
         .iter()
@@ -205,6 +219,13 @@ struct Attempt<'a> {
     capture_id: &'a str,
     retry_of: Option<&'a str>,
     due_at: u64,
+}
+
+/// La personne gardait ses documents ici : les envoyer plus tard demande un nouveau partage.
+fn was_kept_here(job: &Job) -> bool {
+    job.error
+        .as_ref()
+        .is_some_and(|error| error.code == AgentErrorCode::DocumentKeptHere.as_str())
 }
 
 fn is_description(job: &Job) -> bool {
@@ -257,8 +278,8 @@ fn attempts(jobs: &[Job]) -> Vec<Attempt<'_>> {
 }
 
 /// `false` si cette Capture ne doit pas repartir seule vers le modèle distant.
-fn describe_again(attempt: &Attempt<'_>) -> Result<bool> {
-    if !is_remote_source(attempt.capture_id)? {
+fn describe_again(attempt: &Attempt<'_>, sends_documents: bool) -> Result<bool> {
+    if !may_leave(attempt.capture_id, sends_documents)? {
         return Ok(false);
     }
     sends::describe_again(attempt.capture_id, REMOTE_DERIVE_PROVIDER, attempt.retry_of)?;
@@ -274,7 +295,7 @@ fn schedule<'a>(jobs: &'a [Job], capture_id: &str, since: u64) -> Option<(Option
         .collect::<Vec<_>>();
     if attempts
         .iter()
-        .any(|job| matches!(job.state.as_str(), "succeeded" | "cancelled"))
+        .any(|job| matches!(job.state.as_str(), "succeeded" | "cancelled") || was_kept_here(job))
     {
         return None;
     }
@@ -286,12 +307,11 @@ fn schedule<'a>(jobs: &'a [Job], capture_id: &str, since: u64) -> Option<(Option
     Some((Some(&last.id), last.updated_at.saturating_add(*delay)))
 }
 
-/// Un fichier peut être personnel : seule une Source venue du web repart seule vers le
-/// modèle distant. Une Capture effacée n'est plus à décrire.
-fn is_remote_source(capture_id: &str) -> Result<bool> {
+/// Une Capture effacée n'est plus à décrire.
+fn may_leave(capture_id: &str, sends_documents: bool) -> Result<bool> {
     let path = captures_dir()?.join(capture_id).join("manifest.json");
     match read_json::<Manifest>(&path) {
-        Ok(manifest) => Ok(manifest.remote_provenance.is_some()),
+        Ok(manifest) => Ok(derive::may_leave(&manifest, sends_documents)),
         Err(error) if is_not_found(&error) => Ok(false),
         Err(error) => Err(error),
     }
@@ -369,11 +389,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_never_leaves_alone_has_failed() {
+    fn a_document_that_stays_here_waits_for_nothing() {
         let jobs = [description("failed", 1), batch("partial", "failed", 0)];
         let progress = Progress::of(true, &jobs, |_| false);
 
-        assert_eq!(progress.why(std::iter::once(CAPTURE)), Undescribed::Failed);
+        assert_eq!(
+            progress.why(std::iter::once(CAPTURE)),
+            Undescribed::NotAsked
+        );
     }
 
     #[test]

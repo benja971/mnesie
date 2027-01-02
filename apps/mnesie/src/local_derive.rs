@@ -331,6 +331,11 @@ pub fn is_page_text(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id == "extraction-markdown")
 }
 
+/// Texte d'un fichier de la personne, ou d'un PDF.
+pub fn is_document_text(input: &Input) -> bool {
+    artifact_id(input).is_some_and(|id| matches!(id, "proof-source" | "extraction-pdf-text"))
+}
+
 /// Paroles dont la transcription a douté.
 pub fn is_uncertain(input: &Input) -> bool {
     artifact_id(input).is_some_and(|id| id.ends_with("-uncertain-transcription"))

@@ -21,7 +21,9 @@ Un abonnement ChatGPT ou Claude ne donne pas de clé.
 
 - Les posts, les vidéos et les pages : légende, paroles, texte et images.
 - Tes notes dictées, si tu as activé leur nettoyage.
-- Les PDF et les documents restent sur ton PC.
+- Les PDF et les documents, si tu laisses ce réglage activé : leur texte, jamais le fichier. Tu peux
+  le couper à tout moment, et ceux que tu gardes déjà ne partent pas. Avec une IA réglée avant ce
+  choix, ils restent sur ton PC tant que tu ne l'actives pas.
 
 ## Ta clé
 

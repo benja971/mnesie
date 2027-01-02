@@ -264,6 +264,8 @@ pub fn render_texts(prompt: &mut String, texts: &[&Input]) -> Result<()> {
             "Légende"
         } else if local_derive::is_page_text(input) {
             "Texte de la page web"
+        } else if local_derive::is_document_text(input) {
+            "Texte du document"
         } else if local_derive::is_uncertain(input) {
             "Paroles mal lues par endroits : n'en tire aucun fait que le reste ne confirme pas"
         } else {
