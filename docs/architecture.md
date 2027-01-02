@@ -100,6 +100,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Ce qu'une capture a le droit de faire | `src/agent/policy.rs` |
 | La recherche dans les textes bruts | `src/agent/text_search.rs` |
 | Ce qui se cherche dans une Fiche | `src/agent/knowledge_index.rs`, `src/agent/words.rs` |
+| La liste des Captures et la lecture d'un artefact | `src/agent/captures.rs` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
