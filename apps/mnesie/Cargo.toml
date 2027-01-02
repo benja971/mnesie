@@ -16,7 +16,8 @@ dirs = "7.0.0"
 fs2 = "0.4.3"
 getrandom = "0.4"
 jiff = "1.1.1"
-nix = { version = "0.31.3", features = ["process", "signal"] }
+mnesie-app-version = { version = "0.1.0", path = "../../packages/app-version" }
+nix = { version = "0.31.3", features = ["process", "signal", "user"] }
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"

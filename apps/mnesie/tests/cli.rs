@@ -8257,6 +8257,22 @@ impl RunningServe {
     }
 }
 
+/// Le relais a le même test : les deux donnent la même empreinte.
+#[test]
+fn the_app_has_the_version_of_its_files() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/interface");
+    let source = fs::read_to_string(app.join("sw.js")).expect("service worker");
+    let expected = mnesie_app_version::stamp(&source, |name| Ok(fs::read(app.join(name))?))
+        .expect("empreinte");
+    let env = TestEnv::new("app-version");
+    let serve = RunningServe::start(&env);
+    let served = std::process::Command::new("curl")
+        .args(["-sSf", &format!("{}/sw.js", serve.url)])
+        .output()
+        .expect("curl");
+    assert_eq!(String::from_utf8_lossy(&served.stdout), expected);
+}
+
 #[test]
 fn files_dropped_on_the_window_are_added_known_or_refused() {
     let env = TestEnv::new("dropped-files");
@@ -10112,8 +10128,13 @@ fn an_edit_keeps_the_version_before() {
     );
 }
 
-/// Un client MCP qui répond aux questions du serveur par `action`, ou n'en montre aucune.
-fn delete_with(env: &TestEnv, capture_id: &str, action: Option<&str>) -> Value {
+/// Un client MCP qui répond à `question` par `action`, ou n'en montre aucune.
+fn answering(
+    env: &TestEnv,
+    (tool, arguments): (&str, &Value),
+    question: &str,
+    action: Option<&str>,
+) -> Value {
     use std::io::{BufRead, BufReader, Write};
     let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_mnesie"))
         .arg("mcp")
@@ -10143,16 +10164,13 @@ fn delete_with(env: &TestEnv, capture_id: &str, action: Option<&str>) -> Value {
     send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     send(
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "delete_record", "arguments": {"capture_id": capture_id},
+            "name": tool, "arguments": arguments,
         }}),
     );
     let mut answer = read();
     if let Some(action) = action {
         assert_eq!(answer["method"], "elicitation/create", "{answer}");
-        assert_eq!(
-            answer["params"]["message"],
-            "Supprimer « Brouillon » de Mnésie ?"
-        );
+        assert_eq!(answer["params"]["message"], question);
         send(
             json!({"jsonrpc": "2.0", "id": answer["id"], "result": {"action": action, "content": {}}}),
         );
@@ -10161,6 +10179,75 @@ fn delete_with(env: &TestEnv, capture_id: &str, action: Option<&str>) -> Value {
     drop(input);
     server.wait().expect("fin du serveur");
     answer["result"].clone()
+}
+
+fn delete_with(env: &TestEnv, capture_id: &str, action: Option<&str>) -> Value {
+    answering(
+        env,
+        ("delete_record", &json!({"capture_id": capture_id})),
+        "Supprimer « Brouillon » de Mnésie ?",
+        action,
+    )
+}
+
+#[test]
+fn a_page_is_visited_for_an_assistant_only_once_the_user_confirms() {
+    let library = AgentLibrary::new("mcp-link-consent");
+    let sends = || library.serve.request("/api/sends", &[])["sends"].clone();
+    let save = |url: &str, action| {
+        let question = format!("Enregistrer cette page dans Mnésie ? Ton PC va ouvrir :\n{url}");
+        answering(
+            &library.env,
+            ("save_link", &json!({"url": url})),
+            &question,
+            action,
+        )
+    };
+    for url in [
+        "https://example.com/?page=1",
+        // Ces deux plateformes y renvoient vers une autre adresse.
+        "https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fexample.com",
+        "https://l.instagram.com/l.php?u=https%3A%2F%2Fexample.com",
+    ] {
+        for (action, reason) in [
+            (None, "confirmation_unavailable"),
+            (Some("decline"), "not_confirmed"),
+            (Some("cancel"), "not_confirmed"),
+        ] {
+            let refused = save(url, action);
+            assert!(error_text(&refused).contains(reason), "{refused}");
+            assert_eq!(sends(), json!([]));
+        }
+    }
+
+    let saved = save("https://example.com/?page=1", Some("accept"));
+    assert_eq!(
+        saved["structuredContent"]["state"], "in_progress",
+        "{saved}"
+    );
+    assert_eq!(sends().as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn an_assistant_saves_a_post_without_a_question() {
+    for (label, url) in [
+        ("instagram", "https://www.instagram.com/p/post-1/"),
+        ("youtube", "https://youtu.be/7gT8VyDOW-I"),
+        ("linkedin", "https://www.linkedin.com/posts/post-1/"),
+        ("profile", "https://instagram.com/kopp?igsh=1"),
+        ("article", "https://www.linkedin.com/pulse/article-1/"),
+        (
+            "feed",
+            "https://www.linkedin.com/feed/update/urn:li:activity:1/",
+        ),
+    ] {
+        let library = AgentLibrary::new(&format!("mcp-post-{label}"));
+        let saved = library.call("save_link", json!({"url": url}));
+        assert_eq!(
+            saved["structuredContent"]["state"], "in_progress",
+            "{saved}"
+        );
+    }
 }
 
 #[test]
@@ -10192,39 +10279,74 @@ fn a_record_is_deleted_only_once_the_user_confirms() {
     assert!(error_text(&again).contains("removed_by_user"));
 }
 
-/// Claude Code parle cette révision : le serveur y pose sa question dans sa réponse, et le
-/// client rappelle l'outil avec celle de la personne.
+/// Un appel de Claude Code : le serveur pose sa question dans sa réponse, et le client
+/// rappelle l'outil avec celle de la personne.
+fn call_stateless(env: &TestEnv, tool: &str, arguments: &Value, answers: Value) -> Value {
+    let mut params = json!({
+        "name": tool, "arguments": arguments,
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}},
+        },
+    });
+    if !answers.is_null() {
+        params["inputResponses"] = answers;
+    }
+    let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+    let output = env
+        .command()
+        .arg("mcp")
+        .write_stdin(format!("{message}\n"))
+        .timeout(Duration::from_secs(20))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let response: Value = serde_json::from_slice(&output).expect("réponse JSON");
+    response["result"].clone()
+}
+
+#[test]
+fn a_stateless_client_confirms_one_page_at_a_time() {
+    let library = AgentLibrary::new("mcp-link-stateless");
+    let call = |url: &str, answers| {
+        call_stateless(&library.env, "save_link", &json!({"url": url}), answers)
+    };
+    let (page, other) = ("https://example.com/a", "https://example.com/b");
+
+    let asked = call(page, Value::Null);
+    assert_eq!(asked["resultType"], "input_required", "{asked}");
+    let questions = asked["inputRequests"].as_object().expect("question");
+    let (key, question) = questions.iter().next().expect("question");
+    let shown = question["params"]["message"].as_str().expect("texte");
+    assert!(shown.ends_with(page), "{shown}");
+
+    let accepted = json!({ key: {"action": "accept", "content": {}} });
+    let mistaken = call(other, accepted.clone());
+    assert_eq!(mistaken["resultType"], "input_required", "{mistaken}");
+    let declined = call(page, json!({ key: {"action": "decline"} }));
+    assert!(error_text(&declined).contains("not_confirmed"));
+    let sends = || library.serve.request("/api/sends", &[])["sends"].clone();
+    assert_eq!(sends(), json!([]));
+
+    let saved = call(page, accepted);
+    assert_eq!(
+        saved["structuredContent"]["state"], "in_progress",
+        "{saved}"
+    );
+    assert_eq!(sends().as_array().map(Vec::len), Some(1));
+}
+
 #[test]
 fn a_stateless_client_confirms_a_deletion_in_a_second_call() {
     let library = AgentLibrary::new("mcp-delete-stateless");
     let kept = library.note("À garder", "Une note utile.");
     let capture_id = library.note("Brouillon", "Une piste sans suite.");
-    let call = |answers: Value| -> Value {
-        let mut params = json!({
-            "name": "delete_record", "arguments": {"capture_id": capture_id},
-            "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
-                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}},
-            },
-        });
-        if !answers.is_null() {
-            params["inputResponses"] = answers;
-        }
-        let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
-        let output = library
-            .env
-            .command()
-            .arg("mcp")
-            .write_stdin(format!("{message}\n"))
-            .timeout(Duration::from_secs(20))
-            .assert()
-            .success()
-            .get_output()
-            .stdout
-            .clone();
-        let response: Value = serde_json::from_slice(&output).expect("réponse JSON");
-        response["result"].clone()
+    let call = |answers| {
+        let arguments = json!({"capture_id": capture_id});
+        call_stateless(&library.env, "delete_record", &arguments, answers)
     };
     let accepted = json!({"action": "accept", "content": {}});
 

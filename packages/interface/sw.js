@@ -1,8 +1,8 @@
 // Service worker du téléphone : ouvre l'app sans réseau et reçoit les partages.
 import { flush, share } from './phone.js';
 
-// Empreinte des fichiers de l'app, tenue par `node packages/interface/version.mjs`.
-const VERSION = 'fd9c9d1dca272262';
+// Le serveur y met l'empreinte des fichiers : voir `packages/app-version`.
+const VERSION = 'dev';
 const FILES = [
   '/',
   '/app.css',

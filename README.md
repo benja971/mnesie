@@ -99,6 +99,7 @@ apps/
   site/        le site vitrine
 packages/
   interface/   les écrans, communs au PC, à Android et au web
+  app-version/ l'empreinte qui leur fait prendre une nouvelle version
 ```
 
 [L'architecture](docs/architecture.md) dit où trouver quoi dans le code.

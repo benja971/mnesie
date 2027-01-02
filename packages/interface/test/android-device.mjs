@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { REELS, drawScreens } from './demo.mjs';
 import { startRelay } from './relay.mjs';
+import { isCaretVisible, outOfReach } from './sheet.mjs';
 
 const { _android, chromium } = createRequire(import.meta.url)('playwright');
 const [apk, screenshots] = process.argv.slice(2);
@@ -295,6 +296,68 @@ try {
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
   const second = await relay.next();
   assert.equal(second.text, `${LINK}deux`);
+
+  step('une longue note défile, clavier ouvert, sur tous les écrans');
+  page = await openPage();
+  const field = page.getByRole('textbox');
+  let written = 'Montrer des produits comme celui-ci. '.repeat(30).trim();
+  await field.fill(written);
+  const isKeyboardOpen = () => /mInputShown=true/.test(shell('dumpsys input_method'));
+  // Les captures d'écran ne disent pas pourquoi le curseur est caché : ces mesures, si.
+  const measures = () =>
+    field.evaluate((node) => {
+      const edges = ({ top, bottom }) => [top, bottom].map(Math.round);
+      const { style } = document.documentElement;
+      return JSON.stringify({
+        page: [innerWidth, innerHeight],
+        bars: ['--top', '--bottom', '--keyboard'].map((name) => style.getPropertyValue(name)),
+        sheet: edges(node.closest('.sheet').getBoundingClientRect()),
+        note: edges(node.getBoundingClientRect()),
+        text: [node.scrollTop, node.clientHeight, node.scrollHeight].map(Math.round),
+      });
+    });
+  const layouts = {
+    portrait: [],
+    'grand-texte': ['settings put system font_scale 1.5'],
+    'petit-ecran': ['wm size 720x1280', 'wm density 320'],
+    paysage: ['wm size reset', 'wm density reset', 'settings put system font_scale 1.0', 'settings put system accelerometer_rotation 0', 'settings put system user_rotation 1'],
+  };
+  for (const [name, commands] of Object.entries(layouts)) {
+    commands.forEach(shell);
+    await pause(2_000);
+    if (!isKeyboardOpen()) {
+      // Toucher la fin de la dernière ligne y met le curseur : le clavier ne doit pas le recouvrir.
+      const point = await field.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+        node.scrollIntoView({ block: 'nearest' });
+        const { right, bottom } = node.getBoundingClientRect();
+        return [right - 24, bottom - 22].map((value) => Math.round(value * devicePixelRatio)).join(' ');
+      });
+      shell(`input tap ${point}`);
+      await until(`le clavier est ouvert, ${name}`, isKeyboardOpen);
+      await pause(1_000);
+      assert.ok(await isCaretVisible(field), `le curseur reste visible quand le clavier s'ouvre, ${name} : ${await measures()}`);
+    }
+    shell('input keyevent KEYCODE_MOVE_END');
+    shell('input text x');
+    written += 'x';
+    await until(`la frappe arrive, ${name}`, async () => (await field.inputValue()) === written);
+    await screenshot(`14-note-longue-${name}`);
+    console.log(`  ${name} : ${await measures()}`);
+    assert.ok(await isCaretVisible(field), `le curseur est visible, ${name} : ${await measures()}`);
+    assert.deepEqual(await outOfReach(page), [], name);
+  }
+  shell('settings put system user_rotation 0');
+  await pause(2_000);
+  assert.equal(await field.inputValue(), written, 'la rotation garde la note');
+
+  step('la note en cours part en entier quand on quitte l’app sans « Terminé »');
+  // Branché sur la page, Playwright la fait passer pour visible même app quittée.
+  await device.close();
+  device = undefined;
+  shell('input keyevent HOME');
+  const unfinished = await deliveredByAndroid();
+  assert.deepEqual([unfinished.type, unfinished.share_id, unfinished.note], ['annotate', second.id, written]);
 
   step('la fiche arrive app fermée, téléphone en veille profonde');
   const received = (what) => until(what, () => relay.waiting('tablette') === 0);

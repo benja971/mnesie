@@ -18,6 +18,7 @@ docs/        la documentation
 | `apps/relay/` | `mnesie-relay`, qui transmet les messages chiffrés | Rust, SQLite |
 | `apps/site/` | Le site vitrine. Il reprend la police et la recherche de l'interface | Astro |
 | `packages/interface/` | Les écrans, les mêmes sur le PC, Android et le web | JavaScript, CSS, sans build |
+| `packages/app-version/` | L'empreinte des écrans, posée dans `sw.js` par le PC et le relais pour que les navigateurs prennent la nouvelle version | Rust |
 | `packaging/` | L'AppImage | Nix |
 
 `cargo`, lancé à la racine, compile `mnesie`. `mnesie-desktop` et `mnesie-relay` sont des crates
@@ -96,6 +97,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
+| Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
 | Le choix du Relais | `src/agent/account.rs`, `src/relay.rs`, `packages/interface/relay-page.js` |
 | Le nom et les dates des Appareils reliés | `src/agent/devices.rs`, `src/relay.rs` |
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js` |

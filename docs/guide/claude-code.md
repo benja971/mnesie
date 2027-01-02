@@ -14,7 +14,7 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | `read_text` | Caption, transcription ou texte à l'écran en entier |
 | `view_images` | Photos du post ou images de la vidéo, quatre à la fois, avec leur instant et leur fichier |
 | `save_note` | Enregistre une note que Claude a écrite. Elle reste sur tes appareils |
-| `save_link` | Enregistre un lien, comme si tu l'avais partagé |
+| `save_link` | Enregistre un lien, comme si tu l'avais partagé. Pour une page web, tu confirmes d'abord l'adresse |
 | `edit_record` | Change le titre, le thème, ta note, ou le texte d'une note de Claude. La version d'avant est gardée |
 | `delete_record` | Retire une fiche, après ta confirmation dans le terminal. L'original reste sur le PC |
 
@@ -26,7 +26,8 @@ Claude enregistre aussi de lui-même : une méthode qui a marché, un piège et 
 réglé une question. Pas les décisions ni les choses à faire : c'est une mémoire, pas un suivi. Ces
 fiches sont signées « Note de Claude Code » ou « ajouté par Claude Code ». Sur le PC, le menu d'une
 fiche permet de la supprimer, puis d'annuler. Pour que Claude Code ne demande pas ton accord à chaque
-ajout, autorise ces deux outils dans `~/.claude/settings.json` :
+note et à chaque post, autorise ces deux outils dans `~/.claude/settings.json`. Une page web attend
+toujours ta confirmation, parce que ton PC va l'ouvrir.
 
 ```json
 { "permissions": { "allow": ["mcp__mnesie__save_note", "mcp__mnesie__save_link"] } }

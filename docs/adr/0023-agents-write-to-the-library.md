@@ -11,6 +11,8 @@ qui resservira. Le serveur MCP n'est donc plus en lecture seule. Il gagne quatre
 - **Ajouter, sans demander** : les instructions du serveur disent à l'Agent d'enregistrer de lui-même
   une méthode, un piège ou une page qui a réglé une question, puis de le dire en une ligne. S'il
   doute, il propose. Mnésie garde des informations : ni décisions, ni choses à faire.
+- **Sauf une page web** : ce PC va l'ouvrir, donc l'utilisateur voit son adresse et confirme, dans le
+  code. Un post d'Instagram, de YouTube ou de LinkedIn passe sans question.
 - **Un Ajout est signé** : `added_by` porte le nom que le client MCP donne de lui-même. L'app l'affiche,
   et un autre Agent sait que ce texte vient d'un modèle. Quand l'utilisateur enregistre lui-même la
   même Source, la signature disparaît.
@@ -40,7 +42,7 @@ consigne au modèle, pas une garantie. La signature permet de retrouver et de re
 
 Claude Code peut demander son propre accord avant chaque outil. Pour qu'il enregistre seul,
 l'utilisateur autorise `save_note` et `save_link`. Un hook `Elicitation` qui répond à sa place lève
-aussi la confirmation d'une suppression.
+aussi la confirmation d'une page et d'une suppression.
 
 Le serveur sait poser sa question dans les deux versions du protocole. Depuis 2026-07-28, il ne peut
 plus appeler le client : il rend la question comme résultat, et le client rappelle l'outil avec la
