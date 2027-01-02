@@ -11,10 +11,40 @@ const SCREEN_BOOST = 0.5;
 const DETAIL_BOOST = 0.5;
 const K1 = 1.2;
 const B = 0.75;
+// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens. Un mot
+// qui a aussi un sujet n'y est pas : « son », « font », « sans », « about », « été ».
+// `KNOWLEDGE_STOP_WORDS` de `src/agent.rs` garde la même liste.
 const STOP_WORDS = new Set(
-  ('a an and au aux avec ce ces cette d dans de des du en est et for in is l la le les ma mes mon my of ' +
-    'on or ou par pour qu que qui s sur the to un une with').split(' '),
+  [
+    // Articles, pronoms et déterminants.
+    'a an au aux ca ce ceci cela celle celles celui ces cet cette ceux ci des dont du elle elles he',
+    'his i il ils it its je la laquelle le lequel les lesquelles lesquels leur leurs lui ma me mes',
+    'moi mon my nos notre nous on our quel quelle quelles quelqu quelque quelquechose quelques quels',
+    'qui quoi sa se ses she soi ta te tes that the their them these they this those toi ton tu un une',
+    'vos votre vous we what which who y you your',
+    // Lettres élidées, et contractions anglaises.
+    'c d j jusqu l ll lorsqu m n puisqu qu re s t ve',
+    // Liaisons.
+    'ainsi alors and as at aussi avec because by chez comme comment dans de depuis donc en et for',
+    'from how if in into is lorsque mais ni of or ou par parce pour pourquoi puis puisque quand que',
+    'si so sur than then to vers when where why with',
+    // Adverbes.
+    'all any assez beaucoup bien deja encore here ici jamais just ne not pas peu plus plutot presque',
+    'some souvent tellement there too toujours tous tout toute toutes tres trop very voici voila',
+    'vraiment',
+    // Être, avoir et auxiliaires.
+    'am are avaient avais avait avez avoir avons be been being can could did do does es est etaient',
+    'etais etait etant etes etiez etions etre faire fais faisais faisait fait fallait faut had has',
+    'have having ont peut peuvent peux pouvais pouvait sera serait seront should soient soit sommes',
+    'sont suis va vais veut veux vont was were will would',
+    // Hésitations et mots vagues.
+    'bah ben bref chose choses euh hein heu hum machin something stuff thing things truc trucs',
+    // Ce que dit la personne de son souvenir.
+    'aimais cherchais cherche crois disais pensais rappelle sais savais souviens trouvais voulais',
+  ].flatMap((line) => line.split(' ')),
 );
+// « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
+const BEFORE_HAVE = new Set(['j', 'l', 'n', 'y']);
 
 const stemmer = (Stemmer) => {
   const engine = new Stemmer();
@@ -62,7 +92,8 @@ const word = (token) => ({ typed: token, exact: fold(token), french: french(toke
 
 const queryWords = (query) => {
   const words = rawTokens(query).map(word);
-  const useful = words.filter(({ exact }) => !STOP_WORDS.has(exact));
+  const isHave = (exact, position) => exact === 'ai' && BEFORE_HAVE.has(words[position - 1]?.exact);
+  const useful = words.filter(({ exact }, position) => !STOP_WORDS.has(exact) && !isHave(exact, position));
   return useful.length ? useful : words;
 };
 

@@ -90,13 +90,27 @@ const KNOWLEDGE_PEOPLE_BOOST: f32 = 0.5;
 const KNOWLEDGE_SCREEN_BOOST: f32 = 0.5;
 /// Une règle cite des mots de passage : elle retrouve une Source sans passer devant son sujet.
 const KNOWLEDGE_DETAIL_BOOST: f32 = 0.5;
-/// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens.
+/// Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens. Un mot
+/// qui a aussi un sujet n'y est pas : « son », « font », « sans », « about », « été ».
+/// `STOP_WORDS` de `app/search.js` garde la même liste.
 const KNOWLEDGE_STOP_WORDS: &[&str] = &[
-    "a", "an", "and", "au", "aux", "avec", "ce", "ces", "cette", "d", "dans", "de", "des", "du",
-    "en", "est", "et", "for", "in", "is", "l", "la", "le", "les", "ma", "mes", "mon", "my", "of",
-    "on", "or", "ou", "par", "pour", "qu", "que", "qui", "s", "sur", "the", "to", "un", "une",
-    "with",
+    // Articles, pronoms et déterminants.
+    "a", "an", "au", "aux", "ca", "ce", "ceci", "cela", "celle", "celles", "celui", "ces", "cet", "cette", "ceux", "ci", "des", "dont", "du", "elle", "elles", "he", "his", "i", "il", "ils", "it", "its", "je", "la", "laquelle", "le", "lequel", "les", "lesquelles", "lesquels", "leur", "leurs", "lui", "ma", "me", "mes", "moi", "mon", "my", "nos", "notre", "nous", "on", "our", "quel", "quelle", "quelles", "quelqu", "quelque", "quelquechose", "quelques", "quels", "qui", "quoi", "sa", "se", "ses", "she", "soi", "ta", "te", "tes", "that", "the", "their", "them", "these", "they", "this", "those", "toi", "ton", "tu", "un", "une", "vos", "votre", "vous", "we", "what", "which", "who", "y", "you", "your",
+    // Lettres élidées, et contractions anglaises.
+    "c", "d", "j", "jusqu", "l", "ll", "lorsqu", "m", "n", "puisqu", "qu", "re", "s", "t", "ve",
+    // Liaisons.
+    "ainsi", "alors", "and", "as", "at", "aussi", "avec", "because", "by", "chez", "comme", "comment", "dans", "de", "depuis", "donc", "en", "et", "for", "from", "how", "if", "in", "into", "is", "lorsque", "mais", "ni", "of", "or", "ou", "par", "parce", "pour", "pourquoi", "puis", "puisque", "quand", "que", "si", "so", "sur", "than", "then", "to", "vers", "when", "where", "why", "with",
+    // Adverbes.
+    "all", "any", "assez", "beaucoup", "bien", "deja", "encore", "here", "ici", "jamais", "just", "ne", "not", "pas", "peu", "plus", "plutot", "presque", "some", "souvent", "tellement", "there", "too", "toujours", "tous", "tout", "toute", "toutes", "tres", "trop", "very", "voici", "voila", "vraiment",
+    // Être, avoir et auxiliaires.
+    "am", "are", "avaient", "avais", "avait", "avez", "avoir", "avons", "be", "been", "being", "can", "could", "did", "do", "does", "es", "est", "etaient", "etais", "etait", "etant", "etes", "etiez", "etions", "etre", "faire", "fais", "faisais", "faisait", "fait", "fallait", "faut", "had", "has", "have", "having", "ont", "peut", "peuvent", "peux", "pouvais", "pouvait", "sera", "serait", "seront", "should", "soient", "soit", "sommes", "sont", "suis", "va", "vais", "veut", "veux", "vont", "was", "were", "will", "would",
+    // Hésitations et mots vagues.
+    "bah", "ben", "bref", "chose", "choses", "euh", "hein", "heu", "hum", "machin", "something", "stuff", "thing", "things", "truc", "trucs",
+    // Ce que dit la personne de son souvenir.
+    "aimais", "cherchais", "cherche", "crois", "disais", "pensais", "rappelle", "sais", "savais", "souviens", "trouvais", "voulais",
 ];
+/// « j'ai » n'est pas « AI » : seule la lettre élidée qui précède les distingue.
+const KNOWLEDGE_BEFORE_HAVE: &[&str] = &["j", "l", "n", "y"];
 /// Préfixes de mise en forme des Fiches : les indexer ferait correspondre
 /// presque toutes les Sources à « source » ou « outils ».
 /// Énoncé ajouté par la recherche pour la note de la personne, absente de la Fiche.
