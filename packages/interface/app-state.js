@@ -10,8 +10,11 @@ export const setSource = (chosen) => {
   source = chosen;
 };
 
-/** Redessine l'écran. `app.js` dit comment. */
+// Comment dessiner l'écran : `app.js` le dit au démarrage.
+/** Redessine l'écran tout de suite. */
 export let render = () => {};
-export const setRender = (draw) => {
-  render = draw;
+/** Redessine l'écran dès que la personne a fini son geste. */
+export let update = () => {};
+export const setDrawing = (screen) => {
+  ({ render, update } = screen);
 };

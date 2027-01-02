@@ -1,24 +1,26 @@
 import { SEND_STATES, day as fullDay, openAdder } from './adder.js';
-import { aiAbout, aiInvitation, aiOnPhone, aiPage, missingDescription } from './ai-page.js';
-import { assistantParts, isLive } from './assistants.js';
+import { aiInvitation, missingDescription } from './ai-page.js';
 import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
-import { addedBy, isAgentNote, KINDS, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
+import { addedBy, isAgentNote, ORIGINS, author, brief, headings, isVideo, postName, joined, kindOf, length, noise, plural, transcriptTitle, webLink } from './entry.js';
 import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
-import { relayPage } from './relay-page.js';
 import { rereadOffer, versionsBlock } from './reread.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
-import { compact, DEVICE, setRender, setSource, source } from './app-state.js';
-import { day, dayGroup, moment } from './dates.js';
-import { devicesPage, forgetInvitation, phones } from './devices.js';
+import { compact, DEVICE, setSource, source, setDrawing } from './app-state.js';
+import { day, dayGroup } from './dates.js';
+import { phones } from './devices.js';
 import { offerApp, pairScreen } from './pairing.js';
+import { empty, entryLink, LOADING, openLabel, panel, themeTag, thumbnail } from './parts.js';
+import { sessionsScreen, settingsScreen } from './settings.js';
+import { additions, failed, helpers, inProgress, knownAi, laptopStatus, liveSessions, modelNotice, sendSummary } from './status.js';
+import { refreshTidy, tidySetting, wantsTidy } from './tidy.js';
 
 const VIEWS = {
   Dashboard: 'Dashboards',
@@ -43,7 +45,6 @@ const ADDERS = {
   Moi: (entry) => !entry.added_by,
   'Un assistant': (entry) => Boolean(entry.added_by),
 };
-const LOADING = 'Lecture de la bibliothèque…';
 // Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
 const VIEW_KEY = 'mnesie-view';
 const savedView = () => {
@@ -78,53 +79,6 @@ let openedFromHome = false;
 const route = () => {
   const [name = '', ...rest] = location.hash.replace(/^#\/?/, '').split('/');
   return { name: name || 'bibliotheque', id: decodeURIComponent(rest.join('/')) };
-};
-const openLabel = (entry) => (entry.platform && entry.platform !== 'instagram' ? "Voir l'original" : KINDS[kindOf(entry)].open);
-const themeTag = (entry) => entry.theme !== 'Autre' && entry.theme;
-
-const thumbnail = (entry, iconSize = 16) => {
-  if (!entry.has_thumbnail) return h('span', { class: 'thumb missing' }, icon(KINDS[kindOf(entry)].icon, iconSize));
-  const image = h('img', { class: `thumb ${kindOf(entry)}`, alt: '', loading: 'lazy', decoding: 'async' });
-  image.addEventListener('error', () => image.removeAttribute('src'));
-  source.thumbnail(entry).then((url) => url && image.setAttribute('src', url));
-  return image;
-};
-
-const entryLink = (entry) => `#/reel/${entry.id}`;
-// Une relecture se suit dans sa fiche : elle n'ajoute rien à la bibliothèque.
-const additions = () => source.state.sends.filter((send) => !send.is_reread);
-const inProgress = () => additions().filter((send) => SEND_STATES[send.state]);
-// Un lien illisible ne se relance pas : il ne reste pas « à revoir ».
-const failed = () => additions().filter((send) => send.state === 'failed' && send.url);
-const sendSummary = () =>
-  [
-    inProgress().length && `${inProgress().length} en cours`,
-    failed().length && `${failed().length} à revoir`,
-  ]
-    .filter(Boolean)
-    .join(', ');
-
-const helpers = () => source.state.assistants.known.filter((assistant) => assistant.is_connected);
-const liveSessions = () => source.state.assistants.sessions.filter(isLive);
-
-const laptopStatus = () => {
-  const { kind, online, revoked, heardAt, failure, receiving, entries } = source.state;
-  if (kind === 'laptop') return online ? (failure ? 'Lecture impossible' : 'Tout est sur ce PC') : 'Mnésie est arrêtée';
-  if (revoked) return `${DEVICE.This} n'est plus appairé`;
-  if (receiving) return `Réception : ${plural(entries.length, 'fiche')}`;
-  const heard = heardAt ? `Reçu du PC : ${moment(heardAt).toLowerCase()}` : 'Aucune nouvelle du PC';
-  return online ? heard : `Hors ligne. ${heard}`;
-};
-
-// Ce que Mnésie prépare toute seule après l'installation, sans rien bloquer.
-const modelNotice = () => {
-  const model = source.state.setup?.model;
-  if (!model || model.state === 'ready') return null;
-  const [picture, text] =
-    model.state === 'failed'
-      ? [icon('clock'), `Les vidéos attendent leur transcription : ${model.message}. Mnésie réessaie toute seule.`]
-      : [progress(model.percent / 100), `Mnésie télécharge de quoi transcrire les vidéos : ${model.percent} % de ${Math.round(model.total_bytes / 1e6)} Mo. Tu peux déjà t'en servir, leurs paroles arriveront ensuite.`];
-  return h('p', { class: 'banner', role: 'status' }, picture, h('span', {}, text));
 };
 
 /* Actions rapides */
@@ -428,11 +382,6 @@ const dock = () =>
     h('a', { class: 'find', href: '#/recherche', onclick: (event) => (event.preventDefault(), openFinder()) }, icon('search', 19), 'Décris ce dont tu te souviens'),
     h('button', { class: 'plus', type: 'button', 'aria-label': 'Ajouter un lien', onclick: () => showAdder({ typing: true }) }, icon('plus', 20)),
   );
-
-const panel = (title, actions, ...content) =>
-  h('div', { class: 'panel' }, h('header', { class: 'head' }, h('h1', {}, title), actions), content);
-
-const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, title), text && h('p', {}, text), action);
 
 const emptyLibrary = () => {
   const { failure, kind } = source.state;
@@ -1250,53 +1199,6 @@ const showAdder = ({ typing = false } = {}) => {
 
 /* Partage, sur le téléphone */
 
-const TIDY_KEY = 'mnesie-nettoyer-dictee';
-const wantsTidy = () => {
-  try {
-    return localStorage.getItem(TIDY_KEY) === 'true';
-  } catch {
-    return false;
-  }
-};
-
-const tidyExplanation = (host) => {
-  if (host === null) return "Ton PC n'a pas de modèle pour le faire : ta note restera telle quelle.";
-  const model = host ? `à ${host}, le modèle réglé sur ton PC` : 'au modèle réglé sur ton PC';
-  return `Ta note est envoyée ${model}, qui enlève les hésitations. Ce que tu as dit reste gardé.`;
-};
-
-// La feuille de partage ouverte ne se redessine pas : elle doit quand même dire où part la note.
-const refreshTidy = () => {
-  const explanation = document.getElementById('tidy-more');
-  if (explanation) explanation.textContent = tidyExplanation(source.state.modelHost);
-};
-
-const tidySetting = () => {
-  const toggle = h('button', {
-    class: 'switch',
-    type: 'button',
-    role: 'switch',
-    'aria-checked': String(wantsTidy()),
-    'aria-labelledby': 'tidy',
-    'aria-describedby': 'tidy-more',
-    onclick: () => {
-      const wanted = String(!wantsTidy());
-      try {
-        localStorage.setItem(TIDY_KEY, wanted);
-        toggle.setAttribute('aria-checked', wanted);
-      } catch {
-        toast('Réglage pas enregistré', { failed: true });
-      }
-    },
-  });
-  return h(
-    'div',
-    { class: 'setting' },
-    h('div', { class: 'grow' }, h('strong', { id: 'tidy' }, 'Nettoyer ma dictée'), h('p', { class: 'muted', id: 'tidy-more' }, tidyExplanation(source.state.modelHost))),
-    toggle,
-  );
-};
-
 // Envoie ce qui a changé sur la feuille de partage ouverte, si elle l'est.
 let saveShare = async () => {};
 
@@ -1360,99 +1262,6 @@ const shareSheet = (id) => {
     tidySetting(),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
-  );
-};
-
-/* Paramètres */
-
-const startupSetting = () => {
-  const isOn = source.state.setup.opens_with_session;
-  const change = async () => {
-    const wanted = toggle.getAttribute('aria-checked') !== 'true';
-    toggle.setAttribute('aria-checked', String(wanted));
-    try {
-      await source.openWithSession(wanted);
-    } catch (error) {
-      toggle.setAttribute('aria-checked', String(!wanted));
-      toast(`Réglage pas enregistré : ${error.message}`, { failed: true });
-    }
-  };
-  const toggle = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(isOn), 'aria-labelledby': 'startup', 'aria-describedby': 'startup-more', 'data-id': 'startup', onclick: change });
-  return h(
-    'section',
-    {},
-    h('h2', {}, 'Démarrage'),
-    h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('strong', { id: 'startup' }, 'Ouvrir Mnésie au démarrage du PC'), h('p', { class: 'muted', id: 'startup-more' }, "La fenêtre s'ouvre avec ta session.")), toggle),
-  );
-};
-
-const openedSessions = new Set();
-const assistants = () => assistantParts({ source, dayGroup, thumbnail, entryLink, laptopStatus, rerender: render, opened: openedSessions, isApart: !compact.matches });
-
-const assistantsPage = () => {
-  const { who, may, journal } = assistants();
-  // Sur un téléphone il n'y a rien à régler : la page sert surtout à suivre les sessions.
-  return h('div', { class: 'settings assistants' }, who(), compact.matches && journal({ isTitled: true }), may());
-};
-
-/** Ce qui se règle d'un geste : le démarrage sur le PC, la dictée sur le téléphone. */
-const generalSettings = () =>
-  source.state.setup
-    ? // Absent si la fenêtre n'est pas installée : l'app est alors ouverte dans un navigateur.
-      typeof source.state.setup.opens_with_session === 'boolean' && startupSetting()
-    : compact.matches && h('section', {}, h('h2', {}, 'Partage'), tidySetting());
-
-/** `undefined` : le PC ne l'a pas encore dit à ce téléphone. */
-const knownAi = () => (source.state.setup ? source.state.setup.ai.current : source.state.ai);
-
-const settingsPages = () =>
-  [
-    !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
-    source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
-    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render, update, moved: forgetInvitation }) },
-    { id: 'ia', name: 'IA', picture: 'claude', about: aiAbout(knownAi()), show: () => (source.state.setup ? aiPage({ source, rerender: render, update }) : aiOnPhone(knownAi(), source)) },
-    {
-      id: 'assistants',
-      name: 'Assistants',
-      picture: 'assistant',
-      about: helpers().length ? [helpers().map(({ name }) => name).join(', '), liveSessions().length && `${plural(liveSessions().length, 'session')} en cours`].filter(Boolean).join(' · ') : 'Aucun connecté',
-      show: assistantsPage,
-    },
-  ].filter(Boolean);
-
-const settingsScreen = (id) => {
-  const pages = settingsPages();
-  const back = (href) => compact.matches && h('a', { class: 'round', href, 'aria-label': 'Retour' }, icon('back'));
-  const chosen = pages.find((page) => page.id === id);
-  if (compact.matches) {
-    if (chosen) return panel([back('#/parametres'), chosen.name], null, h('div', { class: 'scroll', 'data-scroll': `settings-${id}` }, chosen.show()));
-    return panel(
-      [back('#/bibliotheque'), 'Paramètres'],
-      null,
-      h('div', { class: 'scroll', 'data-scroll': 'settings' }, h('div', { class: 'settings' }, generalSettings(), h('nav', { class: 'entries', 'aria-label': 'Pages des paramètres' }, pages.map((page) => h('a', { href: `#/parametres/${page.id}` }, icon(page.picture, 18), h('span', { class: 'grow' }, h('strong', {}, page.name), h('span', { class: 'meta' }, page.about)), icon('forward', 13)))))),
-    );
-  }
-  const page = chosen ?? pages[0];
-  return panel(
-    'Paramètres',
-    null,
-    h(
-      'div',
-      { class: `pages ${pages.length > 1 ? '' : 'single'}` },
-      pages.length > 1 && h('nav', { 'aria-label': 'Pages des paramètres' }, pages.map((other) => h('a', { class: 'nav', href: `#/parametres/${other.id}`, 'aria-current': other === page && 'page' }, icon(other.picture), other.name))),
-      h('div', { class: 'scroll', 'data-scroll': `settings-${page.id}` }, page.show()),
-    ),
-  );
-};
-
-/* Sessions des assistants */
-
-const sessionsScreen = () => {
-  const journal = assistants().journal({ isTitled: false });
-  return panel(
-    [compact.matches && h('a', { class: 'round', href: '#/parametres/assistants', 'aria-label': 'Retour' }, icon('back')), 'Sessions'],
-    h('a', { class: 'pill', href: '#/parametres/assistants' }, 'Assistants'),
-    journal ? h('div', { class: 'scroll', 'data-scroll': 'sessions' }, h('div', { class: 'settings assistants' }, journal)) : empty('Aucune session', "Connecte un assistant dans les Paramètres. Tu verras ici ce qu'il cherche et ce qu'il ajoute."),
   );
 };
 
@@ -1857,7 +1666,7 @@ const followCaret = () => {
 };
 
 const start = async () => {
-  setRender(render);
+  setDrawing({ render, update });
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
   window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
