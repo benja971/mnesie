@@ -66,7 +66,7 @@ const nature = (entry) => {
   if (kind === 'profile') return `Profil Instagram @${entry.handle}`;
   if (kind === 'page') return joined('Page web', siteOf(entry), entry.author);
   if (kind !== 'reel') return author(entry);
-  const name = entry.platform === 'youtube' ? 'Vidéo' : isVideo(entry) ? 'Reel' : 'Post';
+  const name = !isVideo(entry) ? 'Post' : entry.platform === 'youtube' ? 'Vidéo' : 'Reel';
   return `${name} ${PLATFORMS[entry.platform] ?? ''} de ${author(entry)}`.replace(/ {2,}/, ' ');
 };
 

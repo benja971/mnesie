@@ -8594,6 +8594,73 @@ fn a_shared_profile_comes_back_with_its_latest_posts_to_keep() {
     assert_eq!(status["record_id"], posts[0]["id"], "{status}");
 }
 
+const YOUTUBE_POST: &str = "https://www.youtube.com/post/UgkxlhxIqTnUKILd1IqlP7G6aSiP4W-RwFia";
+
+/// La page d'un post `YouTube` avec deux images, dont la seconde ne répond pas.
+fn install_youtube_post(env: &TestEnv) {
+    install_profile(env, false);
+    let image = |name: &str| {
+        let url = format!("https://www.youtube.com/image/{name}=s288-c-fcrop64=1,0000-rw");
+        json!({"backstageImageRenderer": {"image": {"thumbnails": [{"url": url}]}}})
+    };
+    let data = json!({
+        "contents": [{"backstagePostRenderer": {
+            "postId": YOUTUBE_POST.rsplit('/').next(),
+            "authorText": {"runs": [{"text": "Doom Movies"}]},
+            "authorEndpoint": {"browseEndpoint": {"canonicalBaseUrl": "/@doom-movies-01"}},
+            "contentText": {"runs": [{"text": "Quelle fin de film t'a marqué ?"}]},
+            "backstageAttachment": {"postMultiImageRenderer": {"images": [image("one"), image("missing")]}},
+        }}],
+        "microformat": {"microformatDataRenderer": {"publishDate": "2027-01-01T00:02:56.142984-08:00"}},
+    });
+    let page = format!("<script>var ytInitialData = {data};</script>\n");
+    let identity = format!(
+        "\"sha256\":\"{:x}\",\"size_bytes\":{}\n",
+        Sha256::digest(&page),
+        page.len()
+    );
+    fs::write(env.bin_dir.join("profile.html"), page).expect("page du post");
+    fs::write(env.bin_dir.join("profile.html.identity"), identity).expect("identité");
+}
+
+#[test]
+fn a_youtube_post_shared_from_the_phone_comes_back_with_its_images() {
+    let env = instagram_env("sync-youtube-post");
+    install_youtube_post(&env);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": YOUTUBE_POST.replace("www.", "") + "?si=abc"}),
+    );
+    let mut received = sync_until(&env, &phone, "envoi-1", "done");
+    sync_once(&env);
+    received.extend(phone.receive());
+
+    let records = of_type(&received, "record");
+    let record = &records.last().expect("fiche")["record"];
+    assert_eq!(record["url"], YOUTUBE_POST, "{record:#}");
+    assert_eq!(record["platform"], "youtube");
+    assert_eq!(record["author"], "Doom Movies");
+    assert_eq!(record["handle"], "@doom-movies-01");
+    assert_eq!(record["published_at"], "20270101");
+    assert_eq!(record["title"], "Quelle fin de film t'a marqué ?");
+    let media = record["media"].as_array().expect("images");
+    assert_eq!(media.len(), 1, "{media:#?}");
+    assert_eq!(media[0]["mime"], "image/jpeg");
+    assert!(!of_type(&received, "thumbnail").is_empty());
+    let acquired = fs::read_to_string(env.bin_dir.join("acquired")).expect("requêtes");
+    assert_eq!(
+        acquired.lines().collect::<Vec<_>>(),
+        [
+            YOUTUBE_POST,
+            "https://www.youtube.com/image/one=s1600",
+            "https://www.youtube.com/image/missing=s1600",
+        ]
+    );
+}
+
 #[test]
 fn a_private_profile_fails_with_its_reason() {
     let env = instagram_env("sync-private-profile");
