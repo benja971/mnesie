@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Essaie l'AppImage comme un visiteur : sur ce PC, puis sur d'autres distributions en conteneur.
 # Usage : packaging/appimage/test.sh <AppImage>
-# Demande FUSE, Docker, Xvfb, xdotool et ImageMagick, mais pas Nix.
+# Demande FUSE, Docker, Xvfb, xdotool, ImageMagick et sudo, mais pas Nix.
 # MNESIE_TEST_WEB=1 capture aussi une page de https://example.com.
 # MNESIE_TEST_MODEL=1 télécharge aussi le Modèle de transcription.
 set -euo pipefail
@@ -108,6 +108,19 @@ if [[ ${MNESIE_TEST_MODEL:-} == 1 ]]; then
   done
   ls -l "$HOME/.local/share/mnesie/models/"*.bin || fail "l'app n'a pas téléchargé le Modèle"
 fi
+# Chaque compte, par un socket IPv4 puis IPv6.
+answers() {
+  "$@" python3 -I -c '
+import http.client
+for address in "127.0.0.1", "::ffff:127.0.0.1":
+    service = http.client.HTTPConnection(address, 8420, timeout=10)
+    service.request("GET", "/api/library", headers={"Host": "localhost:8420"})
+    print(service.getresponse().status, end=" ")'
+}
+mine=$(answers env)
+[[ $mine == "200 200 " ]] || fail "l'app refuse son propre compte : $mine"
+others=$(answers sudo -n -u nobody)
+[[ $others == "403 403 " ]] || fail "l'app répond à un autre compte : $others"
 close_window
 until_ok "l'AppImage est encore montée" not mounted "$appimage"
 
