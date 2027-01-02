@@ -100,7 +100,8 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
 | Le choix du Relais | `src/agent/account.rs`, `src/relay.rs`, `packages/interface/relay-page.js` |
 | Le nom et les dates des Appareils reliés | `src/agent/devices.rs`, `src/relay.rs` |
-| Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js` |
+| Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js`, `packages/interface/types/messages.d.ts` |
+| Un champ d'une fiche ou d'un Envoi | sa structure en Rust dans `src/agent/`, puis `packages/interface/types/library.d.ts` |
 
 `src/agent.rs` est le plus gros fichier, près de 7 000 lignes. Il contient encore ensemble les
 arguments de la commande, les Jobs, la capture des fichiers locaux et les deux index. Ses sous-modules,

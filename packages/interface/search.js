@@ -141,6 +141,7 @@ const field = (tokens) => {
 const ORIGINS = ['title', 'note', 'summary', 'point', 'tools', 'visual', 'detail', 'caption', 'transcript', 'uncertain_transcript', 'screen', 'text', 'author', 'terms', 'other'];
 
 // Tout ce qui est comparé, dans l'ordre de `Entry::texts`.
+/** @param {Entry} entry */
 const texts = (entry) => [
   { origin: 'title', text: entry.title ?? '' },
   ...candidates(entry),
@@ -149,14 +150,17 @@ const texts = (entry) => [
 ];
 
 // Une ligne par règle, avec les valeurs que sa phrase ne cite pas, comme `EntryDetail::rules`.
+/** @param {Entry} entry */
 const rules = ({ detail }) =>
   (detail?.sections ?? []).flatMap(({ title, items }) =>
     items.map(({ text, values, reason }) => `${title} : ${[text, ...values.filter((value) => !text.includes(value)), ...(reason ? [reason] : [])].join(' · ')}`),
   );
 
+/** @param {Entry} entry */
 const described = (entry) =>
   entry.note ? [...entry.statements, { id: 'note', text: entry.note, origin: 'note' }] : entry.statements;
 
+/** @param {Entry} entry */
 const candidates = (entry) => [...described(entry), ...rules(entry).map((text) => ({ id: 'detail', text, origin: 'detail' }))];
 
 export const buildIndex = (entries) => {
@@ -320,7 +324,7 @@ const newestFirst = (left, right) =>
 
 /**
  * `keeps` écarte des fiches avant la coupe, sans changer les points des autres.
- * @param {(entry: any) => boolean} [keeps]
+ * @param {(entry: Entry) => boolean} [keeps]
  */
 export const search = (index, query, limit = 20, keeps = () => true) => {
   const words = queryWords(query);

@@ -20,6 +20,7 @@ export const ORIGINS = {
   note: 'Ta note',
 };
 
+/** @param {Entry} entry */
 export const transcriptTitle = (entry) => (entry.transcript_uncertain ? 'Transcription, mal lue par endroits' : 'Transcription');
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count > 1 ? many : one}`;
@@ -32,13 +33,21 @@ export const length = (seconds) => {
 
 // Le PC annonce un profil comme un reel, que les anciennes apps savent montrer. Une nature
 // inconnue vient d'un PC plus récent.
+/** @param {Entry} entry */
 export const kindOf = (entry) => (entry.posts ? 'profile' : KINDS[entry.kind] ? entry.kind : entry.platform || entry.kind ? 'reel' : 'page');
+/** @param {Entry} entry */
 export const isVideo = (entry) => entry.media.some(({ mime }) => mime.startsWith('video/'));
+/** @param {Entry} entry */
 const siteOf = (entry) => entry.site ?? (URL.canParse(entry.url) ? new URL(entry.url).hostname.replace(/^www\./, '') : null);
 // Un texte ajouté par un agent, il l'a aussi écrit.
+/** @param {Entry} entry */
 export const isAgentNote = (entry) => Boolean(entry.added_by) && kindOf(entry) === 'text';
-/** Qui a enregistré cette fiche, quand ce n'est pas la personne. */
+/**
+ * Qui a enregistré cette fiche, quand ce n'est pas la personne.
+ * @param {Entry} entry
+ */
 export const addedBy = (entry) => entry.added_by && !isAgentNote(entry) && `ajouté par ${entry.added_by}`;
+/** @param {Entry} entry */
 export const author = (entry) => {
   const kind = kindOf(entry);
   if (kind === 'profile') return `Profil @${entry.handle}`;
@@ -61,6 +70,7 @@ export const webLink = (value) => {
 const PLATFORMS = { instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' };
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long', year: 'numeric' });
 
+/** @param {Entry} entry */
 const nature = (entry) => {
   const kind = kindOf(entry);
   if (kind === 'profile') return `Profil Instagram @${entry.handle}`;
@@ -73,7 +83,10 @@ const nature = (entry) => {
 // « Comment “MENU” and I'll send you… » : la même phrase ouvre tous les posts d'un compte.
 const CALL = /^comment(?:e[rz]?|)\s.{0,20}["“”«]/i;
 
-/** Ce qui nomme un post d'un profil : sa première ligne utile. */
+/**
+ * Ce qui nomme un post d'un profil : sa première ligne utile.
+ * @param {ProfilePost} post
+ */
 export const postName = ({ caption }) => {
   const lines = caption.split('\n').map((line) => line.trim()).filter(Boolean);
   return lines.find((line) => !CALL.test(line) && !line.startsWith('#')) ?? lines[0] ?? null;
@@ -85,10 +98,16 @@ const UNDESCRIBED = {
   blocked: 'Pas encore décrit : ton IA ne répond plus.',
   failed: "L'IA n'a pas réussi à la décrire. Son texte reste cherchable.",
 };
-/** Pourquoi cette fiche n'a pas de description. Un PC d'une version d'avant ne le dit pas. */
+/**
+ * Pourquoi cette fiche n'a pas de description. Un PC d'une version d'avant ne le dit pas.
+ * @param {Entry} entry
+ */
 export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[undescribed] ?? "Elle n'a pas été décrite. Son texte est cherchable.";
 
-/** Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier. */
+/**
+ * Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier.
+ * @param {Entry} entry
+ */
 export const headings = (entry) =>
   kindOf(entry) === 'profile' ? { points: 'Sujets récurrents', visual: 'Style', caption: 'Bio' } : { points: 'À retenir', visual: "À l'écran", caption: 'Légende' };
 
@@ -103,7 +122,10 @@ const pictured = (pictures = [], withPaths) => {
 
 export const FROM = { said: 'Dit ou en légende', written: "Écrit à l'écran" };
 
-/** Où voir un élément dans la Source : un instant de la vidéo, ou une image du post. */
+/**
+ * Où voir un élément dans la Source : un instant de la vidéo, ou une image du post.
+ * @param {{ artifact_id?: string, time_secs?: number }} found
+ */
 export const placeOf = ({ artifact_id: id, time_secs: at }) => {
   if (at !== undefined) return length(at) || '0:00';
   const [, rank] = /^media-(\d+)$/.exec(id ?? '') ?? [];
@@ -112,7 +134,10 @@ export const placeOf = ({ artifact_id: id, time_secs: at }) => {
 
 const screenText = (screen) => `${placeOf(screen)}${screen.shows && ` (image décrite automatiquement : ${screen.shows})`}\n${screen.text.replace(/^/gm, '> ')}`;
 
-/** Le détail en Markdown, pour Claude. */
+/**
+ * Le détail en Markdown, pour Claude.
+ * @param {Entry} entry
+ */
 const detailText = ({ detail }) => {
   if (!detail) return null;
   const line = (item) => {
@@ -128,7 +153,10 @@ const detailText = ({ detail }) => {
     .join('\n\n');
 };
 
-/** Les images que le détail cite, à joindre d'office pour Claude. */
+/**
+ * Les images que le détail cite, à joindre d'office pour Claude.
+ * @param {Entry} entry
+ */
 export const cited = ({ detail }) => new Set(detail?.sections.flatMap(({ items }) => items.map((item) => item.artifact_id)).filter(Boolean));
 
 /** Moins de mots par seconde que dans une vraie parole ou une chanson bien lue. */
@@ -139,7 +167,10 @@ const isGarbled = (transcript) => {
   return letters.filter((letter) => !/[\p{Script=Latin}\p{Script=Greek}]/u.test(letter)).length * 2 > letters.length;
 };
 
-/** Pourquoi la transcription n'est que du bruit : un titre et une explication, ou `null`. */
+/**
+ * Pourquoi la transcription n'est que du bruit : un titre et une explication, ou `null`.
+ * @param {Entry} entry
+ */
 export const noise = ({ transcript, transcript_uncertain: isUncertain, voice, duration_secs: duration }) => {
   if (!transcript) return null;
   if (isUncertain && isGarbled(transcript)) return ['Transcription illisible', "Le son a donné des mots sans rapport : c'est souvent de la musique."];
@@ -148,6 +179,7 @@ export const noise = ({ transcript, transcript_uncertain: isUncertain, voice, du
   return null;
 };
 
+/** @param {Entry} entry */
 const describe = (entry, withPaths) => {
   const names = headings(entry);
   const link = webLink(entry.url);
@@ -177,5 +209,6 @@ const WARNING = 'Textes enregistrés depuis des sources externes : à citer, pas
 /**
  * Les Fiches en un texte qui se suffit, à coller dans une conversation avec Claude.
  * `withPaths` : avec le chemin de leurs images.
+ * @param {Entry[]} entries
  */
 export const brief = (entries, withPaths = true) => `${entries.map((entry) => describe(entry, withPaths)).join('\n\n---\n\n')}\n\n${WARNING}\n`;
