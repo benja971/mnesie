@@ -519,18 +519,7 @@ pub(super) fn lock(directory: &Path) -> Result<Option<File>> {
 pub(super) fn run(command: &SyncCommand) -> Result<()> {
     let directory = relay::directory()?;
     let lock = lock(&directory)?.context("another mnesie sync is already running")?;
-    let shares_path = directory.join("shares.json");
-    let mut sync = Sync {
-        client: Client::connect()?,
-        shares: read_private(&shares_path)?,
-        shares_path,
-        after: 0,
-        reread_at: Instant::now(),
-        reported: HashSet::new(),
-        published: None,
-        phones_modified: None,
-        descriptions: Descriptions::default(),
-    };
+    let mut sync = Sync::open(&directory)?;
     remove_stale_temporaries(&directory)?;
     shared_file::remove_stale()?;
     // Un arrêt a pu tomber entre le dernier morceau et la réunion du fichier.
@@ -585,7 +574,44 @@ pub(super) fn run(command: &SyncCommand) -> Result<()> {
     }
 }
 
+/// Combien de temps laisser à une synchronisation en cours pour tout recevoir.
+const DRAIN_LIMIT: Duration = Duration::from_secs(20);
+
+/// Reçoit ce qui attend ce PC, avant qu'il quitte ce Relais.
+pub(super) fn drain(client: &Client) -> Result<()> {
+    let directory = relay::directory()?;
+    let started = Instant::now();
+    loop {
+        if client.pending(0, Duration::ZERO, || Ok(false))?.is_empty() {
+            return Ok(());
+        }
+        // Sinon, la synchronisation en cours s'en charge.
+        if let Some(_lock) = lock(&directory)? {
+            return Sync::open(&directory)?.receive(Duration::ZERO).map(drop);
+        }
+        if started.elapsed() >= DRAIN_LIMIT {
+            bail!("des messages n'ont pas pu être lus");
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
 impl Sync {
+    fn open(directory: &Path) -> Result<Self> {
+        let shares_path = directory.join("shares.json");
+        Ok(Self {
+            client: Client::connect()?,
+            shares: read_private(&shares_path)?,
+            shares_path,
+            after: 0,
+            reread_at: Instant::now(),
+            reported: HashSet::new(),
+            published: None,
+            phones_modified: relay::phones_modified()?,
+            descriptions: Descriptions::default(),
+        })
+    }
+
     fn is_busy(&self) -> bool {
         self.shares.values().any(|share| {
             share.state == ShareState::Running
@@ -595,7 +621,20 @@ impl Sync {
         })
     }
 
+    /// L'app a pu choisir un autre Relais depuis le tour précédent.
+    fn follow_relay(&mut self) -> Result<()> {
+        let client = Client::connect()?;
+        if client != self.client {
+            self.client = client;
+            self.after = 0;
+            self.reported.clear();
+            self.published = None;
+        }
+        Ok(())
+    }
+
     fn exchange(&mut self, wait: Duration) -> Result<()> {
+        self.follow_relay()?;
         self.descriptions.resume();
         // Publie d'abord : un changement fait sur le PC n'attend pas le téléphone.
         self.publish()?;

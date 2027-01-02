@@ -16,7 +16,7 @@ import { describeDevice } from '../phone.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
 import { installAndroid, receiveShare } from './android.mjs';
-import { startRelay } from './relay.mjs';
+import { startCodeRelay, startRelay } from './relay.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
@@ -189,17 +189,33 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
   await new Promise((ready) => child.stdout.once('data', ready));
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
+  const other = await startCodeRelay('un-code-assez-long');
+  t.after(other.close);
   try {
     const page = await openPage(context, `http://localhost:${PORT + 8}`);
     await page.getByRole('link', { name: 'Relier un appareil' }).click();
-    await page.getByText('Utiliser un autre relais').click();
-    await page.getByLabel('Adresse du relais').fill('http://example.org');
-    await page.getByRole('button', { name: 'Afficher le QR code' }).click();
+    await page.getByRole('link', { name: 'Voir ou changer le relais' }).click();
+    await page.getByText('Relais du projet · pas encore utilisé').waitFor();
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    const verify = page.getByRole('button', { name: 'Vérifier ce relais' });
+    await verify.click();
+    await page.getByText("Écris l'adresse du relais").waitFor();
+    await page.getByLabel('Adresse').fill('http://example.org');
+    await verify.click();
     await page.getByText("L'adresse du relais doit commencer par https://.").waitFor();
-    await page.getByLabel('Adresse du relais').fill(relay.origin.replace('localhost', '127.0.0.1'));
+    await page.getByLabel('Adresse').fill('http://127.0.0.1:9');
+    await verify.click();
+    await page.getByText("ne répond pas : vérifie l'adresse").waitFor();
+    await page.getByLabel('Adresse').fill(relay.origin.replace('localhost', '127.0.0.1'));
+    await verify.click();
+    await page.getByRole('heading', { name: '127.0.0.1:8431 répond' }).waitFor();
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByText('Ton relais · répond').waitFor();
+    await page.getByRole('link', { name: 'Appareils', exact: true }).click();
     await page.getByRole('button', { name: 'Afficher le QR code' }).click();
     const code = page.getByAltText("QR code d'appairage");
     await code.waitFor();
+    await page.getByText('En attente du scan').waitFor();
     assert.ok(await code.evaluate((image) => image.complete && image.naturalWidth >= 240));
     await page.getByRole('button', { name: 'Copier le lien' }).click();
     const link = await page.evaluate(() => navigator.clipboard.readText());
@@ -215,6 +231,8 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
     await mobile.getByRole('button', { name: 'Continuer dans ce navigateur' }).click();
     await mobile.waitForFunction((count) => document.querySelectorAll('.row').length === count, REELS.length, { timeout: 30_000 });
 
+    await page.getByRole('heading', { name: 'Chrome sur Pixel 7 est relié' }).waitFor({ timeout: 15_000 });
+    await shot(page, 'pc-relie');
     await page.getByRole('button', { name: 'Terminé' }).click();
     await page.getByRole('heading', { name: 'Relier un autre appareil' }).waitFor();
     // Le téléphone a dit son nom en s'ouvrant.
@@ -234,6 +252,28 @@ test('le PC relie un téléphone par un QR code, puis le retire', async (t) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await shot(page, 'pc-etroit-appareils');
     await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Changer avec un appareil relié dit ce qu'il en coûte. Un refus laisse tout en place.
+    await page.getByRole('link', { name: 'Relais', exact: true }).click();
+    await shot(page, 'pc-relais');
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByRole('radio', { name: /Un autre/ }).check();
+    await page.getByLabel('Adresse').fill(other.url);
+    await page.getByRole('button', { name: 'Vérifier ce relais' }).click();
+    await page.getByText("Ce relais demande un code d'inscription").waitFor();
+    await shot(page, 'pc-relais-code');
+    await page.getByLabel("Code d'inscription").fill('faux');
+    await page.getByRole('button', { name: 'Vérifier ce relais' }).click();
+    await page.getByText('Ton appareil sera à relier de nouveau').waitFor();
+    await shot(page, 'pc-relais-accord');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot(page, 'pc-etroit-relais');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('button', { name: 'Changer de relais' }).click();
+    await page.getByText("Ce code d'inscription n'est pas le bon.").waitFor();
+    assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
+    await page.getByRole('button', { name: 'Annuler' }).click();
+    await page.getByRole('link', { name: 'Appareils', exact: true }).click();
     await page.getByRole('button', { name: 'Retirer' }).click();
     assert.equal(mnesie(name, 'device', 'list').devices.length, 1);
     await page.getByRole('button', { name: 'Confirmer le retrait' }).click();

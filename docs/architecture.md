@@ -57,6 +57,7 @@ réglages décrits dans `src/config.rs`.
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
+| Le choix du Relais | `src/agent/account.rs`, `src/relay.rs`, `packages/interface/relay-page.js` |
 | Le nom et les dates des Appareils reliés | `src/agent/devices.rs`, `src/relay.rs` |
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js` |
 

@@ -10,6 +10,7 @@ import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, morph, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
+import { relayPage } from './relay-page.js';
 import { scanPairing } from './scan.js';
 import { rereadOffer, versionsBlock } from './reread.js';
 import { buildIndex, excerpt, search } from './search.js';
@@ -1381,6 +1382,16 @@ const showInvitation = (next) => {
   morph(render, next ? { from: button, to: code } : { from: code, to: button });
 };
 
+const invitedDevice = () => phones().find(({ id, seen_at: seen }) => id === invitation.name && seen);
+
+const welcomed = (device) =>
+  h(
+    'section',
+    { class: 'welcomed', role: 'status' },
+    h('span', { class: 'badge on' }, icon('check', 17)),
+    h('div', {}, h('h2', {}, `${device.name ?? phoneName(device.id)} est relié`), h('p', {}, 'Tes fiches y arrivent, même fenêtre fermée.'), h('button', { class: 'pill', type: 'button', onclick: () => showInvitation(null) }, 'Terminé')),
+  );
+
 const invited = () =>
   h(
     'section',
@@ -1421,17 +1432,15 @@ const invited = () =>
 const inviter = () => {
   const { relay } = source.state.setup;
   const output = h('output', { class: 'failed' }, inviteError);
-  const field = (label, name) => h('label', {}, h('span', {}, label), h('input', { class: 'field', name, autocomplete: 'off', spellcheck: 'false' }));
   const button = h('button', { class: 'pill primary large', type: 'submit' }, 'Afficher le QR code');
   const submit = async (event) => {
     event.preventDefault();
-    const typed = Object.fromEntries([...new FormData(event.target)].map(([name, value]) => [name, value.trim() || null]));
     output.textContent = '';
     button.disabled = true;
     button.ariaBusy = 'true';
     button.textContent = 'Un instant…';
     try {
-      const received = await source.invite(typed);
+      const received = await source.invite();
       inviteError = '';
       showInvitation(received);
     } catch (error) {
@@ -1450,8 +1459,8 @@ const inviter = () => {
     h('p', {}, 'Un téléphone, une tablette ou un autre ordinateur.'),
     button,
     output,
-    h('p', { class: 'muted' }, `Les fiches passent, chiffrées, par ${relay ? new URL(relay).host : 'le relais du projet'}, qui ne peut pas les lire.`),
-    !relay && h('details', {}, h('summary', {}, 'Utiliser un autre relais'), field('Adresse du relais', 'relay'), field("Code d'inscription, s'il en demande un", 'code')),
+    h('p', { class: 'muted' }, `Les fiches passent, chiffrées, par ${relay.is_public ? 'le relais du projet' : new URL(relay.url).host}, qui ne peut pas les lire.`),
+    h('a', { class: 'other', href: '#/parametres/relais' }, 'Voir ou changer le relais'),
   );
 };
 
@@ -1459,7 +1468,7 @@ const DEVICE_KINDS = { phone: ['phone', 'Téléphone'], tablet: ['phone', 'Table
 const dayAndMonth = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
 const clockTime = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
 const seenText = ({ seen_at: seen, added_at: added }) => {
-  if (!seen) return added ? 'Pas encore ouvert' : 'Dernier passage inconnu';
+  if (!seen) return added ? 'En attente du scan' : 'Dernier passage inconnu';
   const date = new Date(seen * 1000);
   const minutes = Math.floor((Date.now() - date) / 60_000);
   if (minutes < 5) return "Actif à l'instant";
@@ -1547,7 +1556,7 @@ const phoneRow = (device) => {
     },
     'Retirer',
   );
-  const about = [[type, seenText(device)].filter(Boolean).join(' · '), added ? `Relié le ${dayAndMonth.format(new Date(added * 1000))}` : "Date d'ajout inconnue"];
+  const about = [[type, seenText(device)].filter(Boolean).join(' · '), added ? `${device.seen_at ? 'Relié' : 'Ajouté'} le ${dayAndMonth.format(new Date(added * 1000))}` : "Date d'ajout inconnue"];
   return deviceRow({ id, name, picture, about, act: remove });
 };
 
@@ -1573,7 +1582,7 @@ const startupSetting = () => {
 };
 
 const devicesPage = () =>
-  h('div', { class: 'settings assistants' }, h('div', { class: 'phones' }, invitation ? invited() : inviter(), phones().length > 0 && h('section', { class: 'who' }, h('h2', {}, 'Tes appareils'), h('ul', {}, hereRow(), phones().map(phoneRow)))));
+  h('div', { class: 'settings assistants' }, h('div', { class: 'phones' }, invitation ? (invitedDevice() ? welcomed(invitedDevice()) : invited()) : inviter(), phones().length > 0 && h('section', { class: 'who' }, h('h2', {}, 'Tes appareils'), h('ul', {}, hereRow(), phones().map(phoneRow)))));
 
 const openedSessions = new Set();
 const assistants = () => assistantParts({ source, dayGroup, thumbnail, entryLink, laptopStatus, rerender: render, opened: openedSessions, isApart: !compact.matches });
@@ -1595,6 +1604,7 @@ const settingsPages = () =>
   [
     !compact.matches && generalSettings() && { id: 'general', name: 'Général', picture: 'settings', show: () => h('div', { class: 'settings' }, generalSettings()) },
     source.state.setup && { id: 'appareils', name: 'Appareils', picture: 'phone', about: phones().length ? `${plural(phones().length, 'appareil')} ${phones().length > 1 ? 'reliés' : 'relié'}` : 'Relier un téléphone ou une tablette', show: devicesPage },
+    source.state.setup && { id: 'relais', name: 'Relais', picture: 'relay', about: source.state.setup.relay.is_public ? 'Celui du projet' : new URL(source.state.setup.relay.url).host, show: () => relayPage({ source, count: phones().length, rerender: render }) },
     {
       id: 'assistants',
       name: 'Assistants',

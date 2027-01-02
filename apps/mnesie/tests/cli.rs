@@ -7965,6 +7965,104 @@ fn a_pc_joins_a_relay_uses_it_and_leaves_without_a_trace() {
 }
 
 #[test]
+fn the_app_moves_the_pc_to_another_relay_and_back_to_the_configured_one() {
+    let env = TestEnv::new("relay-change");
+    let old = start_relay(&env);
+    let code = "un-code-assez-long";
+    let host = TestEnv::new("relay-change-other");
+    let new = launch_relay(
+        &host,
+        &[
+            ("MNESIE_RELAY_SIGNUP", "code"),
+            ("MNESIE_RELAY_SIGNUP_CODE", code),
+        ],
+    );
+    let phone = TestPhone::pair(&env);
+    let serve = RunningServe::start(&env);
+    let setup = || serve.request("/api/setup", &[])["setup"].clone();
+    let ask = |method: &str, path: &str, url: &str, code: Option<&str>| {
+        let body = json!({"url": url, "code": code}).to_string();
+        serve.request(path, &["-X", method, "-d", body.as_str()])
+    };
+    assert_eq!(setup()["relay"]["origin"], "config");
+    assert_eq!(serve.request("/api/relay", &[])["health"], "up");
+
+    // Un relais refusé, ou un mauvais code : rien ne bouge.
+    for (url, code) in [
+        ("http://127.0.0.1:9", None),
+        (new.url.as_str(), None),
+        (old.url.as_str(), None),
+    ] {
+        assert!(ask("POST", "/api/relay/check", url, code)["error"].is_object());
+    }
+    assert!(ask("PUT", "/api/relay", &new.url, Some("faux"))["error"].is_object());
+    assert_eq!(setup()["relay"]["url"], old.url.as_str());
+    assert_eq!(setup()["devices"].as_array().map(Vec::len), Some(1));
+
+    // Un partage qui attend au relais quitté est reçu avant.
+    phone.send(
+        &env,
+        "envoi-1",
+        &json!({"v": 1, "type": "share", "text": "http://192.168.1.1/admin"}),
+    );
+    let checked = ask("POST", "/api/relay/check", &new.url, Some(code));
+    assert_eq!(checked["url"], new.url.as_str());
+    let changed = ask("PUT", "/api/relay", &new.url, Some(code));
+    assert_eq!(changed["is_old_erased"], true, "{changed}");
+    let shares =
+        fs::read_to_string(env.xdg_data.join("mnesie/relay/shares.json")).expect("Envois reçus");
+    assert!(shares.contains("envoi-1"));
+    let relay = setup()["relay"].clone();
+    assert_eq!(relay["url"], new.url.as_str());
+    assert_eq!(relay["origin"], "app");
+    assert_eq!(relay["configured_url"], old.url.as_str());
+    assert_eq!(setup()["devices"], json!([]));
+    // L'ancien relais ne connaît plus le téléphone.
+    let refused = std::process::Command::new("curl")
+        .args(["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H"])
+        .arg(format!("Authorization: Bearer {}", phone.token))
+        .arg(format!("{}/v1/messages", old.url))
+        .output()
+        .expect("curl");
+    assert_eq!(refused.stdout, b"401");
+
+    let moved = TestPhone::pair(&env);
+    assert_eq!(moved.url, new.url);
+    // Une synchronisation en cours suit le changement, sans être relancée.
+    let _sync = start_idle_sync(&env);
+    let back = ask("PUT", "/api/relay", &old.url, None);
+    assert_eq!(back["is_old_erased"], true, "{back}");
+    assert_eq!(setup()["relay"]["origin"], "config");
+    let returned = TestPhone::pair(&env);
+    assert_eq!(returned.url, old.url);
+    let started = Instant::now();
+    while returned.receive().is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "la synchronisation n'a pas suivi"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_dead_relay_does_not_hold_the_pc_back() {
+    let env = TestEnv::new("relay-dead");
+    let old = start_relay(&env);
+    let host = TestEnv::new("relay-dead-other");
+    let new = launch_relay(&host, &[("MNESIE_RELAY_SIGNUP", "open")]);
+    TestPhone::pair(&env);
+    drop(old);
+    let serve = RunningServe::start(&env);
+    assert_eq!(serve.request("/api/relay", &[])["health"], "down");
+    let body = json!({"url": new.url, "code": null}).to_string();
+    let changed = serve.request("/api/relay", &["-X", "PUT", "-d", body.as_str()]);
+    assert_eq!(changed["is_old_erased"], false, "{changed}");
+    let setup = serve.request("/api/setup", &[]);
+    assert_eq!(setup["setup"]["relay"]["url"], new.url.as_str());
+}
+
+#[test]
 fn a_relay_that_forgot_the_pc_says_what_to_do() {
     let env = instagram_env("relay-forgotten");
     let relay = launch_relay(&env, &[("MNESIE_RELAY_SIGNUP", "open")]);

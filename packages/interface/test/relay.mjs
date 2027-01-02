@@ -39,6 +39,11 @@ const serve = (state) => async (request, response) => {
   }
   const caller = [...state.devices].find(([, known]) => known === token)?.[0];
   if (!caller) return reply(401);
+  if (resource === 'account') {
+    if (request.method === 'GET') return reply(200, JSON.stringify({ id: 'essai', created_at: 0, devices: state.devices.size - 1, stored_bytes: 0 }));
+    state.devices.clear();
+    return reply(204);
+  }
   if (resource === 'devices' && last) {
     const known = state.messages.find((message) => message.sender === caller && message.message_id === last);
     if (known) return reply(known.body.equals(body) ? 200 : 409);
@@ -158,4 +163,17 @@ export const startRelay = async () => {
       return content.type === 'device' ? next(tries) : { id: message.message_id, ...content };
     },
   };
+};
+
+// Un relais qui demande un code pour inscrire un PC, sans rien de plus.
+export const startCodeRelay = async (code) => {
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    if (request.url === '/v1/relay') return response.end('{"signup":"code"}');
+    const isRight = JSON.parse(Buffer.concat(chunks).toString() || '{}').code === code;
+    return response.writeHead(isRight ? 201 : 403).end(isRight ? '{}' : '{"error":"wrong_code"}');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => (server.closeAllConnections(), server.close()) };
 };

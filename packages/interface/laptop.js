@@ -156,8 +156,16 @@ export const openLaptop = () => {
       await refresh();
       return known;
     },
-    invite: async (relay) => {
-      const invitation = await (await write('POST', '/api/devices', relay)).json();
+    relayHealth: async () => (await (await request('/api/relay')).json()).health,
+    /** Rend l'adresse du relais s'il peut servir. Rien ne change encore. */
+    checkRelay: async (relay) => (await (await write('POST', '/api/relay/check', relay)).json()).url,
+    changeRelay: async (relay) => {
+      const outcome = await (await write('PUT', '/api/relay', relay)).json();
+      await refresh();
+      return outcome;
+    },
+    invite: async () => {
+      const invitation = await (await alter('/api/devices', { method: 'POST' })).json();
       await refresh();
       return invitation;
     },
