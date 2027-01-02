@@ -8416,6 +8416,26 @@ fn the_phone_learns_which_machine_reads_for_this_pc() {
     let local = format!("{before}[relay]{relay}");
     fs::write(&config, local).expect("configuration");
     assert_eq!(hosts(), [Value::Null]);
+
+    // Une adresse illisible n'annonce rien de faux et ne retient pas le reste.
+    for address in ["llm.example/v1", "data:rien"] {
+        let broken = content.replace("https://llm.example/v1", address);
+        fs::write(&config, broken).expect("configuration");
+        assert!(hosts().is_empty(), "{address}");
+    }
+
+    fs::write(&config, &content).expect("configuration");
+    assert_eq!(hosts(), [json!("llm.example")]);
+
+    // Une app trop ancienne a pu ignorer le message : il revient le lendemain.
+    let path = env
+        .xdg_data
+        .join(format!("mnesie/relay/phone-{}.json", phone.name));
+    let mut state: Value =
+        serde_json::from_slice(&fs::read(&path).expect("état du téléphone")).expect("JSON");
+    state["settings"]["at"] = json!(0);
+    fs::write(&path, state.to_string()).expect("état du téléphone");
+    assert_eq!(hosts(), [json!("llm.example")]);
 }
 
 #[test]

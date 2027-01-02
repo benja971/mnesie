@@ -67,8 +67,9 @@ API, elle n'a que la légende, les paroles et le texte lu. Avec une API, chaque 
 une description des images et des synonymes.
 
 **Ce qui sort du PC.** Sans API ni appareil relié : les demandes aux sites que tu captures, et le
-téléchargement du modèle depuis Hugging Face. Avec une API, elle reçoit la légende, les paroles et
-quelques images de chaque contenu, 40 au plus, et tes notes dictées si tu demandes à les nettoyer. Claude Code reçoit les fiches et les images qu'il lit.
+téléchargement du modèle depuis Hugging Face. Avec une API, elle reçoit les textes de chaque contenu
+(légende, paroles, page, document, texte lu à l'écran) et 40 images au plus. Elle reçoit aussi tes
+notes dictées, si tu demandes à les nettoyer. Claude Code reçoit les fiches et les images qu'il lit.
 [Ce que voit chaque machine](https://mnesie.benjamin-niddam.dev/fonctionnement.html).
 
 ## Comment c'est fait

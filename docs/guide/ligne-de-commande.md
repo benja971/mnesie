@@ -12,6 +12,8 @@ mnesie capture inspect <capture_id>
 mnesie capture search "une expression"
 ```
 
+Sans l'app, `mnesie --download-model` télécharge le Modèle qui transcrit les vidéos, 669 Mo.
+
 `safe-web@1` capture les pages publiques, les vidéos YouTube et les publications
 Instagram ou LinkedIn. Pour ces publications, Mnésie récupère la caption et les médias
 dans leur ordre de publication. Chaque vidéo capturée produit aussi une

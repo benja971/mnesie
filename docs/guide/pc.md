@@ -57,9 +57,5 @@ enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
 Pour mettre à jour, ouvre la nouvelle AppImage d'un double clic. La commande `mnesie` est dans
 `~/.local/bin`.
 
-L'AppImage se monte avec FUSE, présent sur la plupart des bureaux Linux. Si `fusermount3`
-manque, installe le paquet `fuse3`, ou lance le fichier avec `--appimage-extract-and-run`.
-
-L'essai automatique couvre Ubuntu 22.04, 24.04 et 26.04, Debian 12, Fedora 43 et Arch, sur un
-écran virtuel. Une carte NVIDIA avec le pilote propriétaire affiche la fenêtre sans
-accélération. Alpine et les PC ARM ne sont pas essayés.
+Une carte NVIDIA avec le pilote propriétaire affiche la fenêtre sans accélération. Si rien ne s'ouvre,
+ou pour savoir quelles distributions sont essayées, voir le [README](../../README.md#pc-sous-linux).

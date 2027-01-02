@@ -27,7 +27,8 @@ tu veux essayer :
 - **Instagram, LinkedIn et YouTube** : un [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) récent. Celui
   des distributions est souvent trop vieux.
 - **Transcription** : `parakeet-cli`, à compiler depuis
-  [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Sans lui, tout le reste marche.
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Le modèle,
+  669 Mo, vient avec `mnesie --download-model` ou à l'ouverture de l'app. Sans eux, tout le reste marche.
 
 ### Avec Nix
 

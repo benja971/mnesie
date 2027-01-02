@@ -43,6 +43,8 @@ const REREAD_DELAY: Duration = Duration::from_mins(1);
 const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
 /// Entrées envoyées en même temps à un appareil.
 const PARALLEL_DELIVERIES: usize = 8;
+/// Une app trop ancienne ignore les réglages : ils repartent, pour qu'elle les ait une fois à jour.
+const SETTINGS_REPEAT: Duration = Duration::from_hours(24);
 /// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
 
@@ -415,6 +417,27 @@ impl Failure {
 
 type Shares = BTreeMap<String, Share>;
 
+/// Réglages de ce PC à montrer sur un téléphone.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Settings {
+    /// Machine qui reçoit ce que ce PC fait lire à un modèle. `None` sans modèle distant.
+    model_host: Option<String>,
+}
+
+impl Settings {
+    fn read() -> Result<Self> {
+        let remote = Config::load()?.remote_derive;
+        let model_host = remote.as_ref().map(RemoteDeriveConfig::host).transpose()?;
+        Ok(Self { model_host })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SentSettings {
+    settings: Settings,
+    at: u64,
+}
+
 /// Ce que le téléphone a déjà reçu.
 #[derive(Default, Serialize, Deserialize)]
 struct Sent {
@@ -423,8 +446,7 @@ struct Sent {
     /// Capture dont vient la miniature, par Entrée.
     thumbnails: BTreeMap<String, String>,
     statuses: BTreeMap<String, String>,
-    /// Dernier réglage de ce PC envoyé.
-    settings: Option<Value>,
+    settings: Option<SentSettings>,
     /// La liste complète a été annoncée après le premier envoi.
     complete: bool,
 }
@@ -566,9 +588,13 @@ impl Sync {
         if self.advance(&entries)? {
             entries = entries::entries()?;
         }
+        // Une configuration illisible ne retient pas les fiches : le téléphone garde ce qu'il sait.
+        let settings = Settings::read()
+            .inspect_err(|error| eprintln!("réglages pas envoyés aux téléphones : {error:#}"))
+            .ok();
         let mut complete = true;
         for phone in relay::phones()? {
-            match self.update_phone(&phone, &entries)? {
+            match self.update_phone(&phone, &entries, settings.as_ref())? {
                 Delivery::Delivered => {}
                 Delivery::MailboxFull => complete = false,
                 Delivery::Gone => eprintln!("{} n'est plus relié au relais", phone.name),
@@ -904,7 +930,12 @@ impl Sync {
         Ok(changed)
     }
 
-    fn update_phone(&self, phone: &Phone, entries: &[Entry]) -> Result<Delivery> {
+    fn update_phone(
+        &self,
+        phone: &Phone,
+        entries: &[Entry],
+        settings: Option<&Settings>,
+    ) -> Result<Delivery> {
         let path = relay::phone_state_path(&phone.name)?;
         let mut outbox = Outbox {
             client: &self.client,
@@ -926,7 +957,10 @@ impl Sync {
             Ok(Delivery::Delivered)
         };
         // « Terminé » part après la fiche : le téléphone peut alors l'ouvrir.
-        let mut delivery = outbox.settings()?;
+        let mut delivery = match settings {
+            Some(settings) => outbox.settings(settings)?,
+            None => Delivery::Delivered,
+        };
         if delivery == Delivery::Delivered {
             delivery = statuses(&mut outbox, false)?;
         }
@@ -1044,19 +1078,20 @@ impl Outbox<'_> {
         Ok(delivery)
     }
 
-    /// Dit au téléphone qui reçoit ce que ce PC fait lire à un modèle.
-    fn settings(&mut self) -> Result<Delivery> {
-        let host = Config::load()?
-            .remote_derive
-            .as_ref()
-            .and_then(RemoteDeriveConfig::host);
-        let settings = json!({"model_host": host});
-        if self.sent.settings.as_ref() == Some(&settings) {
+    fn settings(&mut self, settings: &Settings) -> Result<Delivery> {
+        let now = now_secs();
+        let is_known = self.sent.settings.as_ref().is_some_and(|sent| {
+            sent.settings == *settings && now.saturating_sub(sent.at) < SETTINGS_REPEAT.as_secs()
+        });
+        if is_known {
             return Ok(Delivery::Delivered);
         }
-        let delivery = self.deliver("settings", settings.clone())?;
+        let delivery = self.deliver("settings", json!(settings))?;
         if delivery == Delivery::Delivered {
-            self.sent.settings = Some(settings);
+            self.sent.settings = Some(SentSettings {
+                settings: settings.clone(),
+                at: now,
+            });
             self.save()?;
         }
         Ok(delivery)

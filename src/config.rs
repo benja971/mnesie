@@ -70,12 +70,13 @@ pub struct RemoteDeriveConfig {
 }
 
 impl RemoteDeriveConfig {
-    /// Machine qui reçoit les contenus, à montrer à la personne. `None` si l'adresse est illisible.
-    pub fn host(&self) -> Option<String> {
-        Url::parse(&self.base_url)
-            .ok()?
+    /// Machine qui reçoit les contenus, à montrer à la personne.
+    pub fn host(&self) -> Result<String> {
+        let url = Url::parse(&self.base_url).context("reading remote_derive.base_url")?;
+        let host = url
             .host_str()
-            .map(str::to_string)
+            .context("remote_derive.base_url names no machine")?;
+        Ok(host.to_string())
     }
 }
 
