@@ -430,7 +430,7 @@ pub(super) fn acquire(
     let limits = &job.policy.snapshot.limits;
     let budget = ResourceBudget::new(
         staging,
-        job.created_at,
+        job.started_at(),
         limits.duration_limit_secs,
         limits.disk_byte_limit,
     )

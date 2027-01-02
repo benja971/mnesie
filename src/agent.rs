@@ -353,6 +353,9 @@ pub struct Job {
     operation: JobOperation,
     policy: Policy,
     created_at: u64,
+    /// Absent tant que le Job attend, et dans ceux d'une ancienne version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started_at: Option<u64>,
     updated_at: u64,
     worker_pid: Option<u32>,
     capture_id: Option<String>,
@@ -360,6 +363,9 @@ pub struct Job {
     derive_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_of: Option<String>,
+    /// Le lot qui attend ce Job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_id: Option<String>,
     #[serde(default)]
     child_capture_ids: Vec<String>,
     #[serde(default)]
@@ -367,6 +373,25 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     batch_items: Vec<BatchItem>,
     error: Option<StructuredError>,
+}
+
+impl Job {
+    /// Début du délai accordé au Job : l'attente dans la file n'en fait pas partie.
+    fn started_at(&self) -> u64 {
+        self.started_at.unwrap_or(self.created_at)
+    }
+
+    /// Ce qui complète une Capture déjà gardée laisse passer les nouveaux contenus : un
+    /// Envoi n'attend ni une reprise, ni une partie détaillée.
+    const fn yields_to_sends(&self) -> bool {
+        self.batch_id.is_none()
+            && match self.operation {
+                JobOperation::Derive { .. } | JobOperation::Reextract { .. } => true,
+                JobOperation::Capture { .. }
+                | JobOperation::Continue { .. }
+                | JobOperation::KnowledgeBatch { .. } => false,
+            }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1481,7 +1506,7 @@ fn create_job(
     operation: JobOperation,
     retry_of: Option<String>,
 ) -> Result<()> {
-    let job = enqueue_job(source, policy, operation, retry_of)?;
+    let job = enqueue_job(source, policy, operation, retry_of, None)?;
     print_json(&CreatedJob { job: &job })
 }
 
@@ -1490,6 +1515,7 @@ fn enqueue_job(
     policy: Policy,
     operation: JobOperation,
     retry_of: Option<String>,
+    batch_id: Option<String>,
 ) -> Result<Job> {
     let now = now_secs();
     let job = Job {
@@ -1499,11 +1525,13 @@ fn enqueue_job(
         operation,
         policy,
         created_at: now,
+        started_at: None,
         updated_at: now,
         worker_pid: None,
         capture_id: None,
         derive_id: None,
         retry_of,
+        batch_id,
         child_capture_ids: Vec::new(),
         checkpoint: None,
         batch_items: Vec::new(),
@@ -1616,6 +1644,7 @@ fn run_knowledge_batch(job: &Job) -> Result<()> {
             job.policy.clone(),
             JobOperation::Capture { renderer: None },
             None,
+            Some(job.id.clone()),
         )?;
         item.capture_job_id = Some(capture_job.id.clone());
         let Some(capture_job) = wait_for_batch_child(&job.id, &capture_job.id)? else {
@@ -1759,6 +1788,7 @@ fn publish_card(
             parameters: Value::Object(serde_json::Map::new()),
         },
         None,
+        Some(batch_id.to_string()),
     )?;
     let Some(job) = wait_for_batch_child(batch_id, &job.id)? else {
         return Ok(None);
@@ -1970,7 +2000,7 @@ fn resolve_discoveries(job: &Job, parent_capture_id: &str) -> Result<()> {
         let staging = job_staging_dir(&job.id)?;
         let deadline = UNIX_EPOCH
             .checked_add(Duration::from_secs(
-                job.created_at
+                job.started_at()
                     .saturating_add(job.policy.snapshot.limits.duration_limit_secs),
             ))
             .context("calculating discovery resolution deadline")?;
@@ -2625,7 +2655,7 @@ impl Acquisition for LocalAcquisition<'_> {
         let is_cancelled = || Ok(read_job(&self.job.id)?.state == "cancelled");
         let budget = ResourceBudget::new(
             staging,
-            self.job.created_at,
+            self.job.started_at(),
             self.job.policy.snapshot.limits.duration_limit_secs,
             self.job.policy.snapshot.limits.disk_byte_limit,
         )
@@ -2647,7 +2677,7 @@ impl Acquisition for LocalAcquisition<'_> {
         let is_cancelled = || Ok(read_job(&self.job.id)?.state == "cancelled");
         let budget = ResourceBudget::new(
             capture.staging(),
-            self.job.created_at,
+            self.job.started_at(),
             self.job.policy.snapshot.limits.duration_limit_secs,
             self.job.policy.snapshot.limits.disk_byte_limit,
         )
@@ -2986,7 +3016,7 @@ fn ocr_image(
                 error,
             ))
         })?;
-    let mut command = Command::new("tesseract");
+    let mut command = tesseract();
     command.args([target.image_path, Path::new("stdout"), Path::new("tsv")]);
     let output = budget
         .output(&mut command)
@@ -3025,6 +3055,14 @@ fn ocr_image(
     .map_err(|error| Box::new(ocr_extraction_failure(provider.clone(), error)))?;
     extraction.proof_artifact_id = target.proof_artifact_id.to_string();
     Ok((extraction, provider))
+}
+
+/// Un seul cœur par lecture : deux `tesseract` qui se disputent les mêmes mettent des
+/// minutes au lieu d'une seconde, et deux Captures lisent souvent en même temps.
+fn tesseract() -> Command {
+    let mut command = Command::new("tesseract");
+    command.env("OMP_THREAD_LIMIT", "1");
+    command
 }
 
 /// Lit le texte des images fixes, puis celui des Frames choisies : lire toutes les
@@ -3860,7 +3898,7 @@ fn capture_frame_ocr(
     budget: &ResourceBudget<'_>,
 ) -> bool {
     let result = (|| -> Result<()> {
-        let mut command = Command::new("tesseract");
+        let mut command = tesseract();
         command.args([
             staging.join(&frame.path).as_path(),
             Path::new("stdout"),
@@ -4203,12 +4241,11 @@ fn start_job(job_id: &str) -> Result<Option<Job>> {
             unlock_jobs(&repository_lock)?;
             return Ok(None);
         }
-        let has_capacity =
-            running_jobs()? < usize::from(job.policy.snapshot.limits.concurrency_limit);
-        let is_next = next_queued_job_id()?.as_deref() == Some(job_id);
-        if has_capacity && is_next {
+        let queue = job_queue()?;
+        if queue.admits(&job) {
             job.state = "running".to_string();
             job.updated_at = now_secs();
+            job.started_at = Some(job.updated_at);
             job.worker_pid = Some(std::process::id());
             write_job(&job)?;
             append_job_event(job_id, "running")?;
@@ -6411,8 +6448,31 @@ fn lock_jobs() -> Result<File> {
     Ok(file)
 }
 
-fn running_jobs() -> Result<usize> {
-    let mut active: usize = 0;
+/// Les Jobs en cours et le prochain à partir.
+#[derive(Default)]
+struct JobQueue {
+    running: usize,
+    /// Parmi eux, ceux qui laissent passer les Envois.
+    yielding: usize,
+    next_id: Option<String>,
+}
+
+impl JobQueue {
+    /// Un Job qui laisse passer les Envois ne prend jamais la dernière place : un nouvel
+    /// Envoi part donc aussitôt, même pendant une longue reprise.
+    fn admits(&self, job: &Job) -> bool {
+        let limit = usize::from(job.policy.snapshot.limits.concurrency_limit);
+        let yielding_limit = limit.saturating_sub(1).max(1);
+        self.next_id.as_deref() == Some(&job.id)
+            && self.running < limit
+            && (!job.yields_to_sends() || self.yielding < yielding_limit)
+    }
+}
+
+/// Lit la file : les nouveaux contenus d'abord, puis le plus ancien.
+fn job_queue() -> Result<JobQueue> {
+    let mut queue = JobQueue::default();
+    let mut waiting = Vec::new();
     for entry in fs::read_dir(jobs_dir()?).context("listing Jobs")? {
         let entry = entry.context("reading Job directory entry")?;
         if entry
@@ -6427,35 +6487,25 @@ fn running_jobs() -> Result<usize> {
             Err(error) if is_not_found(&error) => continue,
             Err(error) => return Err(error),
         };
-        if job.state == "running" && !matches!(job.operation, JobOperation::KnowledgeBatch { .. }) {
-            active = active.checked_add(1).context("counting active Jobs")?;
-        }
-    }
-    Ok(active)
-}
-
-fn next_queued_job_id() -> Result<Option<String>> {
-    let mut queued = Vec::new();
-    for entry in fs::read_dir(jobs_dir()?).context("listing queued Jobs")? {
-        let entry = entry.context("reading queued Job directory entry")?;
-        if entry
-            .path()
-            .extension()
-            .is_none_or(|extension| extension != "json")
-        {
-            continue;
-        }
-        let job: Job = match read_json(&entry.path()) {
-            Ok(job) => job,
-            Err(error) if is_not_found(&error) => continue,
-            Err(error) => return Err(error),
-        };
         if job.state == "queued" {
-            queued.push((job.created_at, job.id));
+            waiting.push((job.yields_to_sends(), job.created_at, job.id));
+        } else if job.state == "running"
+            && !matches!(job.operation, JobOperation::KnowledgeBatch { .. })
+        {
+            queue.running = queue
+                .running
+                .checked_add(1)
+                .context("counting active Jobs")?;
+            if job.yields_to_sends() {
+                queue.yielding = queue
+                    .yielding
+                    .checked_add(1)
+                    .context("counting active Jobs")?;
+            }
         }
     }
-    queued.sort_unstable();
-    Ok(queued.into_iter().next().map(|(_, id)| id))
+    queue.next_id = waiting.into_iter().min().map(|(_, _, id)| id);
+    Ok(queue)
 }
 
 fn unlock_job(file: &File) -> Result<()> {
