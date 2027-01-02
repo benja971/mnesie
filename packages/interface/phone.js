@@ -303,9 +303,9 @@ const APPLY = {
       store('thumbnails').put({ blob: toBlob(image), covers: posts, updated_at: date }, id);
     }
   },
-  settings: async (store, { model_host: host, updated_at: date }) => {
+  settings: async (store, { model_host: host, ai, updated_at: date }) => {
     const known = await result(store('meta').get('settings'));
-    if (isNewer(date, known?.updated_at)) store('meta').put({ model_host: host, updated_at: date }, 'settings');
+    if (isNewer(date, known?.updated_at)) store('meta').put({ model_host: host, ai, updated_at: date }, 'settings');
   },
   assistants: async (store, { known, sessions, updated_at: date }) => {
     const before = await result(store('meta').get('assistants'));
@@ -443,6 +443,8 @@ export const openPhone = () => {
     state.heardAt = heard;
     // `undefined` : le PC ne l'a pas encore dit. `null` : il n'a pas de modèle distant.
     state.modelHost = settings?.model_host;
+    // Un PC plus ancien ne nomme que la machine.
+    state.ai = settings?.ai ?? (settings?.model_host ? { host: settings.model_host } : settings?.model_host);
     state.assistants = assistantsFrom(assistants);
     state.unreadable = progress.unreadable;
     state.loaded = true;

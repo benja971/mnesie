@@ -105,7 +105,7 @@
           # Un programme qui lance Mnésie, comme Claude Code sur NixOS, peut lui léguer ses
           # bibliothèques : `ffmpeg` les chargerait à la place des siennes et ne démarrerait pas.
           wrapProgram "$out/bin/mnesie" --unset LD_LIBRARY_PATH --prefix PATH : ${
-            pkgs.lib.makeBinPath [ helpers pkgs.ffmpeg pkgs.whisper-cpp pkgs.yt-dlp pkgs.curl ]
+            pkgs.lib.makeBinPath [ helpers pkgs.ffmpeg pkgs.whisper-cpp pkgs.yt-dlp pkgs.curl pkgs.libsecret ]
           }
         '';
       };
@@ -193,6 +193,7 @@
             pkgs.rustfmt
 
             pkgs.ffmpeg
+            pkgs.libsecret
             pkgs.poppler-utils
             pkgs.tesseract
             # `parakeet-cli` : le projet whisper.cpp le livre, d'où le nom du paquet.

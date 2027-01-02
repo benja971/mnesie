@@ -113,6 +113,10 @@ L’opération indépendante enregistrée pour une Capture, avec son Provider, s
 Le programme ou composant qui réalise une capacité de Capture, avec ses
 paramètres et dépendances versionnées.
 
+**IA**:
+Le modèle que la personne branche pour décrire ses Sources, avec son service, son adresse et sa
+clé. Le Provider `mnesie-remote-derive` lui parle.
+
 **PageRenderer**:
 Le Provider Web qui produit le DOM stabilisé, le Markdown, les découvertes et
 les preuves visuelles d’une page publique.

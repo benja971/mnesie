@@ -54,6 +54,7 @@ mod instagram_profile;
 mod key_images;
 mod library;
 mod mcp;
+mod own_ai;
 mod pairing;
 mod publication;
 mod reextract;

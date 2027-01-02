@@ -164,6 +164,23 @@ export const openLaptop = () => {
       await refresh();
       return outcome;
     },
+    /** Les modèles d'Ollama sur ce PC qui lisent les images. */
+    localModels: async () => (await request('/api/ai/local-models')).json(),
+    /** Essaie une IA avec une image de Mnésie. Rien ne change encore. */
+    checkAi: async (ai) => (await write('POST', '/api/ai/check', ai)).json(),
+    connectAi: async (ai) => {
+      await write('PUT', '/api/ai', ai);
+      await refresh();
+    },
+    unplugAi: async () => {
+      await alter('/api/ai', { method: 'DELETE' });
+      await refresh();
+    },
+    /** Reprend l'IA de config.toml. */
+    restoreAi: async () => {
+      await alter('/api/ai/restore', { method: 'POST' });
+      await refresh();
+    },
     invite: async () => {
       const invitation = await (await alter('/api/devices', { method: 'POST' })).json();
       await refresh();
