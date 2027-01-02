@@ -43,9 +43,44 @@ Les chemins en `src/` sont dans `apps/mnesie/`.
    en est une copie en JavaScript, pour chercher PC éteint. Un test compare les deux
    (`packages/interface/test/search.test.mjs`).
 
-Tout est dans `~/.local/share/mnesie`, en fichiers JSON à côté des médias. L'index de recherche se
-reconstruit depuis ces fichiers. La configuration est dans `~/.config/mnesie/config.toml`, avec ses
-réglages décrits dans `src/config.rs`.
+Tout est dans `~/.local/share/mnesie`, en fichiers JSON à côté des médias : voir
+[les données sur le disque](guide/donnees.md). L'index de recherche se reconstruit depuis ces
+fichiers. La configuration est dans `~/.config/mnesie/config.toml`, avec ses réglages décrits dans
+`src/config.rs`.
+
+## Du téléphone au PC, et retour
+
+```mermaid
+sequenceDiagram
+  participant T as Téléphone
+  participant R as Relais
+  participant P as Ton PC
+  participant S as Site du lien
+  participant M as Modèle distant, facultatif
+  T->>R: Partage, chiffré
+  Note over R: Garde l'enveloppe,<br/>sans pouvoir la lire
+  P->>R: Demande ses messages
+  R->>P: Partage, chiffré
+  Note over P: Déchiffre, puis écrit<br/>le partage sur le disque
+  P->>R: Bien reçu
+  Note over R: Efface l'enveloppe
+  P->>S: Télécharge le contenu
+  Note over P: Transcription, texte à l'écran,<br/>première Fiche
+  P->>R: Fiche et miniature, chiffrées
+  R->>T: Fiche et miniature, chiffrées
+  opt Un modèle est configuré
+    P->>M: Textes et images
+    M->>P: Description
+    P->>R: Fiche décrite, chiffrée
+    R->>T: Fiche décrite, chiffrée
+  end
+  Note over T: Garde les fiches :<br/>la recherche marche PC éteint
+```
+
+Le PC et le téléphone ne se parlent jamais directement, et peuvent être allumés à des heures
+différentes : le relais garde les messages en attendant. La clé passe une seule fois de l'un à l'autre,
+dans le QR code. Le relais ne l'a jamais : il ne voit que des tailles, des dates et des identifiants
+d'appareil. Sans appareil relié, rien ne passe par lui. Le détail des messages est dans [son README](../apps/relay/README.md#messages).
 
 ## Par où commencer
 
