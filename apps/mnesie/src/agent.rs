@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::error::ErrorKind;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 use fs2::FileExt;
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ mod assistants;
 mod autostart;
 mod background;
 mod caller;
+mod capabilities;
 mod derive;
 mod descriptions;
 mod devices;
@@ -56,6 +57,7 @@ mod instagram_profile;
 mod key_images;
 mod library;
 mod mcp;
+mod model;
 mod own_ai;
 mod pairing;
 mod publication;
@@ -74,7 +76,20 @@ mod web_capture;
 mod youtube_capture;
 mod youtube_post;
 
+use capabilities::{
+    blocked_capability, extraction, failed_capability, has_missing_capability, provider,
+    provider_path, provider_succeeded, record_capability_failure, unresolved_provider,
+    unresolved_provider_for,
+};
 pub use error::{AgentErrorCode, CodedError, coded_error};
+use model::{
+    ArtifactMetadata, BatchItem, Capability, DescriptionState, Discovery, Extraction, ImageRegion,
+    Job, JobOperation, LOCAL_DERIVE_PROVIDER, LedgerEvent, Locator, MANIFEST_FORMAT_VERSION,
+    MODEL_MISSING, Manifest, NOT_APPLICABLE, Proof, Provider, ProviderDependency, QueuedDiscovery,
+    REMOTE_DERIVE_PROVIDER, Recipe, RecipeKind, RecipeTarget, Reference, RemoteMediaProvenance,
+    RemoteProvenance, ResolutionCheckpoint, SourceIdentity, StructuredError, UNCERTAIN,
+    WebRenderer, discovery_id,
+};
 use publication::{Acquisition, AcquisitionResult, PreparedCapture, Publication};
 pub use storage::ai_lock_path;
 use storage::{
@@ -84,12 +99,6 @@ use storage::{
     unlock_jobs, validate_id, write_json,
 };
 
-/// État d'une Capability sans objet pour ce média.
-const NOT_APPLICABLE: &str = "not_applicable";
-/// Une transcription qui attend le Modèle : elle se refait quand il arrive.
-const MODEL_MISSING: &str = "transcription_model_missing";
-/// Une transcription publiée, mais dont une partie est mal lue.
-const UNCERTAIN: &str = "uncertain";
 const REPLACED_TRANSCRIBER: &str = "whisper-cli";
 const POLICY_NAME: &str = "safe-local@1";
 const DEFAULT_PAGE_LIMIT: usize = 20;
@@ -157,14 +166,11 @@ const DETAIL_ID: &str = "detail";
 const KNOWLEDGE_STATEMENT_PREFIXES: &[&str] = &["La Source indique :", "Outils cités :"];
 /// Énoncé que seule une Fiche décrite par un modèle contient.
 const DESCRIPTION_ID: &str = "description-resume";
-const LOCAL_DERIVE_PROVIDER: &str = "mnesie-local-derive";
-const REMOTE_DERIVE_PROVIDER: &str = "mnesie-remote-derive";
 const REMOTE_DERIVE_POLICY_NAME: &str = "remote-derive@1";
 const JOB_QUEUE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_BATCH_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const DEFAULT_READ_LENGTH: usize = 8 * 1024;
 const MAX_READ_LENGTH: usize = 1024 * 1024;
-pub const MANIFEST_FORMAT_VERSION: u8 = 1;
 
 #[derive(Parser)]
 #[command(name = "mnesie", version)]
@@ -393,371 +399,9 @@ struct PolicyDocument {
     snapshot: PolicySnapshot,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Job {
-    #[serde(rename = "job_id")]
-    id: String,
-    state: String,
-    source: String,
-    #[serde(default)]
-    operation: JobOperation,
-    policy: Policy,
-    created_at: u64,
-    /// Absent tant que le Job attend, et dans ceux d'une ancienne version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    started_at: Option<u64>,
-    updated_at: u64,
-    worker_pid: Option<u32>,
-    capture_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    derive_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_of: Option<String>,
-    /// Le lot qui attend ce Job.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    batch_id: Option<String>,
-    #[serde(default)]
-    child_capture_ids: Vec<String>,
-    #[serde(default)]
-    checkpoint: Option<ResolutionCheckpoint>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    batch_items: Vec<BatchItem>,
-    error: Option<StructuredError>,
-}
-
-impl Job {
-    /// Début du délai accordé au Job : l'attente dans la file n'en fait pas partie.
-    fn started_at(&self) -> u64 {
-        self.started_at.unwrap_or(self.created_at)
-    }
-
-    /// Ce qui complète une Capture déjà gardée laisse passer les nouveaux contenus : un
-    /// Envoi n'attend ni une reprise, ni une partie détaillée.
-    const fn yields_to_sends(&self) -> bool {
-        self.batch_id.is_none()
-            && match self.operation {
-                JobOperation::Derive { .. } | JobOperation::Reextract { .. } => true,
-                JobOperation::Capture { .. }
-                | JobOperation::Continue { .. }
-                | JobOperation::KnowledgeBatch { .. } => false,
-            }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct BatchItem {
-    source: String,
-    capture_job_id: Option<String>,
-    capture_id: Option<String>,
-    derive_job_id: Option<String>,
-    derive_id: Option<String>,
-    /// La Fiche disponible : l'extractive d'abord, puis la description.
-    reference: Option<Reference>,
-    /// `None` quand le lot ne demande rien à un modèle distant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    description: Option<DescriptionState>,
-    error: Option<StructuredError>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum DescriptionState {
-    Pending,
-    Published,
-    Failed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum JobOperation {
-    Capture {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        renderer: Option<WebRenderer>,
-    },
-    Continue {
-        parent_capture_id: String,
-        discovery_ids: Vec<String>,
-    },
-    Reextract {
-        capture_id: String,
-    },
-    Derive {
-        capture_id: String,
-        recipe: Recipe,
-        #[serde(deserialize_with = "former_name::provider")]
-        provider: String,
-        parameters: Value,
-    },
-    KnowledgeBatch {
-        sources: Vec<String>,
-        derive_policy: Policy,
-        #[serde(deserialize_with = "former_name::provider")]
-        provider: String,
-    },
-}
-
-impl Default for JobOperation {
-    fn default() -> Self {
-        Self::Capture { renderer: None }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
-enum WebRenderer {
-    Lightpanda,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
-enum RecipeKind {
-    KnowledgeCard,
-    StructuredSummary,
-    ProvenClaims,
-    Checklist,
-    MarkdownNote,
-    SourcedAnswer,
-    Detail,
-}
-
-impl RecipeKind {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::KnowledgeCard => "knowledge-card",
-            Self::StructuredSummary => "structured-summary",
-            Self::ProvenClaims => "proven-claims",
-            Self::Checklist => "checklist",
-            Self::MarkdownNote => "markdown-note",
-            Self::SourcedAnswer => "sourced-answer",
-            Self::Detail => crate::detail_derive::RECIPE,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Recipe {
-    kind: RecipeKind,
-    target: RecipeTarget,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum RecipeTarget {
-    Capture { capture_id: String },
-    References { references: Vec<Reference> },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ResolutionCheckpoint {
-    queue: Vec<QueuedDiscovery>,
-    attempted_sources: u8,
-    downloaded_bytes: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct QueuedDiscovery {
-    discovery_id: String,
-    source: String,
-    depth: u8,
-    order: u32,
-    #[serde(default)]
-    order_path: Vec<u32>,
-    ancestors: Vec<String>,
-    #[serde(default)]
-    kind: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct StructuredError {
-    code: String,
-    message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    capability: Option<String>,
-}
-
-impl std::fmt::Display for StructuredError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for StructuredError {}
-
 #[derive(Serialize)]
 struct CreatedJob<'a> {
     job: &'a Job,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Manifest {
-    #[serde(
-        default = "legacy_manifest_format_version",
-        deserialize_with = "deserialize_manifest_format_version"
-    )]
-    format_version: u8,
-    capture_id: String,
-    #[serde(default = "legacy_capture_version")]
-    capture_version: u64,
-    source: SourceIdentity,
-    policy: Policy,
-    published_at: u64,
-    proof: Proof,
-    #[serde(default)]
-    extractions: Vec<Extraction>,
-    #[serde(default)]
-    capabilities: Vec<Capability>,
-    #[serde(default)]
-    artifacts: Vec<Proof>,
-    #[serde(default)]
-    discoveries: Vec<Discovery>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    remote_provenance: Option<RemoteProvenance>,
-}
-
-const fn legacy_manifest_format_version() -> u8 {
-    MANIFEST_FORMAT_VERSION
-}
-
-const fn legacy_capture_version() -> u64 {
-    1
-}
-
-fn deserialize_manifest_format_version<'de, D>(deserializer: D) -> std::result::Result<u8, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let version = u8::deserialize(deserializer)?;
-    if version != MANIFEST_FORMAT_VERSION {
-        return Err(serde::de::Error::custom(format!(
-            "unsupported Capture manifest format version {version}"
-        )));
-    }
-    Ok(version)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct RemoteProvenance {
-    requested_url: String,
-    final_url: String,
-    mime: String,
-    sha256: String,
-    size_bytes: u64,
-    redirect_chain: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    canonical_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    platform: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    post_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    author: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    account_handle: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    published_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    media: Vec<RemoteMediaProvenance>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct RemoteMediaProvenance {
-    order: u32,
-    requested_url: String,
-    final_url: String,
-    mime: String,
-    sha256: String,
-    size_bytes: u64,
-    redirect_chain: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SourceIdentity {
-    locator: String,
-    sha256: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Proof {
-    artifact_id: String,
-    path: String,
-    mime: String,
-    sha256: String,
-    size_bytes: u64,
-    locator: Locator,
-    created_at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    order: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Extraction {
-    artifact_id: String,
-    path: String,
-    mime: String,
-    sha256: String,
-    size_bytes: u64,
-    locator: Option<Locator>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    locator_provider: Option<Provider>,
-    provider: Provider,
-    proof_artifact_id: String,
-    created_at: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Capability {
-    name: String,
-    state: String,
-    provider: Provider,
-    error: Option<StructuredError>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Provider {
-    name: String,
-    version: String,
-    parameters: Value,
-    dependencies: Vec<ProviderDependency>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ProviderDependency {
-    name: String,
-    version: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum Locator {
-    File,
-    Url {
-        value: String,
-    },
-    MediaTimestamp {
-        timestamps_secs: Vec<f64>,
-    },
-    PdfPages {
-        first_page: u32,
-        last_page: u32,
-    },
-    ImageRegions {
-        regions: Vec<ImageRegion>,
-    },
-    FrameRegions {
-        timestamps_secs: Vec<f64>,
-        regions: Vec<ImageRegion>,
-    },
-    CssSelector {
-        value: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct ImageRegion {
-    left: u32,
-    top: u32,
-    width: u32,
-    height: u32,
 }
 
 #[derive(Serialize)]
@@ -765,43 +409,6 @@ struct InspectedCapture {
     manifest: Manifest,
     ledger: Vec<LedgerEvent>,
     derivatives: Vec<derive::Derivative>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LedgerEvent {
-    event: String,
-    at: u64,
-    job_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    details: Option<Value>,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
-struct Reference {
-    capture_id: String,
-    artifact_id: String,
-    sha256: String,
-    locator: Option<Locator>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Discovery {
-    #[serde(default, rename = "discovery_id")]
-    id: String,
-    source: String,
-    parent: Reference,
-    locator: Locator,
-    order: u32,
-    status: String,
-    reason: String,
-    #[serde(default)]
-    kind: Option<String>,
-}
-
-fn discovery_id(parent: &Reference, source: &str, locator: &Locator, order: u32) -> Result<String> {
-    let identity = serde_json::to_vec(&(parent, source, locator, order))
-        .context("serializing Discovery identity")?;
-    Ok(sha256_bytes(&identity))
 }
 
 #[derive(Deserialize)]
@@ -847,23 +454,6 @@ struct ReadArtifact {
     artifact: ArtifactMetadata,
     reference: Reference,
     content: ReadContent,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-struct ArtifactMetadata {
-    artifact_id: String,
-    path: String,
-    mime: String,
-    sha256: String,
-    size_bytes: u64,
-    locator: Option<Locator>,
-    created_at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    provider: Option<Provider>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    proof_artifact_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    order: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -2483,24 +2073,6 @@ fn binary_extension(path: &Path, mime: &str) -> Result<Option<&'static str>> {
     })
 }
 
-impl JobOperation {
-    /// Une Fiche demandée à ce Provider, et non la partie détaillée.
-    fn describes_with(&self, wanted: &str) -> bool {
-        matches!(self, Self::Derive { recipe, provider, .. }
-            if recipe.kind == RecipeKind::KnowledgeCard && provider == wanted)
-    }
-
-    fn discovery_ids(&self) -> &[String] {
-        match self {
-            Self::Continue { discovery_ids, .. } => discovery_ids,
-            Self::Capture { .. }
-            | Self::Reextract { .. }
-            | Self::Derive { .. }
-            | Self::KnowledgeBatch { .. } => &[],
-        }
-    }
-}
-
 fn job_staging_dir(job_id: &str) -> Result<PathBuf> {
     let path = repository_dir()?.join("job-staging").join(job_id);
     fs::create_dir_all(&path)
@@ -3227,14 +2799,6 @@ fn pdf_page_count(proof_path: &Path, budget: &ResourceBudget<'_>) -> Result<u32>
         .find_map(|line| line.strip_prefix("Pages:")?.trim().parse::<u32>().ok())
         .filter(|pages| *pages > 0)
         .context("reading PDF page count")
-}
-
-fn provider_succeeded(name: &str, output: &std::process::Output) -> Result<()> {
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    bail!("{name} failed with {}: {}", output.status, stderr.trim());
 }
 
 fn parse_tesseract_tsv(bytes: &[u8]) -> Result<(String, Vec<ImageRegion>)> {
@@ -4001,43 +3565,6 @@ fn capture_frame_ocr(
     }
 }
 
-/// Vrai si une étape a échoué ou n'a pas pu être tentée. Une vidéo muette n'a
-/// rien à transcrire : il ne lui manque rien.
-fn has_missing_capability(manifest: &Manifest) -> bool {
-    manifest.capabilities.iter().any(|capability| {
-        !matches!(
-            capability.state.as_str(),
-            "succeeded" | NOT_APPLICABLE | UNCERTAIN
-        )
-    })
-}
-
-fn failed_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {
-    Capability {
-        name: name.to_string(),
-        state: "failed".to_string(),
-        provider,
-        error: Some(StructuredError {
-            code: "capability_failed".to_string(),
-            message: format!("{error:#}"),
-            capability: None,
-        }),
-    }
-}
-
-fn blocked_capability(name: &str, provider: Provider, error: &anyhow::Error) -> Capability {
-    Capability {
-        name: name.to_string(),
-        state: "not_attempted".to_string(),
-        provider,
-        error: Some(StructuredError {
-            code: "capability_blocked".to_string(),
-            message: format!("required capability failed: {error:#}"),
-            capability: None,
-        }),
-    }
-}
-
 fn record_media_setup_failure(manifest: &mut Manifest, error: &anyhow::Error) {
     for capability in ["audio-extraction", "transcription", "frames"] {
         record_capability_failure(manifest, capability, error);
@@ -4061,27 +3588,6 @@ fn first_denied_provider<'a>(policy: &Policy, providers: &[&'a str]) -> Option<&
 
 fn denied_provider_error(provider: &str) -> anyhow::Error {
     anyhow::anyhow!("Provider `{provider}` is not allowed by Policy")
-}
-
-fn record_capability_failure(manifest: &mut Manifest, name: &str, error: &anyhow::Error) {
-    if let Some(capability) = manifest
-        .capabilities
-        .iter_mut()
-        .find(|capability| capability.name == name)
-    {
-        capability.state = "failed".to_string();
-        capability.error = Some(StructuredError {
-            code: "capability_failed".to_string(),
-            message: format!("{error:#}"),
-            capability: None,
-        });
-    } else {
-        manifest.capabilities.push(failed_capability(
-            name,
-            unresolved_provider("unknown"),
-            error,
-        ));
-    }
 }
 
 fn enforce_media_limits(
@@ -4139,29 +3645,6 @@ fn copy_extraction(source: &Path, destination: &Path, budget: &ResourceBudget<'_
     })
 }
 
-fn extraction(
-    artifact_id: &str,
-    path: &str,
-    mime: &str,
-    file: &Path,
-    locator: Option<Locator>,
-    provider: Provider,
-    budget: &ResourceBudget<'_>,
-) -> Result<Extraction> {
-    Ok(Extraction {
-        artifact_id: artifact_id.to_string(),
-        path: path.to_string(),
-        mime: mime.to_string(),
-        sha256: sha256_file_limited(file, budget)?,
-        size_bytes: file_size(file)?,
-        locator,
-        locator_provider: None,
-        provider,
-        proof_artifact_id: "proof-source".to_string(),
-        created_at: now_secs(),
-    })
-}
-
 fn frame_timestamp(filename: &str) -> Result<f64> {
     filename
         .rsplit_once('-')
@@ -4214,64 +3697,6 @@ fn transcription_parameters(
             "audio_extraction_provider": audio_provider,
         },
     }))
-}
-
-fn provider(
-    name: &str,
-    parameters: Value,
-    dependencies: &[&str],
-    budget: &ResourceBudget<'_>,
-) -> Result<Provider> {
-    let path = provider_path(name)?;
-    let dependencies = dependencies
-        .iter()
-        .map(|dependency| {
-            let path = provider_path(dependency)?;
-            Ok(ProviderDependency {
-                name: (*dependency).to_string(),
-                version: format!("sha256:{}", sha256_file_limited(&path, budget)?),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Provider {
-        name: name.to_string(),
-        version: format!("sha256:{}", sha256_file_limited(&path, budget)?),
-        parameters,
-        dependencies,
-    })
-}
-
-fn provider_path(name: &str) -> Result<PathBuf> {
-    let from_path = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|directory| directory.join(name))
-            .find(|candidate| candidate.is_file())
-    });
-    if let Some(path) = from_path {
-        return Ok(path);
-    }
-    if matches!(name, LOCAL_DERIVE_PROVIDER | REMOTE_DERIVE_PROVIDER) {
-        return std::env::current_exe().context("resolving bundled Derive Provider");
-    }
-    Err(anyhow::anyhow!("resolving Provider binary `{name}`"))
-}
-
-fn unresolved_provider(name: &str) -> Provider {
-    Provider {
-        name: name.to_string(),
-        version: "unresolved".to_string(),
-        parameters: Value::Null,
-        dependencies: Vec::new(),
-    }
-}
-
-fn unresolved_provider_for(error: &anyhow::Error, fallback: &str) -> Provider {
-    let name = if format!("{error:#}").contains("`ffprobe`") {
-        "ffprobe"
-    } else {
-        fallback
-    };
-    unresolved_provider(name)
 }
 
 fn start_job(job_id: &str) -> Result<Option<Job>> {
