@@ -99,6 +99,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Le manifeste d'une Capture ou un Job | `src/agent/model.rs` |
 | Ce qu'une capture a le droit de faire | `src/agent/policy.rs` |
 | La recherche dans les textes bruts | `src/agent/text_search.rs` |
+| Ce qui se cherche dans une Fiche | `src/agent/knowledge_index.rs`, `src/agent/words.rs` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Qui peut appeler l'app du PC | `src/agent/caller.rs`, `guard` dans `src/agent/serve.rs` |
@@ -116,7 +117,7 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Un champ d'une fiche ou d'un Envoi | sa structure en Rust dans `src/agent/`, puis `packages/interface/types/library.d.ts` |
 
 `src/agent.rs` est le plus gros fichier, et se découpe module par module. Il contient encore ensemble les
-arguments de la commande, les Jobs, la capture des fichiers locaux et l'index des Fiches. Ses sous-modules,
+arguments de la commande, les Jobs, la capture des fichiers locaux et la recherche dans les Fiches. Ses sous-modules,
 dans `src/agent/`, ont chacun un seul sujet, dit dans leurs premières lignes pour la plupart.
 
 Le code emploie les mots du [glossaire](../CONTEXT.md). Les choix importants ont leur page dans

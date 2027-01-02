@@ -14,7 +14,7 @@ const K1 = 1.2;
 const B = 0.75;
 // Mots sans sujet, ignorés dans une Requête. Écrits sans accent, comme les tokens. Un mot
 // qui a aussi un sujet n'y est pas : « son », « font », « sans », « about », « été ».
-// `KNOWLEDGE_STOP_WORDS` de `apps/mnesie/src/agent.rs` garde la même liste.
+// `KNOWLEDGE_STOP_WORDS` de `apps/mnesie/src/agent/words.rs` garde la même liste.
 export const STOP_WORDS = new Set(
   [
     // Articles, pronoms et déterminants.
