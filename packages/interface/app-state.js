@@ -1,4 +1,5 @@
-// Ce que tous les écrans partagent : la taille de la page, la source des données, et de quoi redessiner.
+// Ce que tous les écrans partagent : la taille de la page, la source des données, les choix de la
+// personne (`ui`), et de quoi redessiner.
 export const compact = matchMedia('(max-width: 820px)');
 export const DEVICE = matchMedia('(hover: hover) and (pointer: fine)').matches
   ? { this: 'ce navigateur', This: 'Ce navigateur', name: 'navigateur', isBrowser: true }
@@ -15,6 +16,32 @@ export const setSource = (chosen) => {
 export let render = () => {};
 /** Redessine l'écran dès que la personne a fini son geste. */
 export let update = () => {};
+/** Montre l'écran que demande l'adresse, s'il n'est pas déjà là. */
+export let showRoute = () => {};
 export const setDrawing = (screen) => {
-  ({ render, update } = screen);
+  ({ render, update, showRoute } = screen);
+};
+
+// Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
+const VIEW_KEY = 'mnesie-view';
+const savedView = () => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+};
+export const saveView = (view) => {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Le choix vaut alors jusqu'à la fermeture.
+  }
+};
+export const ui = { theme: null, filter: null, adder: null, view: savedView(), query: '', link: '', picked: new Set() };
+// La boîte de recherche du PC, quand elle est ouverte.
+export let seeking = null;
+
+export const setSeeking = (box) => {
+  seeking = box;
 };

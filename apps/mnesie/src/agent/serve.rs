@@ -108,6 +108,16 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../../../packages/interface/settings.js"),
     ),
     (
+        "/sends.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/sends.js"),
+    ),
+    (
+        "/share-sheet.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/share-sheet.js"),
+    ),
+    (
         "/dom.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../../../packages/interface/dom.js"),

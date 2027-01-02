@@ -1,7 +1,7 @@
-import { SEND_STATES, day as fullDay, openAdder } from './adder.js';
+import { SEND_STATES } from './adder.js';
 import { aiInvitation, missingDescription } from './ai-page.js';
 import { detailBlock } from './detail.js';
-import { listenToDrops, refusal } from './drop.js';
+import { listenToDrops } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
 import { attached, closePack, isPackOpen, pack, sendPack } from './pictures.js';
 import { h, icon, keys, progress, tip } from './dom.js';
@@ -10,17 +10,19 @@ import { isLaptop, openLaptop } from './laptop.js';
 import { closeEntry, closeSearch, enlarge, fly, glide, isMoving, openEntry, openSearch, rearrange, settle, shrink, sink, wantsMotion } from './motion.js';
 import { android, openPhone, pairFromLink, pairing, readAndroidShares } from './phone.js';
 import { isPairingLink } from './relay.js';
-import { rereadOffer, versionsBlock } from './reread.js';
+import { versionsBlock } from './reread.js';
 import { buildIndex, excerpt, search } from './search.js';
 import { marked, openSeek, reason, seekBox } from './seek.js';
-import { compact, DEVICE, setSource, source, setDrawing } from './app-state.js';
+import { compact, DEVICE, setSource, source, setDrawing, saveView, seeking, setSeeking, ui } from './app-state.js';
 import { day, dayGroup } from './dates.js';
 import { phones } from './devices.js';
 import { offerApp, pairScreen } from './pairing.js';
 import { empty, entryLink, LOADING, openLabel, panel, themeTag, thumbnail } from './parts.js';
 import { sessionsScreen, settingsScreen } from './settings.js';
-import { additions, failed, helpers, inProgress, knownAi, laptopStatus, liveSessions, modelNotice, sendSummary } from './status.js';
-import { refreshTidy, tidySetting, wantsTidy } from './tidy.js';
+import { failed, helpers, inProgress, knownAi, laptopStatus, liveSessions, modelNotice, sendSummary } from './status.js';
+import { refreshTidy } from './tidy.js';
+import { adding, dropFiles, showAdder } from './sends.js';
+import { keepShare, shareSheet } from './share-sheet.js';
 
 const VIEWS = {
   Dashboard: 'Dashboards',
@@ -45,32 +47,11 @@ const ADDERS = {
   Moi: (entry) => !entry.added_by,
   'Un assistant': (entry) => Boolean(entry.added_by),
 };
-// Chaque appareil garde son affichage de la bibliothèque. Sans mémoire, il repart de la liste.
-const VIEW_KEY = 'mnesie-view';
-const savedView = () => {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list';
-  } catch {
-    return 'list';
-  }
-};
-const saveView = (view) => {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // Le choix vaut alors jusqu'à la fermeture.
-  }
-};
-const ui = { theme: null, filter: null, adder: null, view: savedView(), query: '', link: '', picked: new Set() };
 const drafts = new Map();
 let index;
 let indexed;
 let pending = false;
 let refreshResults = null;
-// La boîte de recherche du PC, quand elle est ouverte.
-let seeking = null;
-// La fenêtre qui ajoute un lien, quand elle est ouverte.
-let adding = null;
 // La fiche dont l'image ou la vidéo est ouverte en grand.
 let viewing = null;
 // La recherche ouverte depuis la bibliothèque s'y referme.
@@ -1074,7 +1055,7 @@ const openFinder = () => {
   /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
   const closed = (query) => {
     ui.query = query;
-    seeking = null;
+    setSeeking(null);
   };
   const open = async (entry, preview) => {
     const start = preview.querySelector('.picture img')?.getBoundingClientRect();
@@ -1090,7 +1071,7 @@ const openFinder = () => {
     if (id === 'note') seeking?.close(true);
     return act(id, { entry }, { ...options, all: true });
   };
-  seeking = openSeek({ ...seekTools(), open, run }, ui.query, closed);
+  setSeeking(openSeek({ ...seekTools(), open, run }, ui.query, closed));
 };
 
 // La recherche seule, dans la petite fenêtre qu'un raccourci du bureau ouvre. Sans cette
@@ -1104,165 +1085,8 @@ const aloneFinder = () => {
     smallWindow()?.postMessage('');
   };
   const run = (id, entry, options) => (id === 'note' ? goTo(`#/noter/${entry.id}`) : act(id, { entry }, { ...options, all: true }));
-  seeking = seekBox({ ...seekTools(), open: (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true });
+  setSeeking(seekBox({ ...seekTools(), open: (entry) => goTo(entryLink(entry)), run, leave }, { query: ui.query, alone: true }));
   return seeking.box;
-};
-
-/* Envois */
-
-const entryOf = (send) =>
-  source.state.entries.find((entry) => entry.id === send.entry_id || (send.capture_id && entry.capture_id === send.capture_id));
-
-// Ce que les Envois ne disent pas d'un dépôt : fichiers refusés, déjà présents, ou en cours
-// de copie. Ces lignes partent avec la fenêtre.
-let aside = [];
-
-const refusedFile = (name, message) => ({ id: crypto.randomUUID(), title: name, state: 'failed', error: { message } });
-
-const dropFiles = async (files) => {
-  const messages = files.map(refusal);
-  const ranks = messages.flatMap((message, rank) => (message ? [] : [rank]));
-  const copying = ranks.map((rank) => ({ id: crypto.randomUUID(), title: files[rank].name, state: 'queued' }));
-  aside = [...copying, ...files.flatMap(({ name }, rank) => (messages[rank] ? [refusedFile(name, messages[rank])] : [])), ...aside];
-  const show = () => (adding ? adding.refresh() : showAdder());
-  show();
-  if (!ranks.length) return;
-  let news;
-  try {
-    const answers = await source.sendFiles(ranks);
-    aside = aside.filter((send) => !copying.includes(send));
-    // La fiche d'un fichier déjà présent doit être lue avant d'y mener.
-    await source.reload();
-    news = answers.flatMap(({ name, state, entry_id: id, reason }) => {
-      if (state === 'refused') return [refusedFile(name, reason)];
-      return state === 'known' && entryOf({ entry_id: id }) ? [{ id: `known-${id}`, state, entry_id: id }] : [];
-    });
-  } catch (error) {
-    aside = aside.filter((send) => !copying.includes(send));
-    news = copying.map(({ title }) => refusedFile(title, error.message));
-  }
-  const ids = new Set(news.map(({ id }) => id));
-  aside = [...new Map(news.map((send) => [send.id, send])).values(), ...aside.filter(({ id }) => !ids.has(id))];
-  // Refermée pendant la copie, la fenêtre ne revient que pour ce qui n'est pas ajouté.
-  if (adding || news.length) show();
-};
-
-const REREAD_HINT = "Si elle a changé, l'ancienne version reste dans la fiche.";
-
-const sendLink = async (link) => {
-  const known = await source.send(link);
-  // Le téléphone, lui, le dit dans son Envoi.
-  if (source.state.kind !== 'laptop' || !known || !entryOf({ entry_id: known })) return;
-  const id = `known-${known}`;
-  aside = [{ id, state: 'known', entry_id: known }, ...aside.filter((send) => send.id !== id)];
-  adding?.refresh();
-};
-
-const showAdder = ({ typing = false } = {}) => {
-  if (adding) return;
-  seeking?.close?.(true);
-  /** @type {HTMLDialogElement} */ (document.querySelector('.viewer[open]'))?.close();
-  const isPhone = compact.matches;
-  adding = openAdder(
-    {
-      takesFiles: Boolean(source.sendFiles),
-      sends: () => [...aside, ...additions()],
-      offer: (entry) => rereadOffer(source, entry, REREAD_HINT),
-      entryOf,
-      thumbnail,
-      send: sendLink,
-      retry: (send) => source.retry(send),
-      forget: async (send) => {
-        if (!aside.includes(send)) return source.forget(send);
-        aside = aside.filter((other) => other !== send);
-        adding.refresh();
-      },
-      open: (entry) => {
-        if (isPhone) location.replace(entryLink(entry));
-        else location.hash = entryLink(entry);
-        showRoute();
-      },
-    },
-    {
-      isPhone,
-      typing,
-      draft: ui.link,
-      button: () => document.querySelector('.shell:not(.leaving) .dock .plus'),
-      closed: (draft) => {
-        ui.link = draft;
-        adding = null;
-        aside = [];
-      },
-    },
-  );
-};
-
-/* Partage, sur le téléphone */
-
-// Envoie ce qui a changé sur la feuille de partage ouverte, si elle l'est.
-let saveShare = async () => {};
-
-// Sans « Terminé », la note part quand même : app quittée, geste retour, autre partage.
-const keepShare = () => saveShare().catch((error) => toast(`Note pas enregistrée : ${error.message}`, { failed: true }));
-
-const shareSheet = (id) => {
-  const send = source.state.sends.find((candidate) => candidate.id === id);
-  const kept = send?.known && source.state.entries.find((entry) => entry.id === send.entry_id);
-  let theme = kept ? kept.theme : null;
-  const chips = source.state.themes
-    .filter((name) => name !== 'Autre')
-    .map((name) =>
-      h(
-        'button',
-        {
-          class: 'chip',
-          type: 'button',
-          'aria-pressed': String(name === theme),
-          onclick: () => {
-            theme = theme === name ? null : name;
-            chips.forEach((chip) => chip.setAttribute('aria-pressed', String(chip.textContent === theme)));
-          },
-        },
-        name,
-      ),
-    );
-  const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' }, kept?.note ?? '');
-  let saved = { note: kept?.note ?? '', theme: kept?.theme ?? null };
-  saveShare = async () => {
-    const before = saved;
-    const written = { note: note.value.trim(), theme: theme ?? before.theme, dictated: wantsTidy() };
-    const isNewNote = written.note !== before.note || (before.dictated ?? written.dictated) !== written.dictated;
-    const change = { ...(isNewNote && { note: written.note, ...(written.note && written.dictated && { dictated: true }) }), ...(written.theme !== before.theme && { theme: written.theme }) };
-    if (!Object.keys(change).length) return;
-    saved = { ...written, dictated: isNewNote ? written.dictated : before.dictated };
-    try {
-      await (kept ? source.annotate(kept, change, id) : source.annotateShare(id, change));
-    } catch (error) {
-      saved = before;
-      throw error;
-    }
-  };
-  const finish = async () => {
-    try {
-      await saveShare();
-    } catch (error) {
-      toast(`Note pas enregistrée : ${error.message}`, { failed: true });
-      return;
-    }
-    location.replace('#/bibliotheque');
-    android?.leave();
-  };
-  const later = send?.state === 'waiting_network' ? 'Il partira dès le retour du réseau.' : "La fiche sera prête dès que ton PC l'aura faite.";
-  return h(
-    'section',
-    { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
-    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, kept ? `Déjà gardé le ${fullDay.format(kept.added_at * 1000)}` : 'Envoyé à Mnésie'), h('p', {}, kept ? h('a', { href: entryLink(kept) }, kept.title) : later))),
-    kept && rereadOffer(source, kept, REREAD_HINT),
-    h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
-    tidySetting(),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
-    h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
-  );
 };
 
 /* Affichage */
@@ -1666,7 +1490,7 @@ const followCaret = () => {
 };
 
 const start = async () => {
-  setDrawing({ render, update });
+  setDrawing({ render, update, showRoute });
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
   window.addEventListener('hashchange', () => location.hash.startsWith('#pair=') && location.reload());
