@@ -42,8 +42,8 @@ const SETTLED_SECS: f64 = 1.0;
 /// Mots nouveaux qu'un écran doit apporter pour être gardé pour son texte.
 const MIN_NEW_WORDS: usize = 3;
 
-struct Screen {
-    frame: ExtractedFrame,
+pub(super) struct Screen {
+    pub(super) frame: ExtractedFrame,
     words: HashSet<String>,
 }
 
@@ -110,7 +110,7 @@ pub(super) fn extract(
     clippy::needless_collect,
     reason = "tous les fils partent avant d'attendre le premier"
 )]
-fn look_at(
+pub(super) fn look_at(
     input: &Path,
     shots: Vec<ExtractedFrame>,
     reading: ScreenReading,

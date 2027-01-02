@@ -919,7 +919,7 @@ fn invoke_provider(
     let is_cancelled = || Ok(read_job(&job.id)?.state == "cancelled");
     let budget = ResourceBudget::new(
         staging,
-        job.created_at,
+        job.started_at(),
         job.policy.snapshot.limits.duration_limit_secs,
         job.policy.snapshot.limits.disk_byte_limit,
     )
@@ -1076,6 +1076,7 @@ fn follow_with_detail(job: &Job, capture_id: &str, derive_id: &str) -> Result<()
             provider: super::REMOTE_DERIVE_PROVIDER.to_string(),
             parameters: json!({}),
         },
+        None,
         None,
     )
     .map(drop)

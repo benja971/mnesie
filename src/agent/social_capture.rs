@@ -75,7 +75,7 @@ impl Acquisition for SocialAcquisition<'_> {
         let is_cancelled = || Ok(read_job(&self.job.id)?.state == "cancelled");
         let budget = ResourceBudget::new(
             capture.staging(),
-            self.job.created_at,
+            self.job.started_at(),
             self.job.policy.snapshot.limits.duration_limit_secs,
             self.job.policy.snapshot.limits.disk_byte_limit,
         )
@@ -159,7 +159,7 @@ impl Acquisition for SocialAcquisition<'_> {
         let deadline = UNIX_EPOCH
             .checked_add(Duration::from_secs(
                 self.job
-                    .created_at
+                    .started_at()
                     .saturating_add(self.job.policy.snapshot.limits.duration_limit_secs),
             ))
             .context("calculating Instagram acquisition deadline")?;
@@ -501,7 +501,7 @@ pub(super) fn enrich_video_extractions(
     let is_cancelled = || Ok(read_job(&job.id)?.state == "cancelled");
     let budget = ResourceBudget::new(
         staging,
-        job.created_at,
+        job.started_at(),
         job.policy.snapshot.limits.duration_limit_secs,
         job.policy.snapshot.limits.disk_byte_limit,
     )
@@ -531,7 +531,7 @@ struct LinkedInPost {
 pub(super) fn acquisition_deadline(job: &Job) -> Result<std::time::SystemTime> {
     UNIX_EPOCH
         .checked_add(Duration::from_secs(
-            job.created_at
+            job.started_at()
                 .saturating_add(job.policy.snapshot.limits.duration_limit_secs),
         ))
         .context("calculating social acquisition deadline")

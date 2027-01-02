@@ -28,13 +28,13 @@ pub struct ResourceBudget<'a> {
 impl<'a> ResourceBudget<'a> {
     pub const fn new(
         root: &'a Path,
-        created_at: u64,
+        started_at: u64,
         duration_limit_secs: u64,
         disk_byte_limit: u64,
     ) -> Self {
         Self {
             root,
-            deadline_secs: created_at.saturating_add(duration_limit_secs),
+            deadline_secs: started_at.saturating_add(duration_limit_secs),
             disk_byte_limit,
             is_cancelled: None,
         }

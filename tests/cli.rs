@@ -52,32 +52,27 @@ fn write_executable(dir: &Path, name: &str, script: &str) {
 /// Faux `ffmpeg` couvrant les usages du Pipeline : extraction audio et
 /// conservation d'artefacts (`-an`/`-vn`/copie, écrit un octet au dernier
 /// argument - `wait_for_file` exige une taille non nulle, comme le ferait un
-/// vrai `ffmpeg`), extraction de Frames (reconnue à la présence de `-map`,
-/// écrit une seule Frame et une ligne `showinfo` par passe, pour les deux
-/// passes intervalle/scène), et filtre couleur unie (reconnu à
+/// vrai `ffmpeg`), comparaison des images (reconnue à `scdet`, ne donne rien, donc
+/// une seule Frame est extraite), et filtre couleur unie (reconnu à
 /// `signalstats`, annonce toujours un large écart de luminance : aucune
 /// Frame de ces tests n'est censée être filtrée).
 const FAKE_FFMPEG: &str = r#"#!/bin/sh
 set -eu
 last=""
-has_map=0
 has_signalstats=0
+has_scdet=0
 for arg in "$@"; do
   last="$arg"
-  if [ "$arg" = "-map" ]; then
-    has_map=1
-  fi
   case "$arg" in
     *signalstats*) has_signalstats=1 ;;
+    *scdet*) has_scdet=1 ;;
   esac
 done
 if [ "$has_signalstats" = "1" ]; then
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMIN=0" >&2
   echo "[Parsed_metadata_1 @ 0x0] lavfi.signalstats.YMAX=255" >&2
-elif [ "$has_map" = "1" ]; then
-  dir="${last%/*}"
-  printf 'x' > "$dir/frame-000001.jpg"
-  echo "[Parsed_showinfo @ 0x0] n:0 pts_time:0.000" >&2
+elif [ "$has_scdet" = "1" ]; then
+  exit 0
 elif [ "${last##*.}" = "wav" ]; then
   # Un WAV 16 kHz mono de deux échantillons.
   printf 'RIFF\050\000\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\076\000\000\000\175\000\000\002\000\020\000data\004\000\000\000\001\000\001\000' > "$last"
@@ -111,7 +106,9 @@ set -eu
 printf 'Premiere page\nDeuxieme page\n' > "$3"
 "#;
 
+/// Échoue à plusieurs cœurs : deux lectures ensemble se bloquent alors l'une l'autre.
 const FAKE_TESSERACT: &str = r"#!/bin/sh
+[ $OMP_THREAD_LIMIT = 1 ] || exit 1
 printf 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
 printf '5\t1\t1\t1\t1\t1\t12\t24\t36\t48\t95\tBonjour\n'
 ";
@@ -6388,6 +6385,142 @@ fn queued_derive_starts_after_a_concurrency_slot_is_released() {
     }
     let finished = wait_for_agent_job(&env, job_id);
     assert_eq!(finished["state"], "succeeded", "{finished}");
+}
+
+/// Remplace le Job d'un coup : un Worker qui attend le relit sans cesse, et s'arrête sur un
+/// fichier à moitié écrit.
+fn update_job(path: &Path, change: impl FnOnce(&mut Value)) {
+    let mut job = read_json_file(path);
+    change(&mut job);
+    let temporary = path.with_extension("tmp");
+    fs::write(
+        &temporary,
+        serde_json::to_vec(&job).expect("sérialisation du Job"),
+    )
+    .expect("écriture du Job");
+    fs::rename(&temporary, path).expect("remplacement du Job");
+}
+
+fn read_json_file(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).expect("lecture du Job")).expect("Job JSON valide")
+}
+
+fn request_checklist(env: &TestEnv, capture_id: &str) -> PathBuf {
+    let created: Value = serde_json::from_slice(
+        &env.command()
+            .args(["derive", capture_id, "--whole-capture"])
+            .args(["--recipe", "checklist"])
+            .args(["--provider", "mnesie-local-derive"])
+            .args(["--policy", "safe-local@1"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("Job de Derive JSON valide");
+    let job_id = created["job"]["job_id"].as_str().expect("Job de Derive");
+    env.xdg_data.join(format!("mnesie/v2/jobs/{job_id}.json"))
+}
+
+#[test]
+fn a_job_that_waited_longer_than_its_duration_budget_still_runs() {
+    let env = TestEnv::new("waited-job");
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER);
+    let capture_id = create_text_capture(&env);
+    let source = env.work_dir.join("blocker.txt");
+    fs::write(&source, "blocker").expect("écriture de la Source de blocage");
+    let blockers = ["job-9001", "job-9002"]
+        .map(|job_id| write_capture_worker_job(&env, job_id, &source, &[], 30));
+    for blocker in &blockers {
+        update_job(blocker, |job| job["state"] = Value::from("running"));
+    }
+    // Une capture et une analyse demandées il y a une heure, pour 30 minutes au plus.
+    let capture = write_capture_worker_job(&env, "job-9003", &source, &[], 1_800);
+    let derive = request_checklist(&env, &capture_id);
+    let an_hour_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("horloge système après l'époque Unix")
+        .as_secs()
+        - 3_600;
+    for waiting in [&derive, &capture] {
+        update_job(waiting, |job| job["created_at"] = Value::from(an_hour_ago));
+    }
+    for blocker in &blockers {
+        fs::remove_file(blocker).expect("libération du slot de concurrence");
+    }
+    env.command()
+        .args(["capture-worker", "--job-id", "job-9003"])
+        .assert()
+        .success();
+
+    for waiting in [&derive, &capture] {
+        assert!(
+            wait_for_job_state(waiting, "succeeded", Duration::from_secs(5)),
+            "{}",
+            read_json_file(waiting)
+        );
+    }
+}
+
+#[test]
+fn a_send_does_not_wait_behind_a_batch_of_requested_cards() {
+    let env = TestEnv::new("send-before-cards");
+    let capture_id = create_text_capture(&env);
+    env.install_binary("mnesie-local-derive", FAKE_LOCAL_DERIVE_PROVIDER_BLOCKING);
+    let cards = [(); 3].map(|()| request_checklist(&env, &capture_id));
+    assert!(wait_for_file(
+        &env.xdg_cache.join("derive-started"),
+        Duration::from_secs(5)
+    ));
+    let source = env.work_dir.join("envoi.txt");
+    fs::write(&source, "Un nouveau contenu partagé.").expect("écriture de l'Envoi");
+    let batch: Value = serde_json::from_slice(
+        &env.command()
+            .args(["knowledge", "batch", "--source"])
+            .arg(&source)
+            .args(["--capture-policy", "safe-local@1"])
+            .args(["--derive-policy", "safe-local@1"])
+            .args(["--recipe", "knowledge-card"])
+            .args(["--provider", "mnesie-local-derive"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .expect("lot JSON valide");
+    let batch_id = batch["job"]["job_id"].as_str().expect("identifiant du lot");
+
+    // Sa Capture est faite et sa Fiche démarre, sans qu'aucune demande plus ancienne finisse.
+    let jobs_dir = env.xdg_data.join("mnesie/v2/jobs");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let card_is_running = || {
+        fs::read_dir(&jobs_dir)
+            .expect("liste des Jobs")
+            .map(|entry| entry.expect("Job").path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| serde_json::from_slice::<Value>(&fs::read(path).ok()?).ok())
+            .any(|job| {
+                job["batch_id"] == batch_id
+                    && job["operation"]["kind"] == "derive"
+                    && job["state"] == "running"
+            })
+    };
+    while !card_is_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(card_is_running(), "l'Envoi attend derrière le lot");
+    let states = cards
+        .each_ref()
+        .map(|card| read_json_file(card)["state"].clone());
+    assert_eq!(
+        states.iter().filter(|state| *state == "running").count(),
+        1,
+        "{states:?}"
+    );
+    fs::write(env.xdg_cache.join("derive-release"), "").expect("libération du Provider");
 }
 
 #[test]
