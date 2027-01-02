@@ -76,6 +76,7 @@ const startFake = (laptopToken) => {
   let server;
   return {
     expire: () => (state.expiredAt = Math.floor(Date.now() / 1000)),
+    waiting: (device) => state.messages.filter(({ recipient, gone }) => recipient === device && !gone).length,
     up: async () => {
       server = createServer(serve(state)).listen(PORT, '127.0.0.1');
       await once(server, 'listening');

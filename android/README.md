@@ -8,6 +8,9 @@ navigateurs :
   fichier Markdown de 50 Mo au plus.
 - Un partage est écrit sur le téléphone avant l'ouverture de l'app, puis chiffré.
 - Android dépose les messages en attente dès que le réseau revient, même app fermée.
+- Après un partage, Android reçoit la fiche app fermée et écran éteint, sans notification ni
+  service de Google. Il vérifie aussi toutes les 30 minutes environ si autre chose attend : voir
+  l'[ADR 0025](../docs/adr/0025-receive-with-the-app-closed.md).
 - Le code de l'app vient de l'APK. Le relais ne peut pas le remplacer.
 
 Elle demande Android 13 ou plus récent. Les sources Java n'ont aucune dépendance.
@@ -72,3 +75,24 @@ Android ouvre l'app sans passer par le navigateur pour le relais du projet seule
 relais, la page ouverte propose « Ouvrir dans l'app ».
 
 Une mise à jour s'installe par-dessus la précédente : l'appairage et les fiches restent.
+
+## Mesurer la réception app fermée
+
+À faire sur un vrai téléphone, PC allumé, sur deux ou trois jours d'usage normal et sans rouvrir
+Mnésie après un partage.
+
+- **Délai** : sur le relais, le temps entre l'arrivée d'un partage et l'effacement de la fiche
+  décrite, une fois lue par le téléphone. But : moins de 5 minutes pour 9 partages sur 10.
+- **Batterie** : Réglages > Batterie donne la part de Mnésie. But : moins de 2 % par jour.
+- **Détail**, téléphone branché en débogage USB, avant de le recharger complètement :
+
+```bash
+adb shell dumpsys batterystats --charged dev.niddam.mnesie | grep -iE 'estimated|InboxJob|OutboxJob|mobile|wifi'
+adb shell dumpsys jobscheduler dev.niddam.mnesie | grep -E 'JOB #|START|STOP|Ready:'
+adb shell am get-standby-bucket dev.niddam.mnesie
+```
+
+Pour arrêter tout de suite, sans rien réinstaller : Réglages > Applications > Mnésie > Batterie >
+« Restreinte ». L'app n'envoie et ne reçoit alors plus qu'ouverte. Pour revenir en arrière, annuler
+la fusion, puis construire, signer et installer un nouvel APK : Android refuse une version plus
+ancienne. L'appairage et les fiches restent.
