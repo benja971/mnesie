@@ -1,0 +1,37 @@
+name: Un bug
+description: Quelque chose ne marche pas comme prévu.
+labels: [bug, needs-triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui se passe
+      description: Ce que tu as fait, ce que tu attendais, et ce que tu as vu. Une capture d'écran aide.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Où
+      multiple: true
+      options:
+        - App du PC
+        - App Android
+        - Navigateur
+        - Claude Code
+        - Ligne de commande
+        - Relais
+        - Site
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version et système
+      description: La version est donnée par `mnesie --version`.
+      placeholder: 0.9.0, AppImage, Ubuntu 24.04
+  - type: textarea
+    id: details
+    attributes:
+      label: Message d'erreur et lien concerné
+      description: L'issue est publique. Retire ce que tu veux garder pour toi, comme une clé d'API ou le contenu d'une note.

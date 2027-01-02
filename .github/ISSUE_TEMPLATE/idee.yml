@@ -1,0 +1,21 @@
+name: Une idée
+description: Un manque, ou une façon de faire mieux.
+labels: [enhancement, needs-triage]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Le besoin
+      description: La situation où Mnésie t'a manqué, avant la solution que tu imagines.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: L'idée
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Participer
+      options:
+        - label: Je veux bien le coder.

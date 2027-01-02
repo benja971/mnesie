@@ -1,7 +1,8 @@
 # Contribuer
 
-Une question ou un bug : ouvre une [issue](https://github.com/benja971/mnesie/issues). Pour un
-changement important, parles-en d'abord dans une issue.
+Une question ou un bug : ouvre une [issue](https://github.com/benja971/mnesie/issues/new/choose). Pour
+un changement important, parles-en d'abord dans une issue. Une faille se signale
+[en privé](.github/SECURITY.md).
 
 L'[architecture](docs/architecture.md) dit où trouver quoi. Le
 [README](README.md#essayer-le-code) lance l'app avec des données inventées en cinq commandes.
