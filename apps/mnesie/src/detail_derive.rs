@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
-use crate::inference::{Attempt, Part, Question, Schema, complete};
+use crate::inference::{Part, Question, Schema, complete};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_REQUEST_IMAGES, complete_text, image_parts, render_texts};
 
@@ -248,11 +248,8 @@ fn ask(
     scratch: &Path,
 ) -> Result<String> {
     let question = Question {
-        instructions: None,
-        parts,
         schema: Some(Schema { name, shape }),
-        max_tokens: MAX_TOKENS,
-        attempt: Attempt::First,
+        ..Question::new(parts, MAX_TOKENS)
     };
     // Un texte recopié d'une image peut mêler les alphabets : seule la rédaction est vérifiée.
     if name == WRITING {

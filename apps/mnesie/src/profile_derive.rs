@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::RemoteDeriveConfig;
-use crate::inference::{Attempt, Part, Question, Schema};
+use crate::inference::{Part, Question, Schema};
 use crate::local_derive::{self, Input, Request};
 use crate::remote_derive::{MAX_TOKENS, THEMES, complete_text, image_parts, mark_visual_coverage};
 
@@ -135,8 +135,6 @@ fn describe(
     let list =
         |limit: usize| json!({"type": "array", "items": {"type": "string"}, "maxItems": limit});
     let question = Question {
-        instructions: None,
-        parts,
         schema: Some(Schema {
             name: "profile",
             shape: json!({
@@ -150,8 +148,7 @@ fn describe(
                 },
             }),
         }),
-        max_tokens: MAX_TOKENS,
-        attempt: Attempt::First,
+        ..Question::new(parts, MAX_TOKENS)
     };
     let description: Description =
         serde_json::from_str(&complete_text(config, &question, scratch)?)

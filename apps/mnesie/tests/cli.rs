@@ -4497,6 +4497,15 @@ fn a_damaged_answer_is_repaired_or_asked_again() {
     configure_remote_derive(&env, "0", &remote_response("length"));
     fs::write(env.bin_dir.join("curl-retry"), remote_response("stop")).expect("réponse");
     assert_eq!(title(&env), "Bibliothèque de graphiques Nivo");
+    let asked: Value =
+        serde_json::from_slice(&fs::read(env.bin_dir.join("curl-body")).expect("seconde demande"))
+            .expect("demande JSON");
+    assert_eq!(asked["temperature"], 0.3);
+    let content = asked["messages"][0]["content"].as_str().expect("texte");
+    assert!(
+        content.contains("Et son contexte utile.\n\nTa réponse précédente ne finissait jamais."),
+        "{content}"
+    );
 }
 
 #[test]
@@ -4571,7 +4580,7 @@ fn remote_provider_publishes_a_searchable_description_without_leaking_its_key() 
 }
 
 #[test]
-fn a_compatible_server_receives_the_same_request_as_before() {
+fn a_compatible_server_receives_a_chat_request_without_reasoning() {
     let env = TestEnv::new("remote-derive-request");
     configure_remote_derive(&env, "0", &remote_response("stop"));
     let capture_id = create_text_capture(&env);
@@ -4608,6 +4617,8 @@ fn a_compatible_server_receives_the_same_request_as_before() {
     );
     assert_eq!(body["messages"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["messages"][0]["role"], "user");
+    let content = body["messages"][0]["content"].as_str().expect("texte");
+    assert!(content.ends_with("Et son contexte utile."), "{content}");
     assert_eq!(body["response_format"]["type"], "json_schema");
     let schema = &body["response_format"]["json_schema"];
     assert_eq!(schema["name"], "description");

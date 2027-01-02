@@ -283,8 +283,6 @@ fn describe(
     let list =
         |limit: usize| json!({"type": "array", "items": {"type": "string"}, "maxItems": limit});
     let question = Question {
-        instructions: None,
-        parts,
         schema: Some(Schema {
             name: "description",
             shape: json!({
@@ -300,8 +298,7 @@ fn describe(
                 },
             }),
         }),
-        max_tokens: MAX_TOKENS,
-        attempt: Attempt::First,
+        ..Question::new(parts, MAX_TOKENS)
     };
     let answer = complete_text(config, &question, scratch)?;
     let mut description: Description =
@@ -381,15 +378,12 @@ fn whole_answer(
 
 /// La phrase corrigée par le modèle, sauf s'il échoue ou répond autre chose qu'elle.
 fn repair(config: &RemoteDeriveConfig, text: &str, scratch: &Path) -> Option<String> {
-    let question = Question {
-        instructions: None,
-        parts: vec![Part::Text(format!(
+    let question = Question::new(
+        vec![Part::Text(format!(
             "Dans ce texte français, un mot contient par erreur des lettres d'un autre alphabet. Remplace ce mot par le mot français qui convient et ne change rien d'autre. Réponds seulement avec le texte corrigé.\n\n{text}"
         ))],
-        schema: None,
-        max_tokens: MAX_REPAIRED_TEXT,
-        attempt: Attempt::First,
-    };
+        MAX_REPAIRED_TEXT,
+    );
     let repaired = complete(config, &question, scratch)
         .ok()?
         .trim()

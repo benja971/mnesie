@@ -16,6 +16,9 @@ use crate::config::RemoteDeriveConfig;
 
 pub const TRUNCATED: &str = "remote model output was truncated at its token limit";
 
+/// Température d'une seconde demande.
+const RETRY_TEMPERATURE: f64 = 0.3;
+
 #[derive(Clone, Copy)]
 pub enum Attempt {
     First,
@@ -46,6 +49,18 @@ pub struct Question {
     pub attempt: Attempt,
 }
 
+impl Question {
+    pub const fn new(parts: Vec<Part>, max_tokens: usize) -> Self {
+        Self {
+            instructions: None,
+            parts,
+            schema: None,
+            max_tokens,
+            attempt: Attempt::First,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct ChatResponse {
     choices: Vec<ChatChoice>,
@@ -62,7 +77,7 @@ struct ChatMessage {
     content: Option<String>,
 }
 
-/// Envoie une demande au modèle et rend sa réponse entière.
+/// Envoie une demande au modèle et rend sa réponse entière. Une réponse coupée est une erreur.
 pub fn complete(
     config: &RemoteDeriveConfig,
     question: &Question,
@@ -91,19 +106,10 @@ pub fn answer(
 
 /// La demande, dans le format de chat d'`OpenAI`.
 fn chat_body(model: &str, question: &Question) -> Value {
-    let content = match question.parts.as_slice() {
-        [Part::Text(text)] => json!(text),
-        parts => parts
-            .iter()
-            .map(|part| match part {
-                Part::Text(text) => json!({"type": "text", "text": text}),
-                Part::Jpeg(bytes) => json!({
-                    "type": "image_url",
-                    "image_url": {"url": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))},
-                }),
-            })
-            .collect(),
-    };
+    let content = text_only(&question.parts).map_or_else(
+        || question.parts.iter().map(chat_part).collect(),
+        Value::String,
+    );
     let mut messages = Vec::new();
     if let Some(instructions) = question.instructions {
         messages.push(json!({"role": "system", "content": instructions}));
@@ -113,7 +119,7 @@ fn chat_body(model: &str, question: &Question) -> Value {
         "model": model,
         "temperature": match question.attempt {
             Attempt::First => json!(0),
-            Attempt::Again => json!(0.3),
+            Attempt::Again => json!(RETRY_TEMPERATURE),
         },
         "max_tokens": question.max_tokens,
         "messages": messages,
@@ -129,6 +135,28 @@ fn chat_body(model: &str, question: &Question) -> Value {
         );
     }
     body
+}
+
+/// Sans image, un texte simple : tous les serveurs compatibles le lisent.
+fn text_only(parts: &[Part]) -> Option<String> {
+    let texts = parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => Some(text.as_str()),
+            Part::Jpeg(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(texts.join("\n\n"))
+}
+
+fn chat_part(part: &Part) -> Value {
+    match part {
+        Part::Text(text) => json!({"type": "text", "text": text}),
+        Part::Jpeg(bytes) => json!({
+            "type": "image_url",
+            "image_url": {"url": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))},
+        }),
+    }
 }
 
 /// Appelle l'API avec `curl`. La clé passe par stdin : elle n'apparaît ni dans

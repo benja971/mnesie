@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 
 use super::{entries, repository_dir};
 use crate::config::{Config, RemoteDeriveConfig};
-use crate::inference::{self, Attempt, Part, Question};
+use crate::inference::{self, Part, Question};
 use crate::local_derive;
 
 const POLL_DELAY: Duration = Duration::from_secs(2);
@@ -112,10 +112,10 @@ fn tidied(remote: &RemoteDeriveConfig, dictated: &str) -> Result<Option<String>>
 fn ask(remote: &RemoteDeriveConfig, dictated: &str, scratch: &Path) -> Result<String> {
     let question = Question {
         instructions: Some(INSTRUCTIONS),
-        parts: vec![Part::Text(dictated.to_string())],
-        schema: None,
-        max_tokens: dictated.chars().count().saturating_add(SPARE_TOKENS),
-        attempt: Attempt::First,
+        ..Question::new(
+            vec![Part::Text(dictated.to_string())],
+            dictated.chars().count().saturating_add(SPARE_TOKENS),
+        )
     };
     inference::complete(remote, &question, scratch)
 }
