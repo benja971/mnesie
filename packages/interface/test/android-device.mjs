@@ -278,8 +278,27 @@ try {
   await until('le clavier est ouvert', () => page.evaluate((before) => innerHeight < before - 100, height));
   await page.getByRole('button', { name: 'Terminé' }).click({ trial: true });
   await screenshot('5-clavier');
+  await page.getByRole('textbox').fill('Pour ma page de tarifs');
+  await page.getByRole('button', { name: 'Terminé' }).click();
+  await until('Mnésie passe derrière', () => !isInFront());
+
+  step('Android envoie le partage et sa note, app fermée');
+  await kill();
+  assert.equal(shell(`run-as ${APP} ls files/outbox`).trim().split('\n').length, 2, 'le partage et sa note sont écrits sur le téléphone');
+  await relay.up();
+  const share = await deliveredByAndroid();
+  assert.deepEqual([share.type, share.text], ['share', LINK]);
+  const note = await relay.next();
+  assert.deepEqual([note.type, note.share_id, note.note], ['annotate', share.id, 'Pour ma page de tarifs']);
+
+  step('un partage reçu app fermée arrive aussi');
+  await kill();
+  shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
+  const second = await relay.next();
+  assert.equal(second.text, `${LINK}deux`);
 
   step('une longue note défile, clavier ouvert, sur tous les écrans');
+  page = await openPage();
   const field = page.getByRole('textbox');
   let written = 'Montrer des produits comme celui-ci. '.repeat(30).trim();
   await field.fill(written);
@@ -331,31 +350,15 @@ try {
   shell('settings put system user_rotation 0');
   await pause(2_000);
   assert.equal(await field.inputValue(), written, 'la rotation garde la note');
-  await page.getByRole('textbox').fill('Pour ma page de tarifs');
-  await page.getByRole('button', { name: 'Terminé' }).click();
-  await until('Mnésie passe derrière', () => !isInFront());
 
-  step('Android envoie le partage et sa note, app fermée');
-  await kill();
-  assert.equal(shell(`run-as ${APP} ls files/outbox`).trim().split('\n').length, 2, 'le partage et sa note sont écrits sur le téléphone');
-  await relay.up();
-  const share = await deliveredByAndroid();
-  assert.deepEqual([share.type, share.text], ['share', LINK]);
-  const note = await relay.next();
-  assert.deepEqual([note.type, note.share_id, note.note], ['annotate', share.id, 'Pour ma page de tarifs']);
-
-  step('un partage reçu app fermée arrive aussi');
-  await kill();
-  shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
-  const second = await relay.next();
-  assert.equal(second.text, `${LINK}deux`);
-
-  step('une note en cours part quand on quitte l’app sans « Terminé »');
-  page = await openPage();
-  await page.getByRole('textbox').fill('Gardée sans Terminé');
+  step('la note en cours part en entier quand on quitte l’app sans « Terminé »');
   shell('input keyevent HOME');
-  const unfinished = await relay.next();
-  assert.deepEqual([unfinished.type, unfinished.share_id, unfinished.note], ['annotate', second.id, 'Gardée sans Terminé']);
+  // Changer la taille de l'écran cache un instant l'app, qui envoie alors la note déjà écrite.
+  let unfinished;
+  do {
+    unfinished = await relay.next();
+    assert.deepEqual([unfinished.type, unfinished.share_id], ['annotate', second.id]);
+  } while (unfinished.note !== written);
 
   step('la fiche arrive app fermée, téléphone en veille profonde');
   const received = (what) => until(what, () => relay.waiting('tablette') === 0);

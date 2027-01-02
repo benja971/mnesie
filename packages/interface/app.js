@@ -2152,6 +2152,38 @@ const followKeyboard = () => {
   view?.addEventListener('scroll', apply);
 };
 
+// Le curseur d'une zone de texte n'a pas de position lisible : une copie coupée au curseur la donne.
+const caretBottom = (field) => {
+  const copy = field.cloneNode();
+  copy.value = field.value.slice(0, field.selectionEnd);
+  copy.style.cssText = `position: absolute; visibility: hidden; width: ${field.offsetWidth}px; min-height: 0; max-height: none`;
+  field.after(copy);
+  const bottom = copy.scrollHeight - parseFloat(getComputedStyle(copy).paddingBottom);
+  copy.remove();
+  return bottom;
+};
+
+const showCaret = (field, sheet) => {
+  const line = parseFloat(getComputedStyle(field).lineHeight);
+  const bottom = caretBottom(field);
+  const nearest = (now, top, end) => Math.min(Math.max(now, end), top);
+  field.scrollTop = nearest(field.scrollTop, bottom - line, bottom - field.clientHeight);
+  const end = field.getBoundingClientRect().top + field.clientTop + bottom - field.scrollTop - sheet.getBoundingClientRect().top + sheet.scrollTop;
+  sheet.scrollTop = nearest(sheet.scrollTop, end - line * 1.5, end + line / 2 - sheet.clientHeight);
+};
+
+// Chrome ne ramène pas toujours le curseur quand le clavier s'ouvre ou que le téléphone tourne.
+const followCaret = () => {
+  let [width, height] = [innerWidth, innerHeight];
+  window.addEventListener('resize', () => {
+    const isTighter = innerWidth !== width || innerHeight < height;
+    [width, height] = [innerWidth, innerHeight];
+    const field = document.activeElement;
+    const sheet = field?.closest('.sheet');
+    if (isTighter && sheet && field.matches('textarea')) showCaret(field, sheet);
+  });
+};
+
 const start = async () => {
   if (android) followAndroidBars();
   // Un lien d'appairage collé dans l'adresse d'une page déjà ouverte ne la recharge pas.
@@ -2177,6 +2209,7 @@ const start = async () => {
   listenToFiles();
   listenToKeys();
   followKeyboard();
+  followCaret();
   // Tourner le téléphone ne redessine pas la feuille de partage : la note en cours serait perdue.
   compact.addEventListener('change', () => !document.querySelector('.sheet') && render());
   // La petite fenêtre de recherche garde sa page entre deux ouvertures.

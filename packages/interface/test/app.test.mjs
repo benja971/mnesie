@@ -1725,10 +1725,12 @@ test('la feuille de partage : tout reste atteignable clavier ouvert, et la note 
 
     const long = 'Présenter des produits comme Kodo, par exemple. '.repeat(30).trim();
     await field.fill(long);
+    await field.press('End');
     const sizes = { 'clavier ouvert': [412, 507], 'petit écran, clavier ouvert': [320, 260], paysage: [915, 412], 'paysage, clavier ouvert': [915, 170], 'clavier fermé': [412, 839] };
     for (const [name, [width, height]] of Object.entries(sizes)) {
       await page.setViewportSize({ width, height });
-      await field.press('End');
+      await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
+      assert.ok(await isCaretVisible(field), `${name} : le curseur reste visible sans rien taper`);
       await page.keyboard.insertText(' suite');
       assert.ok(await isCaretVisible(field), `${name} : le curseur est visible pendant la frappe`);
       await shot(page, `partage-${width}x${height}`);
