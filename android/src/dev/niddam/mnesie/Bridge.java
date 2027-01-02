@@ -14,7 +14,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Ce que l'app web demande à Android, sous le nom `MnesieAndroid`. */
-final class Bridge {
+final class Bridge extends Envelopes {
   static final String NAME = "MnesieAndroid";
 
   private final Activity activity;
@@ -22,6 +22,7 @@ final class Bridge {
   private volatile double bottom;
 
   Bridge(Activity activity) {
+    super(activity);
     this.activity = activity;
   }
 
@@ -56,16 +57,10 @@ final class Bridge {
     return Base64.encodeToString(new Shares(activity).read(id, (long) offset, length), Base64.NO_WRAP);
   }
 
-  /** Confie une enveloppe à Android, qui la déposera si l'app n'y arrive pas. */
+  /** Un partage attend sa fiche, et l'app quitte l'écran : Android la recevra. */
   @JavascriptInterface
-  public void keep(String id, String envelope) throws IOException {
-    Store.outbox(activity).put(id, Base64.decode(envelope, Base64.DEFAULT));
-    OutboxJob.schedule(activity);
-  }
-
-  @JavascriptInterface
-  public void delivered(String id) {
-    Store.outbox(activity).remove(id);
+  public void follow() {
+    InboxJob.follow(activity);
   }
 
   /** Hauteur des barres système en pixels CSS, sous lesquelles l'app dessine. */
