@@ -1,7 +1,9 @@
 mod agent;
+mod ai;
 mod audio;
 mod binary;
 mod config;
+mod confine;
 mod detail_derive;
 #[cfg(test)]
 #[allow(clippy::expect_used)]

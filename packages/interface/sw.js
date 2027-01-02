@@ -10,6 +10,7 @@ const FILES = [
   '/dom.js',
   '/entry.js',
   '/actions.js',
+  '/ai-page.js',
   '/assistants.js',
   '/relay-page.js',
   '/detail.js',

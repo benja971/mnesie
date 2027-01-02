@@ -65,6 +65,8 @@ let
     # YouTube demande un moteur JavaScript. Node est déjà embarqué, Deno pèserait en plus.
     (pkgs.yt-dlp.override { jsRuntime = pkgs.nodejs-slim; })
     curl
+    # `secret-tool` : le trousseau du système.
+    pkgs.libsecret
   ];
   # Le binaire du paquet Nix, avec les outils ci-dessus au lieu des siens.
   command = pkgs.runCommand "mnesie-command"

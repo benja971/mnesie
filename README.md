@@ -60,15 +60,15 @@ claude mcp add --scope user mnesie -- mnesie mcp
 | Transcrire les vidéos, en [25 langues d'Europe](docs/adr/0017-parakeet-replaces-whisper.md#consequences) | oui, une fois le modèle téléchargé | |
 | Chercher depuis Claude Code | oui, après la commande ci-dessus | |
 | Partager depuis Android et y retrouver ses fiches | non | [Relier le téléphone](docs/guide/relier-un-appareil.md) |
-| Décrire les images, donner un titre et un thème aux fiches | non | Une API compatible OpenAI qui lit les images : [la configurer](docs/derive-provider.md#provider-distant) |
+| Décrire les images, donner un titre et un thème aux fiches | non | [Brancher ton IA](docs/guide/brancher-son-ia.md) : OpenAI, Anthropic, Ollama sur ton PC, ou un autre serveur |
 
 Cette dernière ligne change beaucoup le résultat. La recherche compare des mots, pas des idées : sans
-API, elle n'a que la légende, les paroles et le texte lu. Avec une API, chaque fiche gagne un résumé,
+IA, elle n'a que la légende, les paroles et le texte lu. Avec une IA, chaque fiche gagne un résumé,
 une description des images et des synonymes.
 
-**Ce qui sort du PC.** Sans API ni appareil relié : les demandes aux sites que tu captures, et le
-téléchargement du modèle depuis Hugging Face. Avec une API, elle reçoit les textes de chaque contenu
-(légende, paroles, page, document, texte lu à l'écran) et 40 images au plus. Elle reçoit aussi tes
+**Ce qui sort du PC.** Sans IA ni appareil relié : les demandes aux sites que tu captures, et le
+téléchargement du modèle depuis Hugging Face. Avec une IA, son service reçoit les textes de chaque contenu
+(légende, paroles, page, document, texte lu à l'écran) et 40 images au plus. Il reçoit aussi tes
 notes dictées, si tu demandes à les nettoyer. Claude Code reçoit les fiches et les images qu'il lit.
 [Ce que voit chaque machine](https://mnesie.benjamin-niddam.dev/fonctionnement.html).
 

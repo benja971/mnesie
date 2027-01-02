@@ -153,7 +153,7 @@ pub fn write_private(path: &Path, value: &impl Serialize) -> Result<()> {
         .mode(0o600)
         .open(&temporary)
         .with_context(|| format!("creating {}", temporary.display()))?;
-    file.write_all(&serde_json::to_vec(value).context("serializing relay state")?)
+    file.write_all(&serde_json::to_vec(value).context("serializing private state")?)
         .and_then(|()| file.sync_all())
         .with_context(|| format!("writing {}", temporary.display()))?;
     fs::rename(&temporary, path).with_context(|| format!("publishing {}", path.display()))

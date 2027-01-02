@@ -19,6 +19,7 @@ use super::{
     ArtifactMetadata, Locator, Manifest, artifact_from_extraction, artifact_from_proof, derive,
     entries, read_json, sha256_bytes, structured_error, write_json,
 };
+use crate::confine::{self, Network};
 
 /// Vignette comparée, et côté de ses carreaux : une étiquette qui change en remplit un.
 const WIDTH: usize = 90;
@@ -194,14 +195,13 @@ fn shots(images: &[ArtifactMetadata], paths: &[PathBuf], texts: &[String]) -> Re
         write!(joined, "[s{index}]")?;
     }
     let count = images.len();
-    let output = command
+    command
         .arg("-filter_complex")
         .arg(format!("{filter}{joined}concat=n={count}:v=1[out]"))
         .args(["-map", "[out]", "-fps_mode", "passthrough"])
         .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
-        .stdin(Stdio::null())
-        .output()
-        .context("launching ffmpeg")?;
+        .stdin(Stdio::null());
+    let output = confine::output(&mut command, None, Network::None)?;
     let pixels = output.stdout.chunks_exact(WIDTH.saturating_mul(HEIGHT));
     if !output.status.success() || pixels.len() != count {
         bail!(

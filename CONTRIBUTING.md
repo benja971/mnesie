@@ -16,7 +16,7 @@ Il faut Linux x86-64. Nix n'est pas obligatoire : il sert à la CI, et à constr
 Essayé sur Ubuntu 24.04, avec Rust stable et Node 22 :
 
 ```bash
-sudo apt install curl ffmpeg poppler-utils qrencode tesseract-ocr tesseract-ocr-fra tesseract-ocr-spa
+sudo apt install curl ffmpeg libsecret-tools poppler-utils qrencode tesseract-ocr tesseract-ocr-fra tesseract-ocr-spa
 npm install --no-save playwright
 npx playwright install firefox chromium
 export PATH="$PWD/apps/mnesie/scripts/bin:$PATH"
