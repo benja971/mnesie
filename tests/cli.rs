@@ -8814,7 +8814,7 @@ fn a_link_saved_by_an_assistant_becomes_the_users_when_they_share_it() {
     assert_eq!(save()["structuredContent"]["state"], "already_saved");
 
     let shared = serve.request("/api/sends", &["-d", &json!({"url": REEL}).to_string()]);
-    assert_eq!(shared, Value::Null);
+    assert_eq!(shared["known_entry_id"], entry()["id"]);
     wait(1);
     assert_eq!(entry().get("added_by"), None);
     assert_eq!(by_link(), Value::Null);
@@ -9010,4 +9010,189 @@ fn a_stateless_client_confirms_a_deletion_in_a_second_call() {
         "{deleted}"
     );
     assert_eq!(library.entries().len(), 1);
+}
+
+/// Attend la fin des Envois, puis rend les Entrées montrées par l'app.
+fn settled_entries(serve: &RunningServe) -> Vec<Value> {
+    let started = Instant::now();
+    loop {
+        let sends = serve.request("/api/sends", &[])["sends"].clone();
+        if sends.as_array().is_some_and(|sends| {
+            !sends.is_empty() && sends.iter().all(|send| send["state"] == "done")
+        }) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{sends}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    serve.request("/api/library", &[])["entries"]
+        .as_array()
+        .expect("Entrées")
+        .clone()
+}
+
+fn send_link(serve: &RunningServe, url: &str) -> Value {
+    serve.request("/api/sends", &["-d", &json!({"url": url}).to_string()])["known_entry_id"].clone()
+}
+
+fn count_captures(env: &TestEnv) -> usize {
+    count_jobs(env, "capture", None)
+}
+
+#[test]
+fn a_page_sent_under_several_addresses_keeps_one_record() {
+    let env = TestEnv::new("same-page");
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_TREE);
+    let serve = RunningServe::start(&env);
+    assert_eq!(
+        send_link(&serve, "https://93.184.216.34/article"),
+        Value::Null
+    );
+    let entries = settled_entries(&serve);
+    let id = entries[0]["id"].clone();
+    for same in [
+        "https://93.184.216.34/article",
+        "http://93.184.216.34/article/",
+        "https://93.184.216.34/article?ref=lettre&utm_source=x",
+    ] {
+        assert_eq!(send_link(&serve, same), id, "{same}");
+    }
+    assert_eq!(count_captures(&env), 1, "rien n'est relu");
+
+    // `?id=2` peut être une autre page.
+    assert_eq!(
+        send_link(&serve, "https://93.184.216.34/article?id=2"),
+        Value::Null
+    );
+    assert_eq!(settled_entries(&serve).len(), 2);
+
+    // Une redirection se découvre à la Capture, qui rend alors la fiche déjà là.
+    for redirected in ["tree-a", "tree-a-final"] {
+        send_link(&serve, &format!("https://93.184.216.34/{redirected}"));
+        assert_eq!(settled_entries(&serve).len(), 3, "{redirected}");
+    }
+}
+
+#[test]
+fn a_reel_sent_again_from_the_pc_is_neither_read_nor_described_again() {
+    let env = detailed_env("same-reel", "souvenir");
+    let serve = RunningServe::start(&env);
+    // Un double clic ne lance qu'un Envoi.
+    assert_eq!(send_link(&serve, REEL), Value::Null);
+    assert_eq!(send_link(&serve, REEL), Value::Null);
+    let entries = settled_entries(&serve);
+    for same in [REEL, "https://www.instagram.com/alice/reel/post-1/?igsh=z"] {
+        assert_eq!(send_link(&serve, same), entries[0]["id"], "{same}");
+    }
+    assert_eq!(settled_entries(&serve).len(), 1);
+    assert_eq!(count_captures(&env), 1);
+    assert_eq!(count_jobs(&env, "derive", Some("mnesie-remote-derive")), 1);
+
+    // Retirée puis envoyée de nouveau, la fiche revient telle quelle.
+    let path = format!("/api/entries/{}", entries[0]["id"].as_str().expect("id"));
+    serve.request(&path, &["-X", "DELETE"]);
+    assert!(settled_entries(&serve).is_empty());
+    assert_eq!(send_link(&serve, REEL), entries[0]["id"]);
+    assert_eq!(settled_entries(&serve).len(), 1);
+    assert_eq!(count_jobs(&env, "derive", Some("mnesie-remote-derive")), 1);
+}
+
+#[test]
+fn a_reel_shared_again_keeps_the_note_and_belongs_to_the_user() {
+    let (env, _relay, phone) = described_sync_env("share-again", "0");
+    let serve = RunningServe::start(&env);
+    call_mcp(&env, &[("save_link", json!({"url": REEL}))]);
+    assert_eq!(settled_entries(&serve)[0]["added_by"], "test");
+
+    let note = |id: &str, target: Value, text: &str| {
+        let mut message = target;
+        message["v"] = json!(1);
+        message["type"] = json!("annotate");
+        message["note"] = json!(text);
+        phone.send(&env, id, &message);
+    };
+    for (id, text) in [
+        ("envoi-1", "les couleurs"),
+        ("envoi-2", "la structure"),
+        ("envoi-3", "les couleurs"),
+    ] {
+        share_reel(&env, &phone, id);
+        note(&format!("note-{id}"), json!({"share_id": id}), text);
+        sync_until(&env, &phone, id, "done");
+    }
+    sync_once(&env);
+    let entry = settled_entries(&serve).remove(0);
+    assert_eq!(entry["note"], "les couleurs\nla structure");
+    assert_eq!(entry.get("added_by"), None);
+    assert_eq!(count_jobs(&env, "derive", Some("mnesie-remote-derive")), 1);
+
+    // Relue sur la fiche déjà gardée, la note est remplacée.
+    let target = json!({"record_id": entry["id"], "share_id": "envoi-3"});
+    note("note-4", target, "le rythme");
+    sync_once(&env);
+    assert_eq!(settled_entries(&serve)[0]["note"], "le rythme");
+
+    // Deux notes acceptées, mais trop longues ensemble : aucune n'est perdue.
+    let (first, second) = ("a".repeat(1_500), "b".repeat(1_500));
+    let known = json!({"record_id": entry["id"]});
+    note("note-5", known.clone(), &first);
+    note("note-6", json!({"share_id": "envoi-3"}), &second);
+    sync_once(&env);
+    assert_eq!(
+        settled_entries(&serve)[0]["note"],
+        format!("{first}\n{second}")
+    );
+    // Cette longue note se corrige encore, sans pouvoir s'allonger.
+    let shorter = format!("{first}\n{}", "c".repeat(1_400));
+    note("note-7", known.clone(), &shorter);
+    note("note-8", known, &format!("{shorter}c"));
+    sync_once(&env);
+    assert_eq!(settled_entries(&serve)[0]["note"], shorter);
+}
+
+#[test]
+fn a_reel_shared_while_the_pc_captures_it_follows_the_same_send() {
+    let (env, _relay, phone) = described_sync_env("share-during", "0");
+    let serve = RunningServe::start(&env);
+    let slow = FAKE_INSTAGRAM_YT_DLP.replace(
+        "set -eu",
+        "set -eu\nwhile [ ! -f \"${0%/*}/go\" ]; do :; done",
+    );
+    env.install_binary("yt-dlp", &slow);
+    share_reel(&env, &phone, "envoi-1");
+    assert_eq!(send_link(&serve, REEL), Value::Null);
+    // Le partage arrive plus d'une seconde après l'Envoi du PC.
+    std::thread::sleep(Duration::from_millis(1100));
+    sync_once(&env);
+    fs::write(env.bin_dir.join("go"), "").expect("fin de l'attente");
+    sync_until(&env, &phone, "envoi-1", "done");
+    assert_eq!(settled_entries(&serve).len(), 1);
+    assert_eq!(count_jobs(&env, "derive", Some("mnesie-remote-derive")), 1);
+}
+
+#[test]
+fn a_page_shared_again_under_another_address_keeps_both_notes() {
+    let env = TestEnv::new("share-page-again");
+    env.install_binary("mnesie-page-renderer", FAKE_PAGE_RENDERER_TREE);
+    let _relay = start_relay(&env);
+    let phone = TestPhone::pair(&env);
+    let serve = RunningServe::start(&env);
+    // La seconde adresse redirige vers la première.
+    for (id, page) in [("envoi-1", "tree-a-final"), ("envoi-2", "tree-a")] {
+        phone.send(
+            &env,
+            id,
+            &json!({"v": 1, "type": "share", "text": format!("https://93.184.216.34/{page}")}),
+        );
+        phone.send(
+            &env,
+            &format!("note-{id}"),
+            &json!({"v": 1, "type": "annotate", "share_id": id, "note": id}),
+        );
+        sync_until(&env, &phone, id, "done");
+    }
+    sync_once(&env);
+    let entries = settled_entries(&serve);
+    assert_eq!(entries.len(), 1, "{entries:#?}");
+    assert_eq!(entries[0]["note"], "envoi-1\nenvoi-2");
 }

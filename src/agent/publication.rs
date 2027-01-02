@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::removals::Removals;
 use super::{
-    Job, LedgerEvent, Manifest, RemoteProvenance, captures_dir, find_capture_by_source_hash,
-    lock_capture_key, next_capture_version, now_secs, read_job, rebuild_search_index,
-    record_index_degradation,
+    Job, JobOperation, LedgerEvent, Manifest, RemoteProvenance, captures_dir, entries,
+    find_capture_by_source_hash, list_manifests, lock_capture_key, next_capture_version, now_secs,
+    read_job, rebuild_search_index, record_index_degradation,
 };
 use crate::resource::directory_size;
 use anyhow::{Context, Result, bail};
@@ -108,6 +109,17 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
         AcquisitionResult::Ready(prepared) => prepared,
         AcquisitionResult::Cancelled => return Ok(Publication::Cancelled),
     };
+    // Une redirection mène parfois à une page déjà gardée sous une autre adresse.
+    if job.policy.snapshot.duplicate_mode == "reuse"
+        && matches!(job.operation, JobOperation::Capture { .. })
+        && let Some(capture_id) = find_page(&prepared.manifest)?
+    {
+        return Ok(Publication::Published {
+            capture_id,
+            partial: false,
+            reused: true,
+        });
+    }
     prepared.set_capture_version(capture_version);
     if is_cancelled(job)? {
         return Ok(Publication::Cancelled);
@@ -128,6 +140,20 @@ pub(super) fn publish(job: &Job, acquisition: &dyn Acquisition) -> Result<Public
         partial: prepared.partial,
         reused: false,
     })
+}
+
+/// La Capture de cette page, sauf si son Entrée est retirée : elle resterait cachée.
+fn find_page(page: &Manifest) -> Result<Option<String>> {
+    let address = &page.source.locator;
+    if !entries::is_page_at(page, address) {
+        return Ok(None);
+    }
+    let removals = Removals::load()?;
+    Ok(list_manifests()?
+        .into_iter()
+        .filter(|known| entries::is_page_at(known, address) && !removals.has(known))
+        .max_by_key(|known| known.published_at)
+        .map(|known| known.capture_id))
 }
 
 fn is_cancelled(job: &Job) -> Result<bool> {

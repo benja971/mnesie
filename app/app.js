@@ -1,4 +1,4 @@
-import { SEND_STATES, openAdder } from './adder.js';
+import { SEND_STATES, day as fullDay, openAdder } from './adder.js';
 import { detailBlock } from './detail.js';
 import { listenToDrops, refusal } from './drop.js';
 import { copyImage, copyText, copyWithPictures, isMenuOpen, leaveMenu, openMenu, openSheet, tick, toast } from './actions.js';
@@ -1168,6 +1168,15 @@ const dropFiles = async (files) => {
   if (adding || news.length) show();
 };
 
+const sendLink = async (link) => {
+  const known = await source.send(link);
+  // Le téléphone, lui, le dit dans son Envoi.
+  if (source.state.kind !== 'laptop' || !known || !entryOf({ entry_id: known })) return;
+  const id = `known-${known}`;
+  aside = [{ id, state: 'known', entry_id: known }, ...aside.filter((send) => send.id !== id)];
+  adding?.refresh();
+};
+
 const showAdder = ({ typing = false } = {}) => {
   if (adding) return;
   seeking?.close?.(true);
@@ -1179,7 +1188,7 @@ const showAdder = ({ typing = false } = {}) => {
       sends: () => [...aside, ...source.state.sends],
       entryOf,
       thumbnail,
-      send: (link) => source.send(link),
+      send: sendLink,
       retry: (send) => source.retry(send),
       forget: async (send) => {
         if (!aside.includes(send)) return source.forget(send);
@@ -1210,7 +1219,8 @@ const showAdder = ({ typing = false } = {}) => {
 
 const shareSheet = (id) => {
   const send = source.state.sends.find((candidate) => candidate.id === id);
-  let theme = null;
+  const kept = send?.known && source.state.entries.find((entry) => entry.id === send.entry_id);
+  let theme = kept ? kept.theme : null;
   const chips = source.state.themes
     .filter((name) => name !== 'Autre')
     .map((name) =>
@@ -1219,7 +1229,7 @@ const shareSheet = (id) => {
         {
           class: 'chip',
           type: 'button',
-          'aria-pressed': 'false',
+          'aria-pressed': String(name === theme),
           onclick: () => {
             theme = theme === name ? null : name;
             chips.forEach((chip) => chip.setAttribute('aria-pressed', String(chip.textContent === theme)));
@@ -1228,10 +1238,11 @@ const shareSheet = (id) => {
         name,
       ),
     );
-  const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' });
+  const note = h('textarea', { class: 'field', rows: 2, maxlength: 2000, placeholder: 'La courbe, pour mon dashboard' }, kept?.note ?? '');
   const finish = async () => {
-    const change = { ...(note.value.trim() && { note: note.value }), ...(theme && { theme }) };
-    if (Object.keys(change).length) await source.annotateShare(id, change);
+    const isNewNote = kept ? note.value.trim() !== (kept.note ?? '') : note.value.trim();
+    const change = { ...(isNewNote && { note: note.value.trim() }), ...(theme && theme !== kept?.theme && { theme }) };
+    if (Object.keys(change).length) await (kept ? source.annotate(kept, change, id) : source.annotateShare(id, change));
     location.replace('#/bibliotheque');
     android?.leave();
   };
@@ -1239,7 +1250,7 @@ const shareSheet = (id) => {
   return h(
     'section',
     { class: 'sheet', 'aria-label': 'Partage vers Mnésie' },
-    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, 'Envoyé à Mnésie'), h('p', {}, later))),
+    h('div', { class: 'shared' }, h('span', {}, icon('check', 22)), h('div', {}, h('h1', {}, kept ? `Déjà gardé le ${fullDay.format(kept.added_at * 1000)}` : 'Envoyé à Mnésie'), h('p', {}, kept ? h('a', { href: entryLink(kept) }, kept.title) : later))),
     h('label', {}, h('span', {}, 'Pourquoi tu le gardes ? ', h('span', { class: 'muted' }, 'Facultatif')), note),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Thème' }, chips),
     h('button', { class: 'pill primary large', type: 'button', onclick: finish }, 'Terminé'),
