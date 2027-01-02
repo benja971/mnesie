@@ -207,6 +207,11 @@ Une Source telle que l'app la montre : sa Fiche la plus récente, son auteur, sa
 miniature, ses textes, son Annotation et, s'il y en a un, son Ajout. Elle se recalcule
 depuis les Captures.
 
+**Session**:
+Une conversation d'un Agent branché sur le MCP, du lancement du serveur à son arrêt. Elle garde
+le dossier de travail, les recherches et les Entrées que l'Agent a lues, modifiées ou ajoutées.
+Elle ne contient ni ses réponses ni celles de l'utilisateur.
+
 **Annotation**:
 Le titre, le thème et la note que l'utilisateur donne à une Entrée, lui-même ou en le
 demandant à un Agent. Elle vit hors des Captures, garde ses versions d'avant et ne modifie
@@ -219,6 +224,7 @@ distant telle que dite, puis l'Annotation garde la note nettoyée et le texte d'
 **Agent**:
 Le modèle qui utilise Mnésie pour l'utilisateur, par le serveur MCP ou le CLI, comme
 Claude Code.
+L'interface dit « assistant ».
 
 **Ajout**:
 La marque d'une Entrée qu'un Agent a enregistrée, avec son nom. Elle disparaît quand

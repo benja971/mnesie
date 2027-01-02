@@ -284,12 +284,23 @@ const APPLY = {
     const known = await result(store('meta').get('settings'));
     if (isNewer(date, known?.updated_at)) store('meta').put({ model_host: host, updated_at: date }, 'settings');
   },
+  assistants: async (store, { known, sessions, updated_at: date }) => {
+    const before = await result(store('meta').get('assistants'));
+    if (isNewer(date, before?.updated_at)) store('meta').put({ known, sessions, updated_at: date }, 'assistants');
+  },
   library: async (store, { record_ids: ids, updated_at: date }) => {
     const kept = new Set(ids);
     for (const id of await result(store('records').getAllKeys())) {
       if (!kept.has(id)) await APPLY.record_removed(store, { record_id: id, updated_at: date });
     }
   },
+};
+
+// Un PC éteint n'annonce pas la fin de ses sessions : après ce délai, le téléphone ne les dit plus en cours.
+const LIVE_MS = 3_600_000;
+export const assistantsFrom = ({ known, sessions, updated_at: date } = { known: [], sessions: [] }) => {
+  const isOld = Date.now() - Date.parse(date) > LIVE_MS;
+  return { known, sessions: sessions.map((session) => ({ ...session, ended_at: session.ended_at ?? (isOld ? session.seen_at : null) })) };
 };
 
 const CONTENT = ['records', 'thumbnails', 'sends', 'meta'];
@@ -396,10 +407,10 @@ export const openPhone = () => {
   let timer;
   const images = new Map();
   const progress = { after: 0, unreadable: 0 };
-  const state = { kind: 'phone', entries: [], themes: [], sends: [], online: navigator.onLine, loaded: false };
+  const state = { kind: 'phone', entries: [], themes: [], sends: [], assistants: assistantsFrom(), online: navigator.onLine, loaded: false };
 
   const load = async () => {
-    const [records, sends, heard, settings] = await Promise.all([all('records'), all('sends'), get('meta', 'heard_at'), get('meta', 'settings')]);
+    const [records, sends, heard, settings, assistants] = await Promise.all([all('records'), all('sends'), get('meta', 'heard_at'), get('meta', 'settings'), get('meta', 'assistants')]);
     state.entries = records
       .filter(({ record }) => record)
       .map(({ record, local }) => ({ ...record, ...local?.change }))
@@ -409,6 +420,7 @@ export const openPhone = () => {
     state.heardAt = heard;
     // `undefined` : le PC ne l'a pas encore dit. `null` : il n'a pas de modèle distant.
     state.modelHost = settings?.model_host;
+    state.assistants = assistantsFrom(assistants);
     state.unreadable = progress.unreadable;
     state.loaded = true;
     changed();

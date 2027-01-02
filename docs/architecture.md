@@ -56,6 +56,7 @@ réglages décrits dans `src/config.rs`.
 | Ce que le modèle écrit dans une fiche | `src/remote_derive.rs`, `src/detail_derive.rs` |
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
+| Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |
 | Un message entre PC et téléphone | [`apps/relay/README.md`](../apps/relay/README.md), `src/agent/sync.rs`, `packages/interface/phone.js` |
 
 `src/agent.rs` est le plus gros fichier, près de 7 000 lignes. Il contient encore ensemble les

@@ -98,6 +98,9 @@ pub(super) struct Saved {
     /// Identifier for `get_record`, once the record exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) capture_id: Option<String>,
+    /// L'Entrée ajoutée, pour la session. Inutile à l'Agent.
+    #[serde(skip)]
+    pub(super) added_entry: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -159,9 +162,12 @@ pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
         return Ok(Saved {
             state: SavedState::AlreadySaved,
             capture_id: Some(facts.capture_id),
+            added_entry: None,
         });
     }
-    if sends::active_since(&url)?.is_none() {
+    // Un Envoi de la personne déjà en route reste le sien.
+    let is_added = sends::active_since(&url)?.is_none();
+    if is_added {
         let addition = Addition {
             agent: agent_name(agent),
             title: None,
@@ -178,6 +184,7 @@ pub(super) fn save_link(agent: Option<String>, link: &str) -> Result<Saved> {
     Ok(Saved {
         state: SavedState::InProgress,
         capture_id: None,
+        added_entry: is_added.then_some(key),
     })
 }
 
@@ -254,6 +261,7 @@ fn publish_note(key: &str, addition: &Addition, text: &str, wait: Duration) -> R
                     return Ok(Saved {
                         state: SavedState::Saved,
                         capture_id: send.capture_id,
+                        added_entry: Some(key.to_string()),
                     });
                 }
                 SendState::Failed => {
@@ -271,6 +279,7 @@ fn publish_note(key: &str, addition: &Addition, text: &str, wait: Duration) -> R
     Ok(Saved {
         state: SavedState::InProgress,
         capture_id: None,
+        added_entry: Some(key.to_string()),
     })
 }
 
@@ -312,6 +321,7 @@ fn known(key: &str, url: Option<&str>) -> Result<Option<Saved>> {
     Ok(Some(Saved {
         state: SavedState::AlreadySaved,
         capture_id: Some(manifest.capture_id),
+        added_entry: None,
     }))
 }
 
@@ -339,7 +349,7 @@ fn valid_text(text: &str) -> Result<&str> {
     Ok(text)
 }
 
-fn agent_name(agent: Option<String>) -> String {
+pub(super) fn agent_name(agent: Option<String>) -> String {
     agent
         .map(|agent| {
             agent

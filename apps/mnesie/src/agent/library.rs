@@ -491,7 +491,7 @@ pub(super) fn record(capture_id: &str, with_screens: bool) -> Result<Record> {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct Edited {
     /// Identifier of the record from now on. It changes with the text.
-    capture_id: String,
+    pub(super) capture_id: String,
     /// What the title, the theme and the note were, to go back if the user asks. The previous
     /// text is kept too: saving it again brings that version back.
     previous: Labels,
@@ -522,7 +522,7 @@ pub(super) fn remove(capture_id: &str) -> Result<()> {
     removals::remove(&entry_id_of(&shown(capture_id)?.capture_id)?)
 }
 
-fn entry_id_of(capture_id: &str) -> Result<String> {
+pub(super) fn entry_id_of(capture_id: &str) -> Result<String> {
     Ok(entries::entry_id(&knowledge_source_identity(&manifest(
         capture_id,
     )?)))

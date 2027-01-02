@@ -19,10 +19,12 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::additions;
+use super::assistants::{self, Overview};
 use super::descriptions::Descriptions;
 use super::dictations;
 use super::entries::{self, Change, Entry, SharedSource, Wording};
 use super::sends::{self, Send, SendState, Started};
+use super::sessions::Session;
 use super::shared_file::{self, Assembly, SharedFile};
 use super::{
     StructuredError, background, now_secs, print_json, repository_dir, sha256_bytes, transcriptions,
@@ -45,6 +47,13 @@ const RETRY_DELAYS_SECS: [u64; 2] = [60, 600];
 const PARALLEL_DELIVERIES: usize = 8;
 /// Une app trop ancienne ignore les réglages : ils repartent, pour qu'elle les ait une fois à jour.
 const SETTINGS_REPEAT: Duration = Duration::from_hours(24);
+/// Une session active change sans cesse : un téléphone fermé recevrait trop de messages.
+const ASSISTANTS_DELAY: Duration = Duration::from_mins(1);
+/// Une session ouverte est redite avant que le téléphone la croie finie : voir `LIVE_MS` dans
+/// `packages/interface/phone.js`.
+const LIVE_REPEAT: Duration = Duration::from_mins(30);
+/// Sessions montrées sur un téléphone, les plus récentes.
+const PHONE_SESSIONS: usize = 30;
 /// Un fichier temporaire plus vieux vient d'un arrêt en plein envoi.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_hours(1);
 
@@ -438,6 +447,24 @@ struct SentSettings {
     at: u64,
 }
 
+#[derive(Serialize, Deserialize)]
+struct SentAssistants {
+    digest: String,
+    at: u64,
+}
+
+impl SentAssistants {
+    fn can_wait(&self, digest: &str, has_open: bool, now: u64) -> bool {
+        let age = Duration::from_secs(now.saturating_sub(self.at));
+        let repeat = if has_open {
+            LIVE_REPEAT
+        } else {
+            SETTINGS_REPEAT
+        };
+        age < ASSISTANTS_DELAY || (self.digest == digest && age < repeat)
+    }
+}
+
 /// Ce que le téléphone a déjà reçu.
 #[derive(Default, Serialize, Deserialize)]
 struct Sent {
@@ -447,6 +474,8 @@ struct Sent {
     thumbnails: BTreeMap<String, String>,
     statuses: BTreeMap<String, String>,
     settings: Option<SentSettings>,
+    #[serde(default)]
+    assistants: Option<SentAssistants>,
     /// La liste complète a été annoncée après le premier envoi.
     complete: bool,
 }
@@ -564,6 +593,7 @@ impl Sync {
         self.descriptions.resume();
         // Publie d'abord : un changement fait sur le PC n'attend pas le téléphone.
         self.publish()?;
+        self.publish_assistants()?;
         if self.receive(wait)? {
             self.publish()?;
         }
@@ -604,6 +634,32 @@ impl Sync {
             self.published = Some(stamp);
         }
         Ok(())
+    }
+
+    /// À part des fiches : une session ne fait pas relire la bibliothèque.
+    fn publish_assistants(&self) -> Result<()> {
+        let mut overview = assistants::overview()?;
+        overview.known.retain(|assistant| assistant.is_connected);
+        overview.sessions.truncate(PHONE_SESSIONS);
+        // Un téléphone injoignable ne prive pas les autres.
+        let mut outcome = Ok(());
+        for phone in relay::phones()? {
+            let sent = self
+                .outbox(&phone)
+                .and_then(|mut outbox| outbox.assistants(&overview));
+            outcome = outcome.and(sent);
+        }
+        outcome
+    }
+
+    fn outbox<'a>(&'a self, phone: &'a Phone) -> Result<Outbox<'a>> {
+        let path = relay::phone_state_path(&phone.name)?;
+        Ok(Outbox {
+            client: &self.client,
+            phone,
+            sent: read_private(&path)?,
+            path,
+        })
     }
 
     fn receive(&mut self, wait: Duration) -> Result<bool> {
@@ -936,13 +992,7 @@ impl Sync {
         entries: &[Entry],
         settings: Option<&Settings>,
     ) -> Result<Delivery> {
-        let path = relay::phone_state_path(&phone.name)?;
-        let mut outbox = Outbox {
-            client: &self.client,
-            phone,
-            sent: read_private(&path)?,
-            path,
-        };
+        let mut outbox = self.outbox(phone)?;
         let statuses = |outbox: &mut Outbox<'_>, done: bool| -> Result<Delivery> {
             for (id, share) in &self.shares {
                 if (share.phone == phone.name || share.is_shown_everywhere())
@@ -1095,6 +1145,27 @@ impl Outbox<'_> {
             self.save()?;
         }
         Ok(delivery)
+    }
+
+    /// Un envoi qui n'aboutit pas est repris au tour suivant.
+    fn assistants(&mut self, overview: &Overview) -> Result<()> {
+        let is_empty = overview.known.is_empty() && overview.sessions.is_empty();
+        let digest = sha256_bytes(json!(overview).to_string().as_bytes());
+        let now = now_secs();
+        let has_open = overview.sessions.iter().any(Session::is_open);
+        let can_wait = self
+            .sent
+            .assistants
+            .as_ref()
+            .map_or(is_empty, |sent| sent.can_wait(&digest, has_open, now));
+        if can_wait {
+            return Ok(());
+        }
+        if self.deliver("assistants", json!(overview))? == Delivery::Delivered {
+            self.sent.assistants = Some(SentAssistants { digest, at: now });
+            self.save()?;
+        }
+        Ok(())
     }
 
     fn library(&mut self, entries: &[Entry]) -> Result<Delivery> {
@@ -1312,6 +1383,22 @@ mod tests {
     use assert_fs::TempDir;
 
     use super::{Failure, StructuredError, remove_stale_temporaries, stamp};
+
+    #[test]
+    fn an_open_session_is_repeated_before_the_phone_believes_it_ended() {
+        let sent = super::SentAssistants {
+            digest: "connu".to_string(),
+            at: 1_000,
+        };
+        let can_wait =
+            |digest: &str, has_open: bool, age: u64| sent.can_wait(digest, has_open, 1_000 + age);
+        assert!(can_wait("nouveau", true, 59));
+        assert!(!can_wait("nouveau", true, 60));
+        assert!(can_wait("connu", true, 30 * 60 - 1));
+        assert!(!can_wait("connu", true, 30 * 60));
+        assert!(can_wait("connu", false, 24 * 3_600 - 1));
+        assert!(!can_wait("connu", false, 24 * 3_600));
+    }
 
     #[test]
     fn the_stamp_changes_with_each_thing_a_phone_must_receive() {
