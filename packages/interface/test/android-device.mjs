@@ -6,9 +6,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { isCaretVisible, outOfReach } from './android.mjs';
 import { REELS, drawScreens } from './demo.mjs';
 import { startRelay } from './relay.mjs';
+import { isCaretVisible, outOfReach } from './sheet.mjs';
 
 const { _android, chromium } = createRequire(import.meta.url)('playwright');
 const [apk, screenshots] = process.argv.slice(2);
@@ -294,10 +294,17 @@ try {
     commands.forEach(shell);
     await pause(2_000);
     if (!isKeyboardOpen()) {
-      await field.evaluate((node) => node.scrollIntoView({ block: 'nearest' }));
-      await tap(field);
+      // Toucher la fin de la dernière ligne y met le curseur : le clavier ne doit pas le recouvrir.
+      const point = await field.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+        node.scrollIntoView({ block: 'nearest' });
+        const { right, bottom } = node.getBoundingClientRect();
+        return [right - 24, bottom - 22].map((value) => Math.round(value * devicePixelRatio)).join(' ');
+      });
+      shell(`input tap ${point}`);
       await until(`le clavier est ouvert, ${name}`, isKeyboardOpen);
       await pause(1_000);
+      assert.ok(await isCaretVisible(field), `le curseur reste visible quand le clavier s'ouvre, ${name}`);
     }
     shell('input keyevent KEYCODE_MOVE_END');
     shell('input text x');

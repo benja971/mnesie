@@ -15,8 +15,9 @@ import { brief, noise } from '../entry.js';
 import { describeDevice } from '../phone.js';
 import { open, seal } from '../relay.js';
 import { PROFILE, REELS, drawScreens, ownModel, writeLibrary, writeProfile, writeSends } from './demo.mjs';
-import { installAndroid, isCaretVisible, outOfReach, receiveShare } from './android.mjs';
+import { installAndroid, receiveShare } from './android.mjs';
 import { startCodeRelay, startRelay } from './relay.mjs';
+import { isCaretVisible, outOfReach } from './sheet.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const MNESIE = resolve(process.env.MNESIE_BIN ?? 'target/debug/mnesie');
