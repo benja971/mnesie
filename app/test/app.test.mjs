@@ -1233,6 +1233,27 @@ test("l'app Android : appairage par la caméra, partage gardé par le téléphon
     assert.deepEqual([share.id, share.type], [id, 'share']);
     await page.waitForFunction(() => localStorage.getItem('kept') === '[]');
 
+    // L'écran quitté, Android ouvre une page sans écran qui reçoit jusqu'à la fiche.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(() => localStorage.getItem('followed') === 'true');
+    await page.goto(`${relay.origin}/background.html`);
+    const status = (state, more) => relay.send('s22', { type: 'share_status', share_id: id, state, updated_at: new Date().toISOString(), ...more });
+    await status('running');
+    await page.waitForTimeout(1_000);
+    assert.equal(await page.evaluate(() => localStorage.getItem('received')), null, 'la page attend encore la fiche');
+    const entry = { id: 'c'.repeat(32), url: 'https://www.instagram.com/reel/NATIF/', title: 'Reçue app fermée', theme: 'Autre', described: true, points: [], media: [], statements: [], search_terms: [], added_at: 1_700_000_000 };
+    await relay.send('s22', { type: 'record', record_id: entry.id, updated_at: new Date().toISOString(), record: entry });
+    await status('done', { record_id: entry.id });
+    await page.waitForFunction(() => localStorage.getItem('received') === 'false');
+    await relay.down();
+    await page.goto('about:blank');
+    await relay.up();
+    await page.goto(`${relay.origin}/#/bibliotheque`);
+    await page.locator('.row', { hasText: 'Reçue app fermée' }).waitFor();
+
     // Un texte sans lien, puis un fichier en deux morceaux, arrivent entiers.
     const received = async (shareId) => {
       const parts = [];
