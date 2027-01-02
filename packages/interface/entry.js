@@ -79,6 +79,14 @@ export const postName = ({ caption }) => {
   return lines.find((line) => !CALL.test(line) && !line.startsWith('#')) ?? lines[0] ?? null;
 };
 
+const UNDESCRIBED = {
+  no_model: "Aucune IA n'est branchée pour la décrire. Son texte est déjà cherchable.",
+  waiting: "L'IA ne l'a pas encore décrite. Son texte est déjà cherchable.",
+  failed: "L'IA n'a pas réussi à la décrire. Son texte reste cherchable. Pour réessayer, enregistre son lien à nouveau.",
+};
+/** Pourquoi cette fiche n'a pas de description. Un PC d'une version d'avant ne le dit pas. */
+export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[undescribed] ?? "Elle n'a pas été décrite. Son texte est cherchable.";
+
 /** Titres des textes d'une fiche. Ceux d'un profil parlent du compte entier. */
 export const headings = (entry) =>
   kindOf(entry) === 'profile' ? { points: 'Sujets récurrents', visual: 'Style', caption: 'Bio' } : { points: 'À retenir', visual: "À l'écran", caption: 'Légende' };

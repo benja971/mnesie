@@ -250,6 +250,18 @@ pub(super) fn replacement<'a>(jobs: &'a [Job], capture_id: &str) -> Option<&'a s
         .find_map(|job| job.capture_id.as_deref())
 }
 
+/// Vrai si la description de cette Capture transcrite est en route, ou à redemander.
+pub(super) fn will_describe(jobs: &[Job], capture_id: &str) -> bool {
+    let runs = jobs
+        .iter()
+        .filter(|job| {
+            job.source == capture_id && job.operation.describes_with(REMOTE_DERIVE_PROVIDER)
+        })
+        .collect::<Vec<_>>();
+    !runs.iter().any(|job| job.state == "succeeded")
+        && attempt(&runs, now_secs(), |_| Step::Wait) != Step::Done
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "un test doit échouer bruyamment")]
 mod tests {
