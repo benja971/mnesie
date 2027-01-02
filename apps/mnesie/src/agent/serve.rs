@@ -287,7 +287,11 @@ async fn serve(port: u16) -> Result<()> {
 }
 
 fn router(address: SocketAddr, download: Arc<Download>) -> Result<Router> {
-    let worker = mnesie_app_version::stamp(WORKER, |wanted| {
+    let worker = mnesie_app_version::stamp(WORKER, |name| {
+        let wanted = match name {
+            "index.html" => "/".to_string(),
+            name => format!("/{name}"),
+        };
         APP_FILES
             .iter()
             .find(|(path, ..)| *path == wanted)

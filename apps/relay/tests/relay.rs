@@ -445,13 +445,7 @@ fn replacing_a_file_of_the_app_changes_its_version() {
 #[test]
 fn the_real_app_has_the_version_of_its_files() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/interface");
-    let read = |path: &str| {
-        let name = match path.trim_start_matches('/') {
-            "" => "index.html",
-            name => name,
-        };
-        Ok(std::fs::read(app.join(name))?)
-    };
+    let read = |name: &str| Ok(std::fs::read(app.join(name))?);
     let source = std::fs::read_to_string(app.join("sw.js")).expect("service worker");
     let expected = mnesie_app_version::stamp(&source, read).expect("empreinte");
     let relay = Relay::with(&[("MNESIE_RELAY_APP", app.to_str().expect("chemin UTF-8"))]);

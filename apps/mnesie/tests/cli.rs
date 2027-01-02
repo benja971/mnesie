@@ -8207,14 +8207,8 @@ impl RunningServe {
 fn the_app_has_the_version_of_its_files() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/interface");
     let source = fs::read_to_string(app.join("sw.js")).expect("service worker");
-    let expected = mnesie_app_version::stamp(&source, |path| {
-        let name = match path.trim_start_matches('/') {
-            "" => "index.html",
-            name => name,
-        };
-        Ok(fs::read(app.join(name))?)
-    })
-    .expect("empreinte");
+    let expected = mnesie_app_version::stamp(&source, |name| Ok(fs::read(app.join(name))?))
+        .expect("empreinte");
     let env = TestEnv::new("app-version");
     let serve = RunningServe::start(&env);
     let served = std::process::Command::new("curl")

@@ -163,11 +163,7 @@ async fn read_worker(app: PathBuf) -> Result<Response, ApiError> {
         let Some(worker) = read_if_present(&app.join("sw.js"))? else {
             return Ok(None);
         };
-        mnesie_app_version::stamp(&worker, |path| {
-            let name = match path.trim_start_matches('/') {
-                "" => "index.html",
-                name => name,
-            };
+        mnesie_app_version::stamp(&worker, |name| {
             fs::read(app.join(name)).context("reading a file of the app")
         })
         .map(Some)
