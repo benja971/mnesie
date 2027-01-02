@@ -10,6 +10,9 @@ const REFUSED = new Set([400, 404, 409, 413]);
 const RETRY_DELAY = 15_000;
 const LISTEN_SECONDS = 25;
 const PROGRESS_DELAY = 1_000;
+// App fermée : au-delà, la fiche attend la prochaine vérification d'Android.
+const PICKUP_MS = 2 * 60_000;
+const FOLLOW_MS = 10 * 60_000;
 
 let opened;
 const database = () => {
@@ -154,10 +157,11 @@ const readShares = async () => {
   return route;
 };
 
-// Le service worker envoie aussi : l'app ouverte apprend ainsi que l'état a changé.
-const SENT = 'mnesie-sent';
-const announceSent = () => {
-  const channel = new BroadcastChannel(SENT);
+// Le service worker envoie aussi, et l'app Android reçoit aussi en arrière-plan : l'app ouverte
+// apprend ainsi que l'état a changé.
+const CHANGED = 'mnesie-changed';
+const announceChange = () => {
+  const channel = new BroadcastChannel(CHANGED);
   channel.postMessage(null);
   channel.close();
 };
@@ -197,10 +201,11 @@ export const flush = () =>
         if (send?.state !== 'waiting_network') return;
         send.state = refused ? 'failed' : 'waiting_laptop';
         send.error = refused ? { message: refused.message } : null;
+        send.left_at = Date.now();
         store('sends').put(send, send.id);
       });
     }
-    if (waiting.length) announceSent();
+    if (waiting.length) announceChange();
   });
 
 const STATES = { queued: 'queued', running: 'capturing', done: 'done', failed: 'failed' };
@@ -312,6 +317,35 @@ const receive = (relay, progress, wait, signal, advanced) =>
     }
   });
 
+// Une fiche partagée d'ici va-t-elle arriver bientôt ? Un PC éteint ne prend pas le partage.
+const isExpecting = async () =>
+  (await all('sends')).some(({ state, left_at: leftAt }) => {
+    if (state === 'waiting_network') return true;
+    const age = Date.now() - leftAt;
+    return state === 'waiting_laptop' ? age < PICKUP_MS : ['queued', 'capturing'].includes(state) && age < FOLLOW_MS;
+  });
+
+// Reçoit tout ce qui attend, puis les fiches des derniers partages, sans écran : voir
+// android/src/dev/niddam/mnesie/InboxJob.java. Rend `true` s'il faut réessayer.
+export const receiveInBackground = async () => {
+  const known = await pairing();
+  if (!known) return false;
+  const relay = connect(known);
+  const progress = { after: 0, unreadable: 0 };
+  let wait = 0;
+  try {
+    do {
+      await flush();
+      await receive(relay, progress, wait, undefined, announceChange);
+      wait = LISTEN_SECONDS;
+    } while (await isExpecting());
+    return false;
+  } catch (error) {
+    console.warn(`Réception en arrière-plan : ${error.message}`);
+    return error.status !== 401;
+  }
+};
+
 export const pairFromLink = async () => {
   const known = await readPairing(location.hash);
   if (!known) return false;
@@ -422,11 +456,13 @@ export const openPhone = () => {
       changed = listener;
       await load();
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) listening?.abort();
-        else load().then(listen);
+        if (document.hidden) {
+          listening?.abort();
+          if (android) isExpecting().then((expecting) => expecting && android.follow());
+        } else load().then(listen);
       });
       window.addEventListener('online', listen);
-      new BroadcastChannel(SENT).addEventListener('message', load);
+      new BroadcastChannel(CHANGED).addEventListener('message', load);
       listen();
     },
     thumbnail: (entry) => picture(entry.id, (stored) => stored.blob),
@@ -455,7 +491,7 @@ export const openPhone = () => {
     },
     retry: async (send) => {
       await queue({ type: 'retry', share_id: send.id }, undefined, ['sends'], (store) =>
-        store('sends').put({ ...send, state: 'waiting_laptop', error: null }, send.id),
+        store('sends').put({ ...send, state: 'waiting_laptop', error: null, left_at: Date.now() }, send.id),
       );
       push();
     },

@@ -1,4 +1,4 @@
-// Essaie l'APK dans un vrai Android, relié par `adb` : appairage, partage, envoi app fermée.
+// Essaie l'APK dans un vrai Android, relié par `adb` : appairage, partage, envoi et réception app fermée.
 // Usage : node app/test/android-device.mjs <apk de test signé> <dossier des captures d'écran>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -52,6 +52,10 @@ const paintedThumbnails = async (page) => {
     });
   }, picture);
 };
+// Les tâches de InboxJob.java.
+const FOLLOW = 2;
+const CHECK = 3;
+const jobOf = (id) => shell(`cmd jobscheduler get-job-state ${APP} ${id} 2>&1 || true`).trim();
 const jobState = () => shell(`dumpsys jobscheduler ${APP} | grep -E "JOB #|Num failures|Run time|Ready:|START|STOP" || true`);
 // Un travail interrompu par l'arrêt de l'app est replanifié par Android : l'ordre de l'exécuter
 // tout de suite se perd s'il tombe à ce moment. Il est donc répété, sans quoi il faut attendre 30 s.
@@ -290,6 +294,51 @@ try {
   await kill();
   shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}deux -n ${ACTIVITY}`);
   assert.equal((await relay.next()).text, `${LINK}deux`);
+
+  step('la fiche arrive app fermée, téléphone en veille profonde');
+  const received = (what) => until(what, () => relay.waiting('tablette') === 0);
+  const sendRecord = async (post, title) => {
+    const entry = { ...entries[0], id: createHash('sha256').update(post).digest('hex').slice(0, 32), url: `https://www.instagram.com/reel/${post}/`, title, added_at: Math.floor(Date.now() / 1000) };
+    await relay.send('tablette', { type: 'record', record_id: entry.id, updated_at: new Date().toISOString(), record: entry });
+    return entry.id;
+  };
+  shell(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${LINK}trois -n ${ACTIVITY}`);
+  const followed = await relay.next();
+  assert.equal(followed.text, `${LINK}trois`);
+  const status = (state, more) => relay.send('tablette', { type: 'share_status', share_id: followed.id, state, updated_at: new Date().toISOString(), ...more });
+  // Débranché, Android applique ses limites de veille.
+  shell('dumpsys battery unplug');
+  shell('input keyevent HOME');
+  await until("l'accueil est devant", () => !isInFront());
+  await until('la réception a commencé', () => /active/.test(jobOf(FOLLOW)));
+  shell('input keyevent SLEEP');
+  shell('dumpsys deviceidle force-idle');
+  assert.match(shell('dumpsys deviceidle get deep'), /IDLE/);
+  const shared = Date.now();
+  await status('running');
+  await received("l'état du partage est reçu en veille");
+  await status('done', { record_id: await sendRecord('ENVEILLE', 'Reçue en veille') });
+  await received('la fiche est reçue en veille');
+  console.log(`  reçue après ${Date.now() - shared} ms, état : ${jobOf(FOLLOW)}`);
+  await until("la réception s'arrête une fois la fiche arrivée", () => /unknown/.test(jobOf(FOLLOW)));
+  assert.ok(!isInFront(), "l'app est restée fermée");
+  shell('dumpsys deviceidle unforce');
+  shell('dumpsys battery reset');
+  shell('input keyevent WAKEUP');
+  shell('wm dismiss-keyguard');
+
+  step('la vérification régulière reçoit une fiche ajoutée plus tard, après un arrêt de l’app');
+  await kill();
+  await sendRecord('PLUSTARD', 'Reçue plus tard');
+  shell(`cmd jobscheduler run -f ${APP} ${CHECK}`);
+  await received('la fiche ajoutée plus tard est reçue');
+  assert.ok(!isInFront(), "l'app est restée fermée");
+  await relay.down();
+  shell(`am start -W -n ${ACTIVITY}`);
+  page = await openPage();
+  for (const title of ['Reçue en veille', 'Reçue plus tard']) await page.locator('.row', { hasText: title }).first().waitFor();
+  await screenshot('13-recues-app-fermee');
+  await relay.up();
 
   step('un PDF partagé depuis une autre app arrive entier, en deux morceaux');
   const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), randomBytes(2 ** 20 + 5_000)]);

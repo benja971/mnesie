@@ -8,6 +8,9 @@ navigateurs :
   fichier Markdown de 50 Mo au plus.
 - Un partage est écrit sur le téléphone avant l'ouverture de l'app, puis chiffré.
 - Android dépose les messages en attente dès que le réseau revient, même app fermée.
+- Après un partage, Android reçoit la fiche app fermée et écran éteint, sans notification ni
+  service de Google. Il vérifie aussi toutes les 30 minutes environ si autre chose attend : voir
+  l'[ADR 0025](../docs/adr/0025-receive-with-the-app-closed.md).
 - Le code de l'app vient de l'APK. Le relais ne peut pas le remplacer.
 
 Elle demande Android 13 ou plus récent. Les sources Java n'ont aucune dépendance.

@@ -75,6 +75,14 @@ public final class MainActivity extends Activity {
     else receiveInvitation(intent);
   }
 
+  /** À l'écran, l'app reçoit elle-même. */
+  @Override
+  protected void onStart() {
+    super.onStart();
+    InboxJob.stopFollowing(this);
+    InboxJob.checkRegularly(this);
+  }
+
   @Override
   protected void onResume() {
     super.onResume();
