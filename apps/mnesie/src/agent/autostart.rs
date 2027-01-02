@@ -50,6 +50,12 @@ pub(super) fn write(name: &str, entry: &str) -> Result<()> {
     fs::write(&path, entry).with_context(|| format!("writing {}", path.display()))
 }
 
+pub(super) fn exists(name: &str) -> Result<bool> {
+    let path = path(name)?;
+    path.try_exists()
+        .with_context(|| format!("checking {}", path.display()))
+}
+
 pub(super) fn remove(name: &str) -> Result<()> {
     let path = path(name)?;
     match fs::remove_file(&path) {

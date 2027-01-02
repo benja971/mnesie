@@ -13,6 +13,8 @@ command=$HOME/.local/bin/mnesie
 entry=$data/applications/$id.desktop
 icon=$data/icons/hicolor/scalable/apps/$id.svg
 autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
+# Posé par apps/mnesie/src/agent/background.rs.
+sync_autostart_marker=${XDG_STATE_HOME:-$HOME/.local/state}/mnesie/sync-autostart
 
 fail() {
   echo "mnesie : $1" >&2
@@ -108,7 +110,8 @@ install_app() {
 }
 
 uninstall_app() {
-  remove_files "$command" "$entry" "$icon" "$autostart/$id.desktop" "$autostart/$id.sync.desktop"
+  remove_files "$command" "$entry" "$icon" "$autostart/$id.desktop" "$autostart/$id.sync.desktop" \
+    "$sync_autostart_marker"
   echo "Mnésie est désinstallée. Ta bibliothèque reste dans $data/mnesie."
 }
 

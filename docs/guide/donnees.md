@@ -9,7 +9,7 @@ chaque chose, comment la sauvegarder, et comment la lire sans Mnésie.
 | `~/.local/share/mnesie/` | La bibliothèque, les clés des appareils reliés et le modèle de transcription | oui, sauf le modèle |
 | `~/.config/mnesie/` | `config.toml` : le modèle distant, le relais, la transcription | oui, si tu l'as réglé |
 | `~/.cache/mnesie/` | Miniatures et durées des vidéos | non, tout se recalcule |
-| `~/.local/state/mnesie/` | Taille de la fenêtre | non |
+| `~/.local/state/mnesie/` | Taille de la fenêtre, et un repère propre à ce PC | non |
 
 `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` et `XDG_STATE_HOME` déplacent ces dossiers.
 
@@ -50,9 +50,8 @@ recherche de Claude Code et celle du terminal répondent `index_unavailable`.
 - **Un seul PC à la fois.** Deux PC avec la même copie de `relay/` se partageraient les messages du
   téléphone : chacun n'en recevrait qu'une partie. Arrête Mnésie sur l'ancien. Fermer la fenêtre ne
   suffit pas : la réception continue en arrière-plan, avec `mnesie sync`.
-- **Ouvre Mnésie une fois après chaque démarrage du PC**, avec l'AppImage, pour que le téléphone soit
-  servi. Ce démarrage automatique ne fait pas partie de la sauvegarde : il revient quand tu relies un
-  nouvel appareil.
+- **Ouvre Mnésie une fois sur le nouveau PC**, avec l'AppImage. La synchronisation reprend ensuite à
+  chaque ouverture de session.
 - **`config.toml` contient des chemins complets.** Si ton nom d'utilisateur change, corrige
   `models_dir`, et les fichiers de clés que désignent `api_key_file` et `token_file`. Ces deux
   fichiers sont à copier aussi.
