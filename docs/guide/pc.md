@@ -44,7 +44,8 @@ Mod+Space repeat=false { spawn "mnesie-desktop" "--search"; }
 
 Un lien Instagram ou YouTube ajouté dans l'app est capturé puis décrit, par le Provider distant
 s'il est configuré, sinon par le Provider local. Les notes et les thèmes choisis sont
-enregistrés à côté des Captures, dans `annotations/`, sans les modifier.
+enregistrés à côté des Captures, dans `annotations/`, sans les modifier. Pour sauvegarder ta
+bibliothèque ou changer de PC, voir [Tes données sur le disque](donnees.md).
 
 ## Installer, mettre à jour, retirer
 
