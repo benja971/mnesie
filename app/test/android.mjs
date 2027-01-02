@@ -11,6 +11,8 @@ export const installAndroid = (context) =>
       readPart: (id, offset, length) => btoa(localStorage.getItem(`file-${id}`).slice(offset, offset + length)),
       keep: (id, envelope) => write('kept', [...read('kept'), { id, envelope }]),
       delivered: (id) => without('kept', id),
+      follow: () => localStorage.setItem('followed', 'true'),
+      received: (retry) => localStorage.setItem('received', String(retry)),
       insets: () => '{"top":40,"bottom":24}',
       showKeyboard: () => {},
       copy: (text) => {
