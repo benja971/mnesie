@@ -5,7 +5,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Policy;
+use super::policy::Policy;
 use super::storage::sha256_bytes;
 use crate::former_name;
 
