@@ -2,6 +2,7 @@
 import { source } from './app-state.js';
 import { h, icon } from './dom.js';
 import { kindOf, KINDS } from './entry.js';
+import { wantsMotion } from './motion.js';
 
 export const LOADING = 'Lecture de la bibliothèque…';
 export const openLabel = (entry) => (entry.platform && entry.platform !== 'instagram' ? "Voir l'original" : KINDS[kindOf(entry)].open);
@@ -21,3 +22,41 @@ export const panel = (title, actions, ...content) =>
   h('div', { class: 'panel' }, h('header', { class: 'head' }, h('h1', {}, title), actions), content);
 
 export const empty = (title, text, action) => h('div', { class: 'empty' }, h('h2', {}, title), text && h('p', {}, text), action);
+
+// Des puces sur une seule ligne, qui défile. Un fondu et, à la souris, une flèche montrent la suite.
+export const strip = (name, attributes, chips) => {
+  const row = h('div', { class: 'chips', 'data-strip': name, ...attributes }, chips);
+  const arrow = (step, picture) =>
+    h('button', { class: `round ${picture}`, type: 'button', tabindex: -1, 'aria-hidden': 'true', onclick: () => row.scrollBy({ left: step * row.clientWidth * 0.7, behavior: wantsMotion() ? 'smooth' : 'auto' }) }, icon(picture, 13));
+  const frame = h('div', { class: 'strip' }, row, arrow(-1, 'back'), arrow(1, 'forward'));
+  const rest = () => row.scrollWidth - row.clientWidth - row.scrollLeft;
+  const mark = () => {
+    frame.classList.toggle('before', row.scrollLeft > 1);
+    frame.classList.toggle('after', rest() > 1);
+  };
+  row.addEventListener('scroll', mark);
+  row.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    // Au bout de la ligne, la molette fait de nouveau défiler la page.
+    if (event.deltaY > 0 ? rest() <= 1 : row.scrollLeft <= 0) return;
+    event.preventDefault();
+    row.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+  });
+  row.addEventListener('keydown', (event) => {
+    const next = { ArrowLeft: 'previousElementSibling', ArrowRight: 'nextElementSibling' }[event.key];
+    const chip = next && document.activeElement[next];
+    if (!chip?.matches('button')) return;
+    event.preventDefault();
+    chip.focus();
+  });
+  const resized = new ResizeObserver(mark);
+  [row, ...row.children].forEach((node) => resized.observe(node));
+  return frame;
+};
+
+export const showPressedChip = (behavior, within = document) => {
+  for (const row of within.querySelectorAll('.shell:not(.leaving) [data-strip]')) {
+    const chip = /** @type {HTMLElement} */ (row.querySelector('[aria-pressed="true"]'));
+    if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2, behavior });
+  }
+};

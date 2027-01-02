@@ -1931,12 +1931,12 @@ mod tests {
     #[test]
     fn the_app_knows_every_theme() {
         let phone = include_str!("../../../../packages/interface/phone.js");
-        let views = include_str!("../../../../packages/interface/app.js");
+        let views = include_str!("../../../../packages/interface/filters.js");
         for theme in THEMES {
             assert!(phone.contains(theme), "{theme} is missing from phone.js");
             assert!(
                 theme == OTHER_THEME || views.contains(theme),
-                "{theme} is missing from app.js"
+                "{theme} is missing from filters.js"
             );
         }
     }

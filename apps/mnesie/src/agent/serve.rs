@@ -118,6 +118,36 @@ const APP_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../../../packages/interface/share-sheet.js"),
     ),
     (
+        "/route.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/route.js"),
+    ),
+    (
+        "/filters.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/filters.js"),
+    ),
+    (
+        "/notes.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/notes.js"),
+    ),
+    (
+        "/viewer.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/viewer.js"),
+    ),
+    (
+        "/quick-actions.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/quick-actions.js"),
+    ),
+    (
+        "/finder.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../../../../packages/interface/finder.js"),
+    ),
+    (
         "/dom.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../../../../packages/interface/dom.js"),
