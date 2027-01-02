@@ -4,9 +4,9 @@
 
 accepted
 
-Les Captures et le calcul restent sur le laptop. Le téléphone et le laptop sont rarement en ligne ensemble : un relais hébergé garde donc leurs messages en attente. Il ne reçoit que des enveloppes chiffrées par une clé échangée par QR code, et les efface après l'accusé de réception. Le protocole est décrit dans `relay/README.md`.
+Les Captures et le calcul restent sur le laptop. Le téléphone et le laptop sont rarement en ligne ensemble : un relais hébergé garde donc leurs messages en attente. Il ne reçoit que des enveloppes chiffrées par une clé échangée par QR code, et les efface après l'accusé de réception. Le protocole est décrit dans `apps/relay/README.md`.
 
-Le relais est un crate autonome dans `relay/`, avec son propre `Cargo.lock`. Le CLI ne dépend pas d'un serveur HTTP, et l'image Docker ne compile pas le CLI.
+Le relais est un crate autonome dans `apps/relay/`, avec son propre `Cargo.lock`. Le CLI ne dépend pas d'un serveur HTTP, et l'image Docker ne compile pas le CLI.
 
 ## Considered Options
 

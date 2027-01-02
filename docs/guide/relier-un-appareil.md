@@ -1,6 +1,6 @@
 # Relier un téléphone, une tablette ou un navigateur
 
-L'[app Android](../../android/README.md) reçoit les partages et garde une copie des fiches, reçue par
+L'[app Android](../../apps/android/README.md) reçoit les partages et garde une copie des fiches, reçue par
 un relais chiffré : voir l'[ADR 0012](../adr/0012-one-web-app-for-pc-and-phone.md). Sur le PC,
 clique sur « Relier un appareil », puis vise le QR code avec l'appareil photo du téléphone ou de la
 tablette : Mnésie s'y ouvre et se relie. Sans l'app, la page ouverte propose de l'installer. Avec l'AppImage, la
@@ -15,4 +15,4 @@ mnesie device pair telephone     # affiche le QR code à scanner
 ```
 
 Le relais transmet des messages chiffrés qu'il ne peut pas lire. Tu peux
-[héberger le tien](../../relay/host/README.md). `mnesie relay leave` y efface tout.
+[héberger le tien](../../apps/relay/host/README.md). `mnesie relay leave` y efface tout.

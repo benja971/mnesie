@@ -8,7 +8,7 @@
 - [La ligne de commande](guide/ligne-de-commande.md)
 - [Installer avec Nix](guide/nix.md)
 - [Configurer un modèle qui décrit les images](derive-provider.md#provider-distant)
-- [Héberger son relais](../relay/host/README.md)
+- [Héberger son relais](../apps/relay/host/README.md)
 
 ## Comprendre et modifier
 
@@ -16,7 +16,7 @@
 - [Architecture](architecture.md) : les programmes, le trajet d'un contenu, le plan du code
 - [Glossaire](../CONTEXT.md) : les mots du code. Une Capture, une Fiche et une Entrée ne sont pas la même chose
 - [Décisions](adr/) : pourquoi c'est fait ainsi, une page par choix
-- [App Android](../android/README.md), [protocole du relais](../relay/README.md), [site](../site/host/README.md)
+- [App Android](../apps/android/README.md), [protocole du relais](../apps/relay/README.md), [site](../apps/site/host/README.md)
 - [Contrat des Providers](derive-provider.md), [règles d'accès au web](security/safe-web.md)
 
 ## Archives

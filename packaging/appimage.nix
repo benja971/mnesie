@@ -120,9 +120,9 @@ pkgs.runCommand "mnesie-${mnesie.version}-x86_64.AppImage"
       path=''${program#/nix/store/}
       ln -s "../nix/''${path:0:26}''${path:32}" "$app/bin/''${path##*/}"
     done
-    cp ${../desktop/data/dev.niddam.mnesie.desktop} "$app/dev.niddam.mnesie.desktop"
-    cp ${../app/icons/icon.svg} "$app/dev.niddam.mnesie.svg"
-    cp ${../app/icons/icon-512.png} "$app/.DirIcon"
+    cp ${../apps/desktop/data/dev.niddam.mnesie.desktop} "$app/dev.niddam.mnesie.desktop"
+    cp ${../packages/interface/icons/icon.svg} "$app/dev.niddam.mnesie.svg"
+    cp ${../packages/interface/icons/icon-512.png} "$app/.DirIcon"
     cp -r ${licenses} "$app/licenses"
 
     mksquashfs "$app" image.squashfs -all-root -noappend -no-progress \

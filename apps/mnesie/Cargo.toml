@@ -1,0 +1,62 @@
+[package]
+name = "mnesie"
+version = "0.9.0"
+edition = "2024"
+license = "MIT"
+description = "Retrouve tout ce que tu as voulu garder, en décrivant ce dont tu te souviens"
+repository = "https://github.com/benja971/mnesie"
+
+[dependencies]
+aes-gcm = "0.11.1"
+anyhow = "1.0.104"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22.1"
+clap = { version = "4.6.6", features = ["derive"] }
+dirs = "7.0.0"
+fs2 = "0.4.3"
+getrandom = "0.4"
+jiff = "1.1.1"
+nix = { version = "0.31.3", features = ["process", "signal"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10.9"
+toml = "1.1.5"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "fs"] }
+tantivy = "0.26.2"
+url = "2.5.9"
+unicode-normalization = "0.1.25"
+rmcp = { version = "3.17.0", default-features = false, features = ["server", "macros", "transport-io", "schemars", "elicitation"] }
+tokio = { version = "1.55.1", default-features = false, features = ["io-std", "macros", "net", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+assert_fs = "1.1.4"
+predicates = "3.1.4"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+
+# Deny panic-prone operations
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+# Already part of `pedantic`, repeated here for documentation
+enum_glob_use = "deny"
+unchecked_time_subtraction = "deny"
+
+# Additional opinionated idiom lints
+clone_on_ref_ptr = "deny"
+clone_on_copy = "deny"
+undocumented_unsafe_blocks = "deny"
