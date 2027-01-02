@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use url::Url;
+use url::{Host, Url};
 
+use crate::ai::{self, KeyPlace, KeySource};
+use crate::inference::{OLLAMA_ADDRESS, is_hosted};
 use crate::model;
 
 /// Modèles de Whisper, que Mnésie écrivait dans la configuration avant Parakeet.
@@ -85,14 +87,46 @@ pub struct RemoteDeriveConfig {
     /// Fichier qui contient seulement la clé d'API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub key: KeySource,
+    /// Ollama a dit que ce modèle tourne chez lui.
+    #[serde(skip)]
+    pub is_hosted: bool,
 }
 
 impl RemoteDeriveConfig {
+    pub const fn new(
+        service: AiService,
+        base_url: Option<String>,
+        model: String,
+        key: KeySource,
+    ) -> Self {
+        Self {
+            service,
+            base_url,
+            model,
+            api_key_file: None,
+            key,
+            is_hosted: false,
+        }
+    }
+
+    pub fn base_url(&self) -> Option<&str> {
+        self.base_url.as_deref()
+    }
+
+    pub const fn stored_key(&self) -> Option<&KeyPlace> {
+        match &self.key {
+            KeySource::Stored(place) => Some(place),
+            KeySource::Config | KeySource::Typed(_) | KeySource::Absent => None,
+        }
+    }
+
     pub fn address(&self) -> Result<Url> {
         let fixed = match self.service {
             AiService::Openai => Some("https://api.openai.com/v1"),
             AiService::Anthropic => Some("https://api.anthropic.com/v1"),
-            AiService::Ollama if self.base_url.is_none() => Some("http://127.0.0.1:11434"),
+            AiService::Ollama if self.base_url.is_none() => Some(OLLAMA_ADDRESS),
             AiService::Ollama | AiService::Compatible => None,
         };
         let chosen = self.base_url.as_deref();
@@ -113,6 +147,19 @@ impl RemoteDeriveConfig {
             .host_str()
             .context("remote_derive.base_url names no machine")?;
         Ok(host.to_string())
+    }
+
+    /// Vrai si rien de ce que ce PC fait lire à cette IA n'en sort.
+    pub fn is_on_this_pc(&self) -> Result<bool> {
+        let is_hosted =
+            self.service == AiService::Ollama && (self.is_hosted || is_hosted(&self.model));
+        let is_here = match self.address()?.host() {
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(Host::Domain(name)) => name == "localhost",
+            None => false,
+        };
+        Ok(is_here && !is_hosted)
     }
 }
 
@@ -144,8 +191,14 @@ impl Config {
     /// déterminé, si le fichier existant ne peut pas être lu ou parsé, ou si la
     /// création du fichier par défaut échoue.
     pub fn load() -> Result<Self> {
-        let path = config_file_path()?;
-        Self::load_from_path(&path)
+        let mut config = Self::load_file()?;
+        config.remote_derive = ai::chosen(config.remote_derive)?;
+        Ok(config)
+    }
+
+    /// Le fichier seul, sans ce qui a été choisi dans l'app.
+    pub fn load_file() -> Result<Self> {
+        Self::load_from_path(&config_file_path()?)
     }
 
     /// Résout le chemin du fichier de Modèle : `models_dir/ggml-<model>.bin`.

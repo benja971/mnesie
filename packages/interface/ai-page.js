@@ -1,0 +1,287 @@
+// Page IA des Paramètres : brancher l'IA de son choix, l'essayer, et voir ce qui part chez elle.
+import { copyText, toast } from './actions.js';
+import { h, icon } from './dom.js';
+
+const SERVICES = {
+  openai: {
+    name: 'OpenAI',
+    picture: 'claude',
+    about: 'Sur Internet, avec ta clé',
+    advised: { id: 'gpt-6-luna', name: 'GPT-6 Luna', cost: 'Entre 0,3 et 2 centimes par fiche, environ' },
+    hint: 'gpt-6-luna',
+    keys: 'https://platform.openai.com/api-keys',
+    note: "Un abonnement ChatGPT ne donne pas de clé. L'usage se paie à part.",
+  },
+  anthropic: {
+    name: 'Anthropic',
+    picture: 'claude',
+    about: 'Sur Internet, avec ta clé',
+    advised: { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', cost: 'Entre 0,3 et 2 centimes par fiche, environ' },
+    hint: 'claude-haiku-5-5',
+    keys: 'https://platform.claude.com/settings/keys',
+    note: "Un abonnement Claude ne donne pas de clé. L'usage se paie à part.",
+  },
+  ollama: { name: 'Ollama', picture: 'laptop', about: 'Sur ce PC, gratuit' },
+  compatible: { name: 'Un autre serveur', picture: 'link', about: "Chez toi ou ailleurs, compatible avec l'API d'OpenAI" },
+};
+const ADVISED_LOCAL = 'qwen3-vl:8b';
+const OTHER = 'other';
+
+// Ce que la personne remplit. `null` : aucun service n'est ouvert.
+let draft = null;
+let isChanging = false;
+let local = null;
+
+const named = (ai) => (ai.service === 'compatible' ? ai.host : SERVICES[ai.service]?.name) ?? ai.host ?? 'Ton IA';
+const serviceName = (service) => (service === 'compatible' ? 'Ton serveur' : SERVICES[service].name);
+// Un serveur de ce PC peut lui-même relayer ailleurs : Mnésie ne répond que d'elle.
+const staysHere = (ai, pc) => (ai.service === 'compatible' ? `Ton serveur est sur ${pc} : Mnésie n'envoie rien ailleurs.` : `Le modèle tourne sur ${pc} : rien n'en sort.`);
+const modelName = ({ service, model }) => (SERVICES[service]?.advised?.id === model ? SERVICES[service].advised.name : model);
+const isInsecure = (address) => /^http:\/\//i.test(address) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(address);
+
+const causes = (who, service) => ({
+  ai_key_missing: ['Il manque la clé', `Colle la clé que ${who} t'a donnée.`],
+  ai_key_refused: ['Clé refusée', `${who} ne reconnaît pas cette clé. Copie-la de nouveau en entier, ou crée-en une autre.`],
+  ai_keyring_locked: ['Trousseau fermé', 'Mnésie n\'a pas pu y lire ta clé. Ouvre le trousseau de ce PC, puis réessaie.'],
+  ai_credit_exhausted: ['Crédit épuisé', "La clé est bonne, mais ton compte n'a plus de crédit. Ajoute-en, puis réessaie."],
+  ai_rate_limited: ['Trop de demandes', `${who} demande d'attendre. Réessaie dans une minute.`],
+  ai_model_unknown: ['Modèle introuvable', service === 'compatible' ? "Ton serveur ne connaît pas ce modèle, ou son adresse n'est pas complète : elle finit souvent par /v1." : `${who} ne connaît pas ce modèle, ou ta clé n'y a pas accès. Vérifie son nom.`],
+  ai_images_unread: ['Il ne lit pas les images', "Ce modèle répond, mais n'a pas su lire l'image de test. Choisis-en un qui lit les images."],
+  ai_answer_invalid: ['Réponse inattendue', "Ce modèle ne suit pas le format demandé. Ses descriptions seraient perdues : choisis-en un autre."],
+  ai_answer_refused: ['Le modèle a refusé', 'Il a refusé de lire une simple image de test. Choisis-en un autre.'],
+  ai_unreachable: ['Pas de réponse', "Rien ne répond à cette adresse. Vérifie que la machine est allumée et que ce PC peut la joindre."],
+  ai_too_slow: ['Trop lent', "La réponse n'est pas arrivée à temps. Essaie un modèle plus petit."],
+  ai_address_refused: ['Adresse non protégée', 'Sur Internet, une adresse doit commencer par https://. Sans le « s », elle n\'est permise que chez toi.'],
+});
+// Brancher quand même n'aurait aucun sens : aucune demande ne partirait.
+const HOPELESS = ['ai_key_missing', 'ai_address_refused'];
+
+const pill = (text, onclick, kind = '') => h('button', { class: `pill ${kind}`, type: 'button', onclick }, text);
+const row = (picture, name, about, ...acts) => h('li', {}, icon(picture, 17), h('span', { class: 'grow' }, h('strong', {}, name), h('span', { class: 'meta' }, about)), ...acts);
+
+const leaves = (isHere, pc = 'ce PC') =>
+  h(
+    'ul',
+    { class: 'leaves' },
+    row('link', 'Posts, vidéos et pages', 'Légende, paroles, texte et images'),
+    row('note', 'Notes dictées', 'Si tu as activé leur nettoyage'),
+    row('document', 'PDF et documents', isHere ? 'Pas encore lus par une IA' : `Restent sur ${pc}`),
+  );
+
+/** Ce que dit un téléphone : l'IA se règle sur le PC. */
+export const aiOnPhone = (ai) => {
+  if (!ai) {
+    return h('div', { class: 'settings assistants ai' }, h('section', {}, h('h2', {}, ai === null ? 'Aucune IA branchée' : 'Ton IA'), h('p', {}, 'Une IA se branche sur ton PC, dans les Paramètres de Mnésie.')));
+  }
+  return h(
+    'div',
+    { class: 'settings assistants ai' },
+    h('section', {}, h('h2', {}, `${named(ai)} décrit tes fiches`), h('p', {}, ai.is_on_this_pc ? staysHere(ai, 'ton PC') : `Ce que tu partages part chez ${named(ai)}, depuis ton PC.`), ai.model && h('p', { class: 'muted' }, `Modèle : ${modelName(ai)}`)),
+    h('section', {}, h('h3', {}, "Ce qu'elle lit"), leaves(ai.is_on_this_pc, 'ton PC')),
+    h('p', { class: 'muted' }, 'Pour en changer, passe par le PC.'),
+  );
+};
+
+export const aiAbout = (ai) => (ai ? named(ai) : ai === null ? 'Aucune branchée' : 'Ce qui décrit tes fiches');
+
+/** La page du PC. `update` redessine sans couper une saisie. */
+export const aiPage = ({ source, rerender, update }) => {
+  const { current, configured } = source.state.setup.ai;
+
+  const open = (service) => {
+    const known = current?.service === service ? current : null;
+    const { advised } = SERVICES[service];
+    const isOther = advised && known && known.model !== advised.id;
+    draft = { service, address: known?.base_url ?? '', model: isOther ? OTHER : (known?.model ?? advised?.id ?? ''), typed: isOther ? known.model : '', key: '', trial: null, error: null };
+    if (service === 'ollama') findLocal();
+    rerender();
+  };
+  const close = () => {
+    draft = null;
+    rerender();
+  };
+  const findLocal = async () => {
+    local = null;
+    try {
+      local = await source.localModels();
+    } catch (error) {
+      local = { state: 'failed', detail: error.message };
+    }
+    if (draft?.service !== 'ollama') return;
+    const names = (local.models ?? []).map(({ name }) => name);
+    if (!names.includes(draft.model)) draft.model = names[0] ?? '';
+    update();
+  };
+
+  // Un essai ne vaut que pour ce qui a été essayé.
+  const edit = (field) => ({ target }) => {
+    draft[field] = target.value;
+    const warning = document.getElementById('ai-insecure');
+    if (warning) warning.hidden = !isInsecure(draft.address);
+    if (!draft.trial && !draft.error) return;
+    Object.assign(draft, { trial: null, error: null });
+    const end = target.selectionStart;
+    rerender();
+    const again = document.getElementById(target.id);
+    again?.focus();
+    if (again?.type !== 'radio') again?.setSelectionRange(end, end);
+  };
+  const wanted = () => ({
+    service: draft.service,
+    base_url: draft.service === 'compatible' ? draft.address.trim() : null,
+    model: (draft.model === OTHER ? draft.typed : draft.model).trim(),
+    key: draft.key.trim() || null,
+  });
+  const hasKey = () => Boolean(current?.key) && current.service === draft.service && (draft.service !== 'compatible' || draft.address.trim() === current.base_url);
+
+  const attempt = async () => {
+    const asked = draft;
+    if (asked.trial?.state === 'running') return;
+    const running = { state: 'running' };
+    Object.assign(asked, { trial: running, error: null });
+    document.activeElement?.blur();
+    rerender();
+    const found = await source.checkAi(wanted()).then((trial) => ({ trial }), (error) => ({ trial: null, error: error.message }));
+    // Un champ changé entre-temps a déjà effacé cet essai.
+    if (asked.trial !== running) return;
+    Object.assign(asked, found);
+    if (draft === asked) rerender();
+  };
+  const connect = async () => {
+    const asked = draft;
+    try {
+      await source.connectAi({ ...wanted(), has_failed_trial: asked.trial?.state === 'fails' });
+      draft = null;
+      isChanging = false;
+      toast(`${serviceName(asked.service)} est branché`);
+    } catch (error) {
+      Object.assign(asked, { trial: null, error: error.message });
+    }
+    rerender();
+  };
+  const settle = (work, done) => async () => {
+    try {
+      await work();
+      isChanging = false;
+      draft = null;
+      toast(done);
+    } catch (error) {
+      toast(error.message);
+    }
+    rerender();
+  };
+
+  const field = (id, label, name, attributes = {}, ...more) => h('div', { class: 'asked' }, h('label', { for: id }, label), h('input', { id, class: 'field', value: draft[name], autocomplete: 'off', spellcheck: 'false', oninput: edit(name), ...attributes }), ...more);
+  const keyField = () => {
+    const { name, keys, note } = SERVICES[draft.service];
+    return field(
+      'ai-key',
+      keys ? `Ta clé ${name}` : 'Une clé, si ton serveur en demande une',
+      'key',
+      { type: 'password', autocomplete: 'new-password', placeholder: hasKey() ? 'Déjà gardée. Colle-en une autre pour la changer.' : 'Colle ta clé ici' },
+      keys && h('p', { class: 'muted' }, 'Crée-la sur ', h('a', { class: 'by', href: keys, target: '_blank', rel: 'noopener' }, new URL(keys).host), '. Elle est gardée sur ce PC et ne se réaffiche jamais.'),
+      note && h('p', { class: 'muted' }, note),
+    );
+  };
+  const option = (value, name, about, tag) =>
+    h('label', { class: 'model' }, h('input', { id: `ai-model-${value}`, 'data-id': `ai-model-${value}`, type: 'radio', name: 'ai-model', value, checked: draft.model === value, onchange: () => { Object.assign(draft, { model: value, trial: null, error: null }); rerender(); } }), h('span', { class: 'grow' }, h('strong', {}, name), about && h('span', { class: 'meta' }, about)), tag && h('span', { class: 'tag' }, tag));
+  const models = (...options) => h('fieldset', { class: 'asked' }, h('legend', {}, 'Le modèle'), ...options);
+
+  const hosted = () => {
+    const { advised, hint } = SERVICES[draft.service];
+    return [
+      keyField(),
+      models(option(advised.id, advised.name, advised.cost, 'conseillé'), option(OTHER, 'Un autre modèle', "Son nom exact, tel que le service l'écrit")),
+      draft.model === OTHER && field('ai-typed', 'Nom du modèle', 'typed', { placeholder: hint }),
+    ];
+  };
+  const onThisPc = () => {
+    if (!local) return h('p', { class: 'muted', role: 'status' }, 'Je cherche Ollama sur ce PC…');
+    const retry = pill('Chercher de nouveau', findLocal);
+    if (local.state === 'failed') return [h('p', {}, `Mnésie n'a pas pu lire la liste des modèles d'Ollama. Cherche de nouveau. Détail : ${local.detail}`), h('div', { class: 'ends' }, retry)];
+    if (local.state === 'absent') {
+      return [h('p', {}, 'Ollama ne répond pas sur ce PC. Installe-le depuis ', h('a', { class: 'by', href: 'https://ollama.com/download', target: '_blank', rel: 'noopener' }, 'ollama.com'), ', ou lance-le, puis cherche de nouveau.'), h('div', { class: 'ends' }, retry)];
+    }
+    if (!local.models.length) {
+      const command = `ollama pull ${ADVISED_LOCAL}`;
+      return [
+        h('p', {}, "Ollama répond, mais aucun de ses modèles ne lit les images. Installe celui-ci, environ 6 Go, puis cherche de nouveau :"),
+        h('div', { class: 'commandline' }, h('code', {}, command), h('button', { class: 'round', type: 'button', 'aria-label': 'Copier la commande', onclick: () => copyText(command) }, icon('copy', 14))),
+        h('div', { class: 'ends' }, retry),
+      ];
+    }
+    return models(...local.models.map(({ name, is_hosted: isHosted }) => option(name, name, isHosted ? 'Hébergé par Ollama : tes contenus quittent ce PC' : 'Sur ce PC : rien ne part ailleurs')));
+  };
+  const elsewhere = () => [
+    field('ai-address', 'Son adresse', 'address', { placeholder: 'https://llm.exemple.fr/v1' }),
+    h('p', { id: 'ai-insecure', class: 'warned', hidden: !isInsecure(draft.address) }, icon('link'), h('span', {}, "Cette adresse n'est pas chiffrée : une personne sur ce réseau peut lire tes contenus et ta clé. Mnésie ne l'accepte que chez toi, jamais sur Internet.")),
+    field('ai-typed-model', 'Nom du modèle', 'model', { placeholder: 'qwen3-vl' }),
+    keyField(),
+  ];
+
+  const outcome = () => {
+    if (draft.error) return h('p', { class: 'outcome bad', role: 'alert' }, icon('cross'), h('span', {}, draft.error));
+    const { trial } = draft;
+    if (!trial) return null;
+    if (trial.state === 'running') return h('p', { class: 'outcome', role: 'status' }, h('i', { class: 'pulse live' }), h('span', {}, "J'envoie une image de test, rien de toi.", draft.service === 'ollama' && ' Le premier essai charge le modèle : compte quelques minutes.'));
+    if (trial.state === 'works') return h('p', { class: 'outcome good', role: 'status' }, icon('check'), h('span', {}, h('strong', {}, 'Ça marche.'), ` Image bien lue, réponse en ${trial.seconds < 2 ? 'une seconde' : `${trial.seconds} secondes`}.`));
+    const [title, text] = causes(serviceName(draft.service), draft.service)[trial.cause] ?? ["L'essai a échoué", `Réessaie dans un moment, ou vérifie le service. Détail : ${trial.detail}`];
+    return h('p', { class: 'outcome bad', role: 'alert' }, icon('cross'), h('span', {}, h('strong', {}, `${title}. `), text));
+  };
+  const ends = () => {
+    const { trial } = draft;
+    if (draft.service === 'ollama' && !local?.models?.length) return null;
+    const isRunning = trial?.state === 'running';
+    const works = trial?.state === 'works';
+    const again = pill(trial?.state === 'fails' ? 'Réessayer' : 'Tester', attempt, works ? '' : 'primary');
+    again.disabled = isRunning;
+    return h('div', { class: 'ends' }, again, works && pill('Brancher', connect, 'primary'), trial?.state === 'fails' && !HOPELESS.includes(trial.cause) && pill('Brancher quand même', connect));
+  };
+  const inside = () => h('form', { class: 'inside', onsubmit: (event) => { event.preventDefault(); attempt(); } }, draft.service === 'ollama' ? onThisPc() : draft.service === 'compatible' ? elsewhere() : hosted(), outcome(), ends(), h('button', { type: 'submit', hidden: true }));
+
+  const choices = () =>
+    h(
+      'ul',
+      { class: 'services' },
+      Object.entries(SERVICES).map(([id, { name, picture, about }]) => {
+        const isOpen = draft?.service === id;
+        return h('li', {}, h('div', { class: 'service' }, h('span', { class: `badge ${isOpen ? 'on' : ''}` }, icon(picture, 17)), h('span', { class: 'grow' }, h('strong', {}, name), h('span', { class: 'meta' }, about)), isOpen ? pill('Fermer', close) : h('button', { class: 'pill', type: 'button', 'aria-label': `Choisir ${name}`, onclick: () => open(id) }, 'Choisir')), isOpen && inside());
+      }),
+    );
+
+  const KEPT = {
+    keyring: 'Sa clé est dans le trousseau de ce PC.',
+    private_file: "Ce PC n'a pas de trousseau : sa clé est dans un fichier que toi seul peux lire.",
+    config_file: 'Sa clé est dans le fichier indiqué par config.toml.',
+  };
+  const connected = () => [
+    h(
+      'section',
+      { class: 'who' },
+      h('h2', {}, 'Ton IA'),
+      h('p', {}, 'Elle décrit ce que tu gardes, pour que tu le retrouves avec tes mots.'),
+      h(
+        'ul',
+        {},
+        h('li', {}, h('span', { class: 'badge on' }, icon(SERVICES[current.service].picture, 17)), h('span', { class: 'grow' }, h('strong', {}, named(current)), h('span', { class: 'meta' }, `${modelName(current)} · ${current.is_on_this_pc ? 'sur ce PC' : current.host}`)), pill('Changer', () => { isChanging = true; open(current.service); }), pill('Débrancher', settle(source.unplugAi, 'IA débranchée'))),
+      ),
+      current.has_failed_trial && h('p', { class: 'warned' }, icon('cross'), h('span', {}, "Son essai avait échoué : tes fiches resteront peut-être sans description. Passe par « Changer » pour l'essayer de nouveau.")),
+      current.key && h('p', { class: 'muted' }, KEPT[current.key]),
+    ),
+    h('section', {}, h('h3', {}, current.is_on_this_pc ? "Ce qu'elle lit" : 'Ce qui part, et vers qui'), h('p', {}, current.is_on_this_pc ? staysHere(current, 'ce PC') : `Mnésie envoie ceci à ${named(current)}, et à personne d'autre.`), leaves(current.is_on_this_pc)),
+  ];
+  const choosing = () => [
+    h(
+      'section',
+      { class: 'who' },
+      h('h2', {}, current ? 'Changer d\'IA' : 'Branche ton IA'),
+      h('p', {}, current ? `Celle d'aujourd'hui, ${named(current)}, sert jusqu'à ce que tu en branches une autre.` : 'Elle décrit ce que tu gardes, images comprises. Tu le retrouves ensuite avec tes mots.'),
+      choices(),
+      configured && h('p', { class: 'muted' }, `config.toml en règle une autre : ${named(configured)}. `, h('button', { class: 'by', type: 'button', onclick: settle(source.restoreAi, 'IA de config.toml reprise') }, 'La reprendre')),
+      current && h('div', { class: 'ends' }, pill('Annuler', () => { isChanging = false; close(); })),
+    ),
+    !current && h('section', {}, h('h3', {}, 'Sans IA, Mnésie marche aussi'), h('p', {}, 'Tu gardes et tu cherches dans les légendes, les paroles et le texte. Il manque la description des images, le résumé et les synonymes.')),
+  ];
+
+  return h('div', { class: 'settings assistants ai' }, current && !isChanging ? connected() : choosing());
+};

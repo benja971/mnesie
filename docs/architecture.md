@@ -34,7 +34,8 @@ Les chemins en `src/` sont dans `apps/mnesie/`.
 3. **La Capture** garde l'original et en extrait les textes : `social_capture.rs`,
    `youtube_capture.rs`, `youtube_post.rs`, `instagram_profile.rs` et `web_capture.rs`, dans
    `src/agent/`. Les outils externes (`ffmpeg`, `yt-dlp`, `tesseract`…) sont bornés en durée et en
-   disque par `src/resource.rs`. Une Capture publiée ne change plus.
+   disque par `src/resource.rs`, et [enfermés](security/outils-enfermes.md) par `src/confine.rs`. Une
+   Capture publiée ne change plus.
 4. **La Fiche** est écrite deux fois : tout de suite depuis les textes (`src/local_derive.rs`), puis
    par le modèle distant s'il est configuré (`src/remote_derive.rs`).
 5. **L'Entrée** réunit les Captures et les Fiches d'une même Source (`src/agent/entries.rs`). C'est ce
@@ -90,7 +91,8 @@ dit [ce qu'il sait](../apps/relay/README.md#ce-que-le-relais-sait) et
 | Un écran ou un raccourci | `packages/interface/app.js`, puis le module du même nom que l'écran |
 | Ce qui est tiré d'un reel | `src/agent/social_capture.rs`, `src/frames.rs`, `src/transcribe.rs` |
 | Ce que le modèle écrit dans une fiche | `src/remote_derive.rs`, `src/detail_derive.rs` |
-| L'appel au modèle distant | `src/inference.rs` |
+| L'appel au modèle distant | `src/inference.rs`, puis un fichier par service dans `src/inference/` |
+| Le choix de l'IA et sa clé | `src/ai.rs`, `src/agent/own_ai.rs`, `packages/interface/ai-page.js` |
 | Le classement des résultats | `ranked_knowledge` dans `src/agent.rs`, et `packages/interface/search.js` |
 | Un outil du MCP | `src/agent/mcp.rs`, `src/agent/library.rs` |
 | Les Agents connectés et leurs sessions | `src/agent/assistants.rs`, `src/agent/sessions.rs`, `packages/interface/assistants.js` |

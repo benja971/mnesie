@@ -131,6 +131,28 @@ step "Capture : la commande rend la main, le Worker finit seul"
 "$ffmpeg" -v error -f lavfi -i testsrc=s=640x360:d=4 -f lavfi -i sine=440:d=4 \
   -c:v libx264 -pix_fmt yuv420p -c:a aac "$work/files/video.mp4"
 echo "Bonjour depuis un fichier texte" >"$work/files/note.md"
+python3 -I - "$work/files/page.pdf" <<'PY'
+import sys
+
+text = b"BT /F1 40 Tf 50 700 Td (Bonjour depuis un PDF) Tj ET"
+objects = [
+    b"<</Type/Catalog/Pages 2 0 R>>",
+    b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+    b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    b"<</Length %d>>\nstream\n%s\nendstream" % (len(text), text),
+    b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+]
+pdf, offsets = b"%PDF-1.4\n", b""
+for number, body in enumerate(objects, 1):
+    offsets += b"%010d 00000 n \n" % len(pdf)
+    pdf += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+pdf += b"xref\n0 6\n0000000000 65535 f \n%strailer\n<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (
+    offsets,
+    len(pdf),
+)
+open(sys.argv[1], "wb").write(pdf)
+PY
+"$ffmpeg" -v error -i "$work/files/video.mp4" -frames:v 1 "$work/files/image.png"
 cat >"$work/capture.sh" <<'SH'
 # Usage : capture.sh <commande mnesie> <Source> <Policy>
 set -eu
@@ -149,6 +171,9 @@ grep -q '"name":"frames"' <<<"$video" || fail "aucune image tirée de la vidéo"
 if [[ ${MNESIE_TEST_MODEL:-} == 1 ]]; then
   grep -q '"state":"succeeded"' <<<"$(grep -o '"name":"transcription","state":"[a-z]*"' <<<"$video")" || fail "aucune transcription"
 fi
+read_by() { grep -q "\"name\":\"$1\",\"state\":\"succeeded\"" || fail "$1 n'a pas marché"; }
+sh "$work/capture.sh" "$command" "$work/files/page.pdf" safe-local@1 | read_by pdf-text-extraction
+sh "$work/capture.sh" "$command" "$work/files/image.png" safe-local@1 | read_by image-ocr
 if [[ ${MNESIE_TEST_WEB:-} == 1 ]]; then
   sh "$work/capture.sh" "$command" https://example.com/ safe-web@1 | grep -q firefox ||
     fail "la page web n'a pas été rendue par Firefox"
@@ -180,6 +205,8 @@ for image in "${images[@]}"; do
       /app/AppRun --version
       sh /capture.sh /app/AppRun /files/video.mp4 safe-local@1 | grep -q "\"frames\""
       sh /capture.sh /app/AppRun /files/note.md safe-local@1 >/dev/null
+      sh /capture.sh /app/AppRun /files/page.pdf safe-local@1 >/dev/null
+      sh /capture.sh /app/AppRun /files/image.png safe-local@1 >/dev/null
       timeout 60 /app/AppRun || true' >"$work/container.log" 2>&1 &
   container=$!
   started+=("$container")
@@ -213,6 +240,8 @@ class Relay(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v1/relay":
             return self.answer(200, b'{"signup":"open"}')
+        if self.path == "/v1/account":
+            return self.answer(200, b'{"id":"essai","created_at":0,"devices":0,"stored_bytes":0}')
         time.sleep(1)
         self.answer(200, b'{"messages":[]}')
 
@@ -229,9 +258,12 @@ until_ok "le faux relais ne démarre pas" test -s "$work/relay-port"
 autostart=$HOME/.config/autostart/dev.niddam.mnesie.sync.desktop
 syncing() { pgrep -f -- 'sync --background' >/dev/null; }
 open_window "$command"
-curl -sf http://localhost:8420/api/devices -H 'Origin: http://localhost:8420' \
-  --json "{\"relay\":\"http://127.0.0.1:$(cat "$work/relay-port")\"}" | grep -q '<svg' ||
-  fail "pas de QR code"
+# Sans ce choix, l'app s'inscrirait sur le vrai relais du projet.
+ask() { curl -s "http://localhost:8420$1" -H 'Origin: http://localhost:8420' "${@:2}"; }
+changed=$(ask /api/relay -X PUT --json "{\"url\":\"http://127.0.0.1:$(cat "$work/relay-port")\"}")
+grep -q is_old_erased <<<"$changed" || fail "le faux relais n'est pas choisi : $changed"
+invited=$(ask /api/devices --json '{}')
+grep -q '<svg' <<<"$invited" || fail "pas de QR code : $invited"
 grep -qx "Exec=\"$command\" sync --background" "$autostart" || fail "rien ne relancera la synchronisation"
 until_ok "la synchronisation ne démarre pas" syncing
 close_window

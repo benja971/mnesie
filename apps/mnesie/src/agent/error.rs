@@ -36,9 +36,11 @@ pub enum AgentErrorCode {
     AiAddressRefused,
     AiKeyMissing,
     AiKeyRefused,
+    AiKeyringLocked,
     AiCreditExhausted,
     AiRateLimited,
     AiModelUnknown,
+    AiImagesUnread,
     AiAnswerInvalid,
     AiAnswerRefused,
     AiUnreachable,
@@ -47,13 +49,15 @@ pub enum AgentErrorCode {
 
 impl AgentErrorCode {
     /// Ce qui peut mal se passer avec l'IA choisie par la personne.
-    const AI: [Self; 10] = [
+    const AI: [Self; 12] = [
         Self::AiAddressRefused,
         Self::AiKeyMissing,
         Self::AiKeyRefused,
+        Self::AiKeyringLocked,
         Self::AiCreditExhausted,
         Self::AiRateLimited,
         Self::AiModelUnknown,
+        Self::AiImagesUnread,
         Self::AiAnswerInvalid,
         Self::AiAnswerRefused,
         Self::AiUnreachable,
@@ -92,6 +96,8 @@ impl AgentErrorCode {
             Self::YoutubeNotReady => "youtube_video_not_ready",
             Self::AiAddressRefused => "ai_address_refused",
             Self::AiKeyMissing => "ai_key_missing",
+            Self::AiKeyringLocked => "ai_keyring_locked",
+            Self::AiImagesUnread => "ai_images_unread",
             Self::AiKeyRefused => "ai_key_refused",
             Self::AiCreditExhausted => "ai_credit_exhausted",
             Self::AiRateLimited => "ai_rate_limited",

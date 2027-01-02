@@ -623,6 +623,32 @@ impl TestEnv {
         write_executable(&self.bin_dir, name, script);
     }
 
+    /// Ligne de shell qui fait apparaître `marker` quand un outil l'exécute. Un outil enfermé
+    /// n'écrit pas ici lui-même : il ouvre un tube en lecture, et ce test écrit à sa place.
+    fn reports_to(&self, marker: &Path) -> String {
+        let pipe = self
+            .bin_dir
+            .join(marker.file_name().expect("nom du témoin"))
+            .with_extension("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("lancement de mkfifo");
+        assert!(status.success(), "création du tube");
+        let line = format!(": < '{}'", pipe.display());
+        let marker = marker.to_path_buf();
+        // L'ouverture attend un lecteur. Elle échoue une fois le dossier du test effacé.
+        std::thread::spawn(move || {
+            while fs::OpenOptions::new().write(true).open(&pipe).is_ok() {
+                if fs::write(&marker, "x").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        line
+    }
+
     fn write_media_file(&self, name: &str) -> PathBuf {
         let path = self.work_dir.join(name);
         fs::write(&path, b"faux contenu video").expect("écriture du faux fichier média");
@@ -2889,8 +2915,8 @@ fn capture_admission_enforces_concurrency_before_launching_a_provider() {
     env.install_binary(
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nprintf x > \"{}\"\nwhile [ ! -f \"{}\" ]; do :; done\n",
-            started.display(),
+            "#!/bin/sh\nset -eu\n{}\nwhile [ ! -f \"{}\" ]; do :; done\n",
+            env.reports_to(&started),
             release.display()
         ),
     );
@@ -2955,9 +2981,9 @@ fn capture_stops_a_running_provider_at_its_duration_budget_before_starting_frame
         &env.bin_dir,
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-map\" ]; then\n    : > \"{}\"\n    exit 0\n  fi\ndone\n: > \"{}\"\nwhile :; do :; done\n",
-            frames_started.display(),
-            audio_started.display(),
+            "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-map\" ]; then\n    {}\n    exit 0\n  fi\ndone\n{}\nwhile :; do :; done\n",
+            env.reports_to(&frames_started),
+            env.reports_to(&audio_started),
         ),
     );
     let job_id = "job-1";
@@ -3024,8 +3050,8 @@ fn cancelling_a_running_local_capture_stops_the_provider_without_publishing() {
         &env.bin_dir,
         "ffmpeg",
         &format!(
-            "#!/bin/sh\n: > \"{}\"\nwhile :; do :; done\n",
-            provider_started.display()
+            "#!/bin/sh\n{}\nwhile :; do :; done\n",
+            env.reports_to(&provider_started)
         ),
     );
     let job_id = "job-64";
@@ -3535,7 +3561,7 @@ fn document_provider_refusal_is_a_not_attempted_capability() {
     let marker = env.work_dir.join("pdftotext-invoked");
     env.install_binary(
         "pdftotext",
-        &format!("#!/bin/sh\nprintf invoked > '{}'\n", marker.display()),
+        &format!("#!/bin/sh\n{}\n", env.reports_to(&marker)),
     );
     let source = env.work_dir.join("contract.pdf");
     fs::write(&source, b"original pdf bytes").expect("écriture du PDF");
@@ -5536,8 +5562,8 @@ fn cancelling_a_knowledge_batch_does_not_start_its_next_source() {
     env.install_binary(
         "ffmpeg",
         &format!(
-            "#!/bin/sh\nset -eu\nprintf x > \"{}\"\nwhile [ ! -f \"{}\" ]; do :; done\n",
-            started.display(),
+            "#!/bin/sh\nset -eu\n{}\nwhile [ ! -f \"{}\" ]; do :; done\n",
+            env.reports_to(&started),
             release.display()
         ),
     );
@@ -9142,7 +9168,14 @@ fn the_phone_learns_which_machine_reads_for_this_pc() {
             .map(|message| message["model_host"].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(hosts(), [json!("llm.example")]);
+    sync_once(&env);
+    let received = phone.receive();
+    let settings = of_type(&received, "settings");
+    assert_eq!(settings[0]["model_host"], "llm.example");
+    assert_eq!(
+        settings[0]["ai"],
+        json!({"service": "compatible", "host": "llm.example", "model": "vision-test", "is_on_this_pc": false})
+    );
     assert!(hosts().is_empty(), "rien de nouveau : rien n'est renvoyé");
 
     let config = env.xdg_config.join("mnesie/config.toml");
@@ -10783,4 +10816,281 @@ fn an_assistant_is_connected_then_disconnected_from_the_app() {
     );
     let unknown = serve.request("/api/assistants/autre", &["-X", "PUT"]);
     assert!(unknown["error"].is_object(), "{unknown}");
+}
+
+/// Garde la clé dans `keyring/`, comme un trousseau. `keyring-locked` le verrouille.
+const FAKE_SECRET_TOOL: &str = r#"#!/bin/sh
+set -eu
+here="${0%/*}"
+printf '%s\n' "$*" >> "$here/keyring-calls"
+action="$1"
+for last in "$@"; do :; done
+if [ -e "$here/keyring-none" ]; then echo "Cannot autolaunch D-Bus" >&2; exit 1; fi
+[ "$LC_ALL" = C.UTF-8 ] || { echo "Invalid byte sequence" >&2; exit 1; }
+if [ -e "$here/keyring-locked" ] && [ "$action" != search ]; then exit 1; fi
+case "$action" in
+  store) read -r secret || true; printf '%s\n%s\n' "$last" "$secret" > "$here/keyring" ;;
+  clear) : > "$here/keyring" ;;
+  search)
+    [ -e "$here/keyring" ] || exit 0
+    { read -r account || true; read -r secret || true; } < "$here/keyring"
+    [ "$account" = "$last" ] || exit 0
+    echo "[/1]"; echo "label = Mnésie"
+    [ -e "$here/keyring-locked" ] || echo "secret = $secret" ;;
+esac
+"#;
+
+struct AiPage {
+    env: TestEnv,
+    serve: RunningServe,
+}
+
+impl AiPage {
+    fn open(label: &str) -> Self {
+        let env = TestEnv::new(label);
+        env.write_config(&env.work_dir);
+        env.install_binary("curl", FAKE_REMOTE_CURL);
+        env.install_binary("secret-tool", FAKE_SECRET_TOOL);
+        fs::write(env.bin_dir.join("curl-status"), "0").expect("statut");
+        fs::write(env.bin_dir.join("curl-response"), remote_response("stop")).expect("réponse");
+        let serve = RunningServe::start(&env);
+        Self { env, serve }
+    }
+
+    fn ask(&self, method: &str, path: &str, body: &Value) -> Value {
+        let body = body.to_string();
+        self.serve.request(path, &["-X", method, "-d", &body])
+    }
+
+    fn current(&self) -> Value {
+        self.serve.request("/api/setup", &[])["setup"]["ai"].clone()
+    }
+
+    fn sent(&self) -> String {
+        fs::read_to_string(self.env.bin_dir.join("curl-stdin")).expect("entrée de curl")
+    }
+
+    fn set(&self, name: &str) {
+        fs::write(self.env.bin_dir.join(name), "").expect("réglage du faux trousseau");
+    }
+
+    fn assert_key_is_nowhere(&self, key: &str) {
+        assert!(!self.current().to_string().contains(key));
+        let calls = fs::read_to_string(self.env.bin_dir.join("keyring-calls")).expect("appels");
+        assert!(!calls.contains(key), "{calls}");
+        let choice = fs::read_to_string(self.env.xdg_data.join("mnesie/ai.json")).expect("choix");
+        assert!(!choice.contains(key), "{choice}");
+    }
+}
+
+fn openai(key: Option<&str>) -> Value {
+    json!({"service": "openai", "model": "gpt-6-luna", "key": key})
+}
+
+#[test]
+fn an_ai_connected_from_the_app_keeps_its_key_in_the_keyring() {
+    let page = AiPage::open("ai-page");
+    let config = page.env.xdg_config.join("mnesie/config.toml");
+    let before = fs::read_to_string(&config).expect("config.toml");
+    assert_eq!(page.current()["current"], Value::Null);
+
+    page.ask("PUT", "/api/ai", &openai(Some("clef-un")));
+    let current = page.current()["current"].clone();
+    assert_eq!(current["service"], "openai");
+    assert_eq!(current["host"], "api.openai.com");
+    assert_eq!(current["model"], "gpt-6-luna");
+    assert_eq!(current["key"], "keyring");
+    assert_eq!(current["is_on_this_pc"], false);
+    page.assert_key_is_nowhere("clef-un");
+    assert_eq!(fs::read_to_string(&config).expect("config.toml"), before);
+
+    let capture_id = create_text_capture(&page.env);
+    let finished = run_remote_derive(&page.env, &capture_id);
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert!(page.sent().contains("Bearer clef-un"));
+
+    // Changer de modèle ne redemande pas la clé, changer de service ne la transmet pas.
+    page.ask(
+        "PUT",
+        "/api/ai",
+        &json!({"service": "openai", "model": "gpt-6"}),
+    );
+    assert_eq!(page.current()["current"]["key"], "keyring");
+    page.ask(
+        "PUT",
+        "/api/ai",
+        &json!({"service": "compatible", "base_url": "https://llm.example/v1", "model": "vision"}),
+    );
+    assert_eq!(page.current()["current"]["key"], Value::Null);
+    let keyring = fs::read_to_string(page.env.bin_dir.join("keyring")).expect("trousseau");
+    assert_eq!(keyring, "");
+
+    page.ask("DELETE", "/api/ai", &json!({}));
+    assert_eq!(page.current()["current"], Value::Null);
+}
+
+#[test]
+fn a_locked_keyring_is_named_and_a_missing_one_falls_back_to_a_private_file() {
+    let page = AiPage::open("ai-locked");
+    page.ask("PUT", "/api/ai", &openai(Some("clef-un")));
+    page.set("keyring-locked");
+    let finished = run_remote_derive(&page.env, &create_text_capture(&page.env));
+    assert_eq!(finished["error"]["code"], "ai_keyring_locked", "{finished}");
+    // Resté fermé, il ne laisse ni une clé écrite en clair, ni une clé oubliée derrière lui.
+    for (method, request) in [("PUT", openai(Some("clef-deux"))), ("DELETE", json!({}))] {
+        let answer = page.ask(method, "/api/ai", &request);
+        let message = answer["error"]["message"].as_str().expect("erreur");
+        assert!(message.contains("est resté fermé"), "{answer}");
+        assert_eq!(page.current()["current"]["key"], "keyring");
+    }
+    assert!(!page.env.xdg_data.join("mnesie/ai-key.json").exists());
+
+    let page = AiPage::open("ai-no-keyring");
+    page.set("keyring-none");
+    page.ask("PUT", "/api/ai", &openai(Some("clef-un")));
+    assert_eq!(page.current()["current"]["key"], "private_file");
+    page.assert_key_is_nowhere("clef-un");
+    let file = page.env.xdg_data.join("mnesie/ai-key.json");
+    let mode = fs::metadata(&file)
+        .expect("fichier de clé")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let finished = run_remote_derive(&page.env, &create_text_capture(&page.env));
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert!(page.sent().contains("Bearer clef-un"));
+
+    // La clé du nouveau service remplace l'ancienne au même endroit.
+    page.ask(
+        "PUT",
+        "/api/ai",
+        &json!({"service": "anthropic", "model": "claude-haiku-5-5", "key": "clef-deux"}),
+    );
+    let kept = fs::read_to_string(&file).expect("fichier de clé");
+    assert!(
+        kept.contains("clef-deux") && !kept.contains("clef-un"),
+        "{kept}"
+    );
+    page.ask("DELETE", "/api/ai", &json!({}));
+    let kept = fs::read_to_string(&file).expect("fichier de clé");
+    assert!(!kept.contains("clef-deux"), "{kept}");
+}
+
+#[test]
+fn the_ai_of_the_configuration_file_can_be_replaced_unplugged_and_taken_back() {
+    let env = TestEnv::new("ai-configured");
+    configure_remote_derive(&env, "0", &remote_response("stop"));
+    env.install_binary("secret-tool", FAKE_SECRET_TOOL);
+    let config = env.xdg_config.join("mnesie/config.toml");
+    let before = fs::read_to_string(&config).expect("config.toml");
+    let serve = RunningServe::start(&env);
+    let page = AiPage { env, serve };
+    let current = page.current();
+    assert_eq!(current["current"]["host"], "llm.example");
+    assert_eq!(current["current"]["key"], "config_file");
+    assert_eq!(current["configured"], Value::Null);
+
+    // Le même serveur avec un autre modèle garde le fichier de clé nommé par config.toml.
+    page.ask(
+        "PUT",
+        "/api/ai",
+        &json!({"service": "compatible", "base_url": "https://llm.example/v1", "model": "autre"}),
+    );
+    assert_eq!(page.current()["current"]["key"], "config_file");
+    assert_eq!(page.current()["configured"]["model"], "vision-test");
+    let finished = run_remote_derive(&page.env, &create_text_capture(&page.env));
+    assert_eq!(finished["state"], "succeeded", "{finished}");
+    assert!(page.sent().contains("Bearer clef-de-test"));
+
+    page.ask("DELETE", "/api/ai", &json!({}));
+    assert_eq!(page.current()["current"], Value::Null);
+    assert_eq!(page.current()["configured"]["model"], "vision-test");
+
+    page.ask("POST", "/api/ai/restore", &json!({}));
+    assert_eq!(page.current()["current"]["model"], "vision-test");
+    assert_eq!(fs::read_to_string(&config).expect("config.toml"), before);
+    assert!(page.env.work_dir.join("llm.key").exists());
+}
+
+#[test]
+fn a_trial_says_if_the_ai_works_without_keeping_anything() {
+    let page = AiPage::open("ai-trial");
+    let answer = |number: u64| {
+        json!({"choices": [{
+            "finish_reason": "stop", "message": {"content": json!({"nombre": number}).to_string()},
+        }]})
+        .to_string()
+    };
+    let respond = |response: &str| {
+        fs::write(page.env.bin_dir.join("curl-response"), response).expect("réponse");
+    };
+    respond(&answer(47));
+    let trial = page.ask("POST", "/api/ai/check", &openai(Some("clef-un")));
+    assert_eq!(trial["state"], "works", "{trial}");
+    let body = fs::read_to_string(page.env.bin_dir.join("curl-body")).expect("demande de l'essai");
+    assert!(body.contains("data:image/jpeg;base64,"));
+    assert_eq!(page.current()["current"], Value::Null);
+    assert!(!page.env.bin_dir.join("keyring-calls").exists());
+
+    respond(&answer(12));
+    let trial = page.ask("POST", "/api/ai/check", &openai(Some("clef-un")));
+    assert_eq!(trial["cause"], "ai_images_unread", "{trial}");
+
+    let trial = page.ask("POST", "/api/ai/check", &openai(None));
+    assert_eq!(trial["cause"], "ai_key_missing", "{trial}");
+
+    respond("{\"error\":\"clef-un refusee\"}");
+    fs::write(page.env.bin_dir.join("curl-status"), "22").expect("statut");
+    fs::write(page.env.bin_dir.join("curl-http-status"), "401").expect("statut HTTP");
+    let trial = page.ask("POST", "/api/ai/check", &openai(Some("clef-un")));
+    assert_eq!(trial["cause"], "ai_key_refused", "{trial}");
+    assert!(!trial.to_string().contains("clef-un"), "{trial}");
+
+    for request in [
+        openai(Some("deux mots")),
+        json!({"service": "compatible", "model": "vision"}),
+        json!({"service": "openai", "model": " "}),
+    ] {
+        assert!(page.ask("PUT", "/api/ai", &request)["error"]["message"].is_string());
+    }
+}
+
+#[test]
+fn a_model_that_ollama_hosts_is_never_said_to_stay_on_this_pc() {
+    let page = AiPage::open("ai-hosted");
+    page.env.install_binary(
+        "curl",
+        r#"#!/bin/sh
+read -r answer < "${0%/*}/curl-response" || true
+printf '%s' "$answer"
+"#,
+    );
+    let respond = |models: &Value, capabilities: &Value| {
+        let response = json!({
+            "models": models,
+            "capabilities": capabilities,
+            "remote_host": "https://ollama.com",
+        });
+        fs::write(page.env.bin_dir.join("curl-response"), response.to_string()).expect("réponse");
+    };
+    let copied = json!([{"name": "mon-modele"}]);
+    respond(&copied, &json!(["vision"]));
+    let found = page.serve.request("/api/ai/local-models", &[]);
+    assert_eq!(
+        found["models"],
+        json!([{"name": "mon-modele", "is_hosted": true}]),
+        "{found}"
+    );
+    let request = json!({"service": "ollama", "model": "mon-modele", "has_failed_trial": true});
+    page.ask("PUT", "/api/ai", &request);
+    let current = page.current()["current"].clone();
+    assert_eq!(current["is_on_this_pc"], false, "{current}");
+    assert_eq!(current["has_failed_trial"], true, "{current}");
+
+    respond(&copied, &json!("illisible"));
+    let found = page.serve.request("/api/ai/local-models", &[]);
+    assert_eq!(found["models"], json!([]), "{found}");
+    respond(&json!("illisible"), &json!([]));
+    let found = page.serve.request("/api/ai/local-models", &[]);
+    assert!(found["error"]["message"].is_string(), "{found}");
 }

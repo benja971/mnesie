@@ -27,6 +27,7 @@ use super::{
     write_json, youtube_capture,
 };
 use crate::config::Config;
+use crate::confine::{self, Network};
 use crate::remote_derive::THEMES;
 
 const OTHER_THEME: &str = "Autre";
@@ -1310,13 +1311,13 @@ fn video_duration(video: &Path, sha256: &str) -> Option<f64> {
     let measured = if let Ok(measured) = fs::read_to_string(&path) {
         measured
     } else {
-        let output = Command::new("ffprobe")
+        let mut command = Command::new("ffprobe");
+        command
             .args(["-v", "error", "-show_entries", "format=duration"])
             .args(["-of", "csv=p=0"])
             .arg(video)
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+            .stdin(Stdio::null());
+        let output = confine::output(&mut command, None, Network::None).ok()?;
         let measured = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let temporary = cache.join(format!(".{}", unique_id()));
         fs::write(&temporary, &measured)
@@ -1412,9 +1413,10 @@ fn resized(
     }
     let temporary = cache.join(format!(".{}.jpg", unique_id()));
     let original = derive::artifact_path(directory, source)?;
-    let output = if source.mime == "application/pdf" {
+    let mut command = if source.mime == "application/pdf" {
         // `pdftoppm` ajoute lui-même `.jpg`.
-        Command::new("pdftoppm")
+        let mut command = Command::new("pdftoppm");
+        command
             .args([
                 "-jpeg",
                 "-singlefile",
@@ -1427,10 +1429,8 @@ fn resized(
             ])
             .args(["-scale-to-x", &width.to_string()])
             .arg(&original)
-            .arg(temporary.with_extension(""))
-            .stdin(Stdio::null())
-            .output()
-            .context("launching pdftoppm")?
+            .arg(temporary.with_extension(""));
+        command
     } else {
         let scale = height.map_or_else(
             || format!("scale='min({width},iw)':-2"),
@@ -1438,16 +1438,16 @@ fn resized(
                 format!("scale='min({width},iw)':'min({height},ih)':force_original_aspect_ratio=decrease")
             },
         );
-        Command::new("ffmpeg")
+        let mut command = Command::new("ffmpeg");
+        command
             .args(["-nostdin", "-v", "error", "-y", "-i"])
             .arg(&original)
             .args(["-vf", &scale])
             .args(["-frames:v", "1", "-q:v", "4"])
-            .arg(&temporary)
-            .stdin(Stdio::null())
-            .output()
-            .context("launching ffmpeg")?
+            .arg(&temporary);
+        command
     };
+    let output = confine::output(command.stdin(Stdio::null()), Some(&cache), Network::None)?;
     if !output.status.success() {
         drop(fs::remove_file(&temporary));
         bail!(

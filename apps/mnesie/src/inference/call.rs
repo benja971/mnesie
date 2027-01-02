@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::{anthropic, route};
 use crate::agent::{AgentErrorCode, ai_lock_path, coded_error};
+use crate::ai::{self, Secret};
 use crate::config::{AiService, RemoteDeriveConfig};
 
 /// Un modèle qui tourne sur un PC ordinaire écrit quelques jetons par seconde.
@@ -45,7 +46,7 @@ struct Failure {
 }
 
 pub(super) fn post(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) -> Result<Vec<u8>> {
-    let key = read_key(config)?;
+    let key = ai::read_key(config)?;
     let _turn = match config.service {
         AiService::Ollama => Some(local_turn()?),
         AiService::Openai | AiService::Anthropic | AiService::Compatible => None,
@@ -56,13 +57,23 @@ pub(super) fn post(config: &RemoteDeriveConfig, body: &Value, scratch: &Path) ->
         serde_json::to_vec(body).context("serializing remote Derive request")?,
     )
     .context("writing remote Derive request")?;
-    let mut answer = send(config, key.as_deref(), &body_path, scratch)?;
+    let mut answer = send(
+        config,
+        key.as_ref().map(Secret::as_str),
+        &body_path,
+        scratch,
+    )?;
     if let Err(failure) = &answer
         && failure.was_not_processed()
     {
         eprintln!("nouvel essai après : {}", failure.message.trim());
         thread::sleep(RETRY_DELAY);
-        answer = send(config, key.as_deref(), &body_path, scratch)?;
+        answer = send(
+            config,
+            key.as_ref().map(Secret::as_str),
+            &body_path,
+            scratch,
+        )?;
     }
     answer.map_err(|failure| match failure.cause() {
         Some(code) => coded_error(code, failure.message),
@@ -190,29 +201,4 @@ impl Failure {
             },
         }
     }
-}
-
-fn read_key(config: &RemoteDeriveConfig) -> Result<Option<String>> {
-    let missing = |message: String| coded_error(AgentErrorCode::AiKeyMissing, message);
-    let Some(path) = &config.api_key_file else {
-        return match config.service {
-            AiService::Openai | AiService::Anthropic => {
-                Err(missing("this AI service needs an API key".to_string()))
-            }
-            AiService::Ollama | AiService::Compatible => Ok(None),
-        };
-    };
-    let key = fs::read_to_string(path)
-        .map_err(|error| missing(format!("reading AI key {}: {error}", path.display())))?;
-    let key = key.trim();
-    if key.is_empty()
-        || !key
-            .chars()
-            .all(|character| character.is_ascii_graphic() && !matches!(character, '"' | '\\'))
-    {
-        return Err(missing(
-            "AI key file does not contain a single valid key".to_string(),
-        ));
-    }
-    Ok(Some(key.to_string()))
 }

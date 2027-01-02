@@ -162,8 +162,10 @@ retourne une liste de claims vide et versionnée.
 
 `mnesie-remote-derive` est aussi intégré au binaire. Il produit `knowledge-card` et
 `detail`, avec un modèle qui lit les images. Il exige la Policy `remote-derive@1` (voir
-l'[ADR-0008](adr/0008-remote-derive-policy.md)) et la section `[remote_derive]` dans
-`~/.config/mnesie/config.toml`. Un seul service sert à la fois :
+l'[ADR-0008](adr/0008-remote-derive-policy.md)) et une IA, branchée dans la
+[page IA](guide/brancher-son-ia.md) de l'app ou par la section `[remote_derive]` de
+`~/.config/mnesie/config.toml`. Le choix de l'app passe avant ce fichier. Un seul service sert à
+la fois :
 
 | `service` | Adresse | Clé |
 | --- | --- | --- |
@@ -194,8 +196,8 @@ Les modèles d'OpenAI et d'Anthropic doivent accepter un niveau de raisonnement 
 Claude Haiku 4.5 refusent la demande. Ollama reçoit une seule demande à la fois.
 
 Un échec que la personne peut comprendre ou corriger a son code d'erreur : `ai_key_missing`,
-`ai_key_refused`, `ai_credit_exhausted`, `ai_rate_limited`, `ai_model_unknown`,
-`ai_address_refused`, `ai_unreachable`, `ai_too_slow`, `ai_answer_invalid` et
+`ai_key_refused`, `ai_keyring_locked`, `ai_credit_exhausted`, `ai_rate_limited`,
+`ai_model_unknown`, `ai_images_unread`, `ai_address_refused`, `ai_unreachable`, `ai_too_slow`, `ai_answer_invalid` et
 `ai_answer_refused`.
 
 ```console
