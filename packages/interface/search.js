@@ -318,13 +318,15 @@ const bestCandidate = (entry, words) => {
 const newestFirst = (left, right) =>
   (right.published_at ?? '').localeCompare(left.published_at ?? '') || right.captured_at - left.captured_at;
 
-export const search = (index, query, limit = 20) => {
+/** `keeps` écarte des fiches avant la coupe, sans changer les points des autres. */
+export const search = (index, query, limit = 20, keeps = () => true) => {
   const words = queryWords(query);
   if (!words.length || !index.documents.length) return [];
   const pairs = queryPairs(query, words);
   // Les points seuls classent : une phrase complète contient toujours des mots absents
   // de la bonne fiche, qui ne doit pas passer derrière pour autant.
   return index.documents
+    .filter(({ entry }) => keeps(entry))
     .map((document) => rank(index, document, words, pairs))
     .filter(({ kept }) => kept)
     .sort((left, right) => right.score - left.score || newestFirst(left.entry, right.entry))

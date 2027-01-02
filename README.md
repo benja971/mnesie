@@ -121,7 +121,8 @@ L'app s'ouvre sur `http://localhost:8420`, avec des reels inventés.
 ## Documentation
 
 - **Se servir de Mnésie** : [l'app du PC et ses raccourcis](docs/guide/pc.md),
-  [relier un appareil](docs/guide/relier-un-appareil.md), [Claude Code](docs/guide/claude-code.md),
+  [relier un appareil](docs/guide/relier-un-appareil.md),
+  [tes données sur le disque](docs/guide/donnees.md), [Claude Code](docs/guide/claude-code.md),
   [la ligne de commande](docs/guide/ligne-de-commande.md), [installer avec Nix](docs/guide/nix.md).
 - **Héberger** : [son relais](apps/relay/host/README.md).
 - **Comprendre et modifier** : [architecture](docs/architecture.md),
