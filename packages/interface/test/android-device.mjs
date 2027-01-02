@@ -173,8 +173,10 @@ try {
     const [, left, top, right, bottom] = new RegExp(`text="${label}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'i').exec(dialog()).map(Number);
     shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
   };
-  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml`);
+  // Android renomme ce fichier le temps de le réécrire : il peut manquer un instant.
+  const paired = () => shell(`run-as ${APP} cat shared_prefs/relay.xml || true`);
   const before = paired();
+  assert.ok(before, 'la clé du premier PC est gardée');
   const scanned = await relay.pair('tablette');
   const byPage = `-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d mnesie://relier/ --es link '${scanned}' -p ${APP}`;
   await scan(byPage);
