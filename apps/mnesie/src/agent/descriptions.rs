@@ -123,23 +123,47 @@ pub(super) struct Progress {
 impl Progress {
     pub(super) fn load() -> Result<Self> {
         // Une configuration illisible ne dit pas qu'il n'y a pas de modèle.
-        let has_model = Config::load().map_or(true, |config| config.remote_derive.is_some());
+        let has_model = Config::load()
+            .inspect_err(|error| eprintln!("modèle distant inconnu : {error:#}"))
+            .map_or(true, |config| config.remote_derive.is_some());
         let jobs = if has_model {
             sends::jobs_as_written()?
         } else {
             Vec::new()
         };
-        Ok(Self::of(has_model, &jobs))
+        // Dans le doute, la reprise est encore prévue.
+        let is_resumed = |capture_id: &str| is_remote_source(capture_id).unwrap_or(true);
+        Ok(Self::of(has_model, &jobs, is_resumed))
     }
 
-    /// `jobs` va du plus récent au plus ancien.
-    fn of(has_model: bool, jobs: &[Job]) -> Self {
+    /// `jobs` va du plus récent au plus ancien. `is_resumed` dit si une Capture repart seule.
+    fn of(has_model: bool, jobs: &[Job], is_resumed: impl Fn(&str) -> bool) -> Self {
         let mut reasons = HashMap::new();
         for (capture_id, reason) in jobs.iter().flat_map(asked) {
-            reasons.entry(capture_id.to_string()).or_insert(reason);
+            let known = reasons.entry(capture_id.to_string()).or_insert(reason);
+            // Un lot en cours n'a pas encore laissé la place aux reprises.
+            if reason == Undescribed::Waiting {
+                *known = reason;
+            }
         }
         for attempt in attempts(jobs) {
-            reasons.insert(attempt.capture_id.to_string(), Undescribed::Waiting);
+            if is_resumed(attempt.capture_id) {
+                reasons.insert(attempt.capture_id.to_string(), Undescribed::Waiting);
+            }
+        }
+        let transcribed = reasons
+            .keys()
+            .filter_map(|capture_id| {
+                let replacement = transcriptions::replacement(jobs, capture_id)?;
+                Some((capture_id.clone(), replacement))
+            })
+            .collect::<Vec<_>>();
+        for (capture_id, replacement) in transcribed {
+            // Seule la version transcrite compte encore.
+            reasons.remove(&capture_id);
+            if transcriptions::will_describe(jobs, replacement) {
+                reasons.insert(replacement.to_string(), Undescribed::Waiting);
+            }
         }
         Self { has_model, reasons }
     }
@@ -281,6 +305,7 @@ mod tests {
     use super::{Job, Progress, RETRY_DELAYS_SECS, Undescribed, attempts};
 
     const CAPTURE: &str = "capture-1";
+    const TRANSCRIBED: &str = "capture-2";
 
     fn job(id: &str, state: &str, created_at: u64, operation: &Value, items: &Value) -> Job {
         serde_json::from_value(json!({
@@ -333,7 +358,55 @@ mod tests {
     /// Pourquoi la Capture n'est pas décrite, d'après des Jobs donnés dans l'ordre du temps.
     fn why(jobs: Vec<Job>) -> Undescribed {
         let jobs = jobs.into_iter().rev().collect::<Vec<_>>();
-        Progress::of(true, &jobs).why(std::iter::once(CAPTURE))
+        Progress::of(true, &jobs, |_| true).why([CAPTURE, TRANSCRIBED].iter().copied())
+    }
+
+    #[test]
+    fn a_running_batch_keeps_its_failed_description_waiting() {
+        let jobs = vec![batch("running", "pending", 0), description("failed", 1)];
+
+        assert_eq!(why(jobs), Undescribed::Waiting);
+    }
+
+    #[test]
+    fn a_file_that_never_leaves_alone_has_failed() {
+        let jobs = [description("failed", 1), batch("partial", "failed", 0)];
+        let progress = Progress::of(true, &jobs, |_| false);
+
+        assert_eq!(progress.why(std::iter::once(CAPTURE)), Undescribed::Failed);
+    }
+
+    #[test]
+    fn the_transcribed_version_of_a_post_has_its_own_attempts() {
+        let transcription = || {
+            let mut job = job(
+                "transcription",
+                "succeeded",
+                100,
+                &json!({"kind": "reextract", "capture_id": CAPTURE}),
+                &json!([]),
+            );
+            job.capture_id = Some(TRANSCRIBED.to_string());
+            job
+        };
+        let failure = |at: u64| {
+            let mut job = description("failed", at);
+            job.source = TRANSCRIBED.to_string();
+            job
+        };
+        let after = |failures: &[u64]| {
+            let mut jobs = (1..=8)
+                .map(|at| description("failed", at))
+                .collect::<Vec<_>>();
+            jobs.insert(0, batch("partial", "failed", 0));
+            jobs.push(transcription());
+            jobs.extend(failures.iter().copied().map(failure));
+            why(jobs)
+        };
+
+        assert_eq!(after(&[]), Undescribed::Waiting);
+        assert_eq!(after(&[101]), Undescribed::Waiting);
+        assert_eq!(after(&[101, 102, 103]), Undescribed::Failed);
     }
 
     #[test]

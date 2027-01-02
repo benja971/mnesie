@@ -16,21 +16,21 @@ use super::additions::Additions;
 use super::derive::{Detail, DetailOrigin};
 use super::descriptions::{Progress, Undescribed};
 use super::removals::Removals;
+use super::titles::{self, MAX_TITLE_CHARS, title_from};
 use super::{
     ArtifactMetadata, Extraction, KnowledgeCardRecord, KnowledgeStatement, Locator, Manifest,
     Reference, artifact_from_extraction, artifact_from_proof, canonical_batch_source, captures_dir,
     derive, instagram_profile, is_metadata_only_statement, is_not_found, knowledge_cards_of,
     knowledge_facts, knowledge_source_identity, knowledge_statement_content, knowledge_tokens,
     library, list_manifests, now_secs, read_json, rebuild_knowledge_index,
-    record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, titles,
-    unique_id, write_json, youtube_capture,
+    record_knowledge_degradation, repository_dir, sha256_bytes, structured_error, unique_id,
+    write_json, youtube_capture,
 };
 use crate::config::Config;
 use crate::remote_derive::THEMES;
 
 const OTHER_THEME: &str = "Autre";
 pub(super) const PRIVATE_ADDRESS: &str = "Cette adresse n'est pas publique.";
-const MAX_TITLE_CHARS: usize = 90;
 const MAX_TEXT_CHARS: usize = 50_000;
 /// Une fiche doit tenir dans un message du Relais.
 const MAX_STATEMENTS: usize = 400;
@@ -735,11 +735,14 @@ fn entry(
         .title
         .or_else(|| summary.as_deref().and_then(title_from))
         .or_else(|| match kind {
-            Kind::Reel => titles::of_post(
-                caption.as_deref(),
-                transcript.as_deref().filter(|_| !transcript_uncertain),
-                screen,
-            ),
+            // Une vidéo YouTube a déjà un titre, en tête de sa légende.
+            Kind::Reel if platform.as_deref() != Some(youtube_capture::PLATFORM) => {
+                titles::of_post(
+                    caption.as_deref(),
+                    transcript.as_deref().filter(|_| !transcript_uncertain),
+                    screen,
+                )
+            }
             _ => caption.as_deref().and_then(title_from),
         })
         .or_else(|| {
@@ -1236,41 +1239,6 @@ fn extraction_text(
         }
     }
     Ok((!texts.is_empty()).then(|| texts.join("\n\n")))
-}
-
-/// Première phrase, coupée au dernier mot entier.
-pub(super) fn title_from(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let sentence = line
-        .split_inclusive(['.', '!', '?'])
-        .next()
-        .unwrap_or(line)
-        .trim_end_matches('.')
-        .trim();
-    (!sentence.is_empty()).then(|| shortened(sentence))
-}
-
-/// Coupée au dernier mot entier qui tient dans un titre.
-pub(super) fn shortened(sentence: &str) -> String {
-    if sentence.chars().count() <= MAX_TITLE_CHARS {
-        return sentence.to_string();
-    }
-    let mut title = String::new();
-    for word in sentence.split_whitespace() {
-        let length = title
-            .chars()
-            .count()
-            .saturating_add(word.chars().count())
-            .saturating_add(1);
-        if length > MAX_TITLE_CHARS {
-            break;
-        }
-        if !title.is_empty() {
-            title.push(' ');
-        }
-        title.push_str(word);
-    }
-    format!("{title}…")
 }
 
 /// Thème de repli pour les Fiches décrites avant que le modèle ne le donne.
@@ -1785,7 +1753,7 @@ fn annotation_path(entry_id: &str) -> Result<PathBuf> {
 mod tests {
     use super::{
         OTHER_THEME, SharedSource, THEMES, entry_id, entry_id_for_url, inferred_theme,
-        is_same_address, shared_source, title_from,
+        is_same_address, shared_source,
     };
 
     #[test]
@@ -1908,18 +1876,6 @@ mod tests {
         ] {
             assert!(shared_source(link).unwrap_err().contains(reason), "{link}");
         }
-    }
-
-    #[test]
-    fn a_long_first_sentence_is_cut_between_words() {
-        assert_eq!(
-            title_from("Une métrique en haut. Le reste suit.").unwrap(),
-            "Une métrique en haut"
-        );
-        let title = title_from(&"mot ".repeat(60)).unwrap();
-        assert!(title.ends_with("mot…"));
-        assert!(title.chars().count() <= 91);
-        assert_eq!(title_from(" \n "), None);
     }
 
     #[test]

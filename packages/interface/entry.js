@@ -82,7 +82,7 @@ export const postName = ({ caption }) => {
 const UNDESCRIBED = {
   no_model: "Aucune IA n'est branchée pour la décrire. Son texte est déjà cherchable.",
   waiting: "L'IA ne l'a pas encore décrite. Son texte est déjà cherchable.",
-  failed: "L'IA n'a pas réussi à la décrire. Son texte reste cherchable.",
+  failed: "L'IA n'a pas réussi à la décrire. Son texte reste cherchable. Pour réessayer, enregistre son lien à nouveau.",
 };
 /** Pourquoi cette fiche n'a pas de description. Un PC d'une version d'avant ne le dit pas. */
 export const whyUndescribed = ({ undescribed }) => UNDESCRIBED[undescribed] ?? "Elle n'a pas été décrite. Son texte est cherchable.";

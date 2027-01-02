@@ -84,7 +84,7 @@ const DEFAULT_PAGE_LIMIT: usize = 20;
 const MAX_PAGE_LIMIT: usize = 100;
 const SEARCH_MAX_CANDIDATES: usize = 500;
 const SEARCH_INDEX_VERSION: u8 = 4;
-const KNOWLEDGE_INDEX_VERSION: u8 = 5;
+const KNOWLEDGE_INDEX_VERSION: u8 = 6;
 const KNOWLEDGE_ANALYZER_VERSION: &str = "knowledge_v2";
 const KNOWLEDGE_PHRASE_BOOST: f32 = 2.0;
 /// Deux mots voisins comptent aussi sous une autre forme, moins : « graphique animé ».
