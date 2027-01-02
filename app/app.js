@@ -1265,6 +1265,12 @@ const tidyExplanation = (host) => {
   return `Ta note est envoyée ${model}, qui enlève les hésitations. Ce que tu as dit reste gardé.`;
 };
 
+// La feuille de partage ouverte ne se redessine pas : elle doit quand même dire où part la note.
+const refreshTidy = () => {
+  const explanation = document.getElementById('tidy-more');
+  if (explanation) explanation.textContent = tidyExplanation(source.state.modelHost);
+};
+
 const tidySetting = () => {
   const toggle = h('button', {
     class: 'switch',
@@ -1749,6 +1755,7 @@ const update = () => {
     refreshResults?.();
     seeking?.refresh();
     adding?.refresh();
+    refreshTidy();
   }
 };
 
