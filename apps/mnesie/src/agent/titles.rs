@@ -114,10 +114,13 @@ fn sentences(text: &str) -> impl Iterator<Item = String> {
 
 /// « M. » et « U.S. » ne finissent pas une phrase.
 fn ends_a_sentence(word: &str) -> bool {
+    let is_abbreviation = |word: &str| {
+        word.contains('.') || (word.chars().count() == 1 && word.contains(char::is_uppercase))
+    };
     word.ends_with(['!', '?'])
-        || word.strip_suffix('.').is_some_and(|word| {
-            !word.contains('.') && !(word.chars().count() == 1 && word.contains(char::is_uppercase))
-        })
+        || word
+            .strip_suffix('.')
+            .is_some_and(|word| !is_abbreviation(word))
 }
 
 /// Un mot-dièse seul dans la phrase en est un mot. À la fin, ou à plusieurs, ce sont des étiquettes.
