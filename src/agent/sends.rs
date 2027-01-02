@@ -6,13 +6,14 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::publication::REFRESH;
 use super::{
-    DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME,
+    DescriptionState, Job, JobOperation, LOCAL_DERIVE_PROVIDER, POLICY_NAME, Policy,
     REMOTE_DERIVE_POLICY_NAME, REMOTE_DERIVE_PROVIDER, RecipeKind, StructuredError, additions,
-    entries, is_terminal, jobs_dir, now_secs, read_json, reconcile_interrupted, repository_dir,
-    validate_id,
+    entries, is_terminal, jobs_dir, now_secs, policy_for, read_json, reconcile_interrupted,
+    repository_dir, validate_id,
 };
 use crate::config::Config;
 
@@ -37,6 +38,8 @@ pub(super) struct Send {
     pub(super) capture_id: Option<String>,
     pub(super) error: Option<StructuredError>,
     pub(super) sent_at: u64,
+    /// La personne a demandé de relire cette page, déjà gardée.
+    is_reread: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -141,6 +144,7 @@ fn send(batch: &Job, position: usize, source: &str, jobs: &[Job]) -> Send {
         capture_id,
         error,
         sent_at: batch.created_at,
+        is_reread: batch.policy.snapshot.duplicate_mode == REFRESH,
     }
 }
 
@@ -239,12 +243,35 @@ pub(super) fn active_since(source: &str) -> Result<Option<u64>> {
 /// Confie un lien à `knowledge batch`, avec le modèle distant s'il est configuré, sans dire
 /// que la personne l'a voulu.
 pub(super) fn start_unclaimed(source: &str) -> Result<()> {
+    start_with(source, CAPTURE_POLICY)
+}
+
+fn start_with(source: &str, capture_policy: &str) -> Result<()> {
     let (provider, policy) = if Config::load()?.remote_derive.is_some() {
         (REMOTE_DERIVE_PROVIDER, REMOTE_DERIVE_POLICY_NAME)
     } else {
         (LOCAL_DERIVE_PROVIDER, POLICY_NAME)
     };
-    launch(&[source.to_string()], CAPTURE_POLICY, provider, policy)
+    launch(&[source.to_string()], capture_policy, provider, policy)
+}
+
+/// Relit la page d'une Entrée, sauf si c'est déjà en route. Rend la date de l'Envoi.
+pub(super) fn read_again(entry_id: &str) -> Result<u64> {
+    let source = entries::page_source(entry_id)?;
+    if let Some(sent_at) = active_since(&source)? {
+        return Ok(sent_at);
+    }
+    let Policy {
+        id,
+        version,
+        mut snapshot,
+        ..
+    } = policy_for(CAPTURE_POLICY)?;
+    snapshot.duplicate_mode = REFRESH.to_string();
+    let policy = json!({"id": id, "version": version, "snapshot": snapshot});
+    let now = now_secs();
+    start_with(&source, &policy.to_string())?;
+    Ok(now)
 }
 
 /// Confie un fichier partagé. Son texte reste sur ce PC : il n'est pas envoyé au

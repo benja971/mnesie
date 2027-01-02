@@ -362,18 +362,28 @@ try {
   assert.ok(Buffer.concat(content).equals(pdf), 'le PDF reçu est identique');
   assert.equal(file.sha256, createHash('sha256').update(pdf).digest('hex'));
 
-  step('les fiches restent consultables sans relais');
-  // Le relais a le fichier un peu avant que l'app le note : coupée là, elle le renverrait.
+  // Le relais a le fichier avant que l'app ne l'ait noté : arrêtée entre les deux, elle le
+  // renverrait au retour du réseau.
   page = await openPage();
   await until("l'app sait que le PDF est parti", () =>
-    page.evaluate(async () => {
-      const done = (request) => new Promise((resolve, reject) => Object.assign(request, { onsuccess: () => resolve(request.result), onerror: () => reject(request.error) }));
-      const database = await done(indexedDB.open('mnesie'));
-      const left = await done(database.transaction('outbox').objectStore('outbox').count());
-      database.close();
-      return left === 0;
-    }),
+    page.evaluate(
+      () =>
+        new Promise((done, failed) => {
+          const opening = indexedDB.open('mnesie');
+          opening.onerror = () => failed(opening.error);
+          opening.onsuccess = () => {
+            const counting = opening.result.transaction('outbox').objectStore('outbox').count();
+            counting.onerror = () => failed(counting.error);
+            counting.onsuccess = () => {
+              opening.result.close();
+              done(counting.result === 0);
+            };
+          };
+        }),
+    ),
   );
+
+  step('les fiches restent consultables sans relais');
   await relay.down();
   shell(`am force-stop ${APP}`);
   shell(`am start -W -n ${ACTIVITY}`);

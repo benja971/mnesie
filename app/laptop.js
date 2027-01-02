@@ -138,6 +138,10 @@ export const openLaptop = () => {
       readAt = 0;
       await refresh();
     },
+    reread: async (entry) => {
+      await alter(`/api/entries/${entry.id}/reread`, { method: 'POST' });
+      await refresh();
+    },
     restore: async (entry) => {
       await alter(`/api/entries/${entry.id}/restore`, { method: 'POST' });
       readAt = 0;

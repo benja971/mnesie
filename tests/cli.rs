@@ -9223,3 +9223,148 @@ fn a_page_shared_again_under_another_address_keeps_both_notes() {
     assert_eq!(entries.len(), 1, "{entries:#?}");
     assert_eq!(entries[0]["note"], "envoi-1\nenvoi-2");
 }
+
+/// Lit la page dans le dossier des faux programmes. Son HTML change à chaque lecture.
+const FAKE_LIVING_PAGE: &str = r#"#!/bin/sh
+set -eu
+here="${0%/*}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --url) url="$2"; shift 2 ;;
+    --output-dir) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -f "$here/page-error" ]; then
+  printf 'web_navigation_failed: 404\n' >&2
+  exit 1
+fi
+final="$url"
+if [ -f "$here/page-final" ]; then read -r final < "$here/page-final"; fi
+read -r text < "$here/page-text"
+printf '<main data-read="%s">%s</main>' "$$" "$text" > "$out/proofs/dom.html"
+printf 'preuve' > "$out/proofs/screenshot.png"
+printf '%s\n' "$text" > "$out/extractions/page.md"
+printf '[]' > "$out/discoveries.json"
+printf '{"initial_url":"%s","final_url":"%s","redirect_chain":["%s","%s"],"browser":"firefox"}' "$url" "$final" "$url" "$final" > "$out/provenance.json"
+"#;
+
+const LIVING_PAGE: &str = "https://93.184.216.34/tarifs";
+
+fn write_page(env: &TestEnv, text: &str) {
+    env.install_binary("mnesie-page-renderer", FAKE_LIVING_PAGE);
+    fs::write(env.bin_dir.join("page-text"), format!("{text}\n")).expect("texte de la page");
+}
+
+/// Relit la page, et rend l'Envoi terminé.
+fn read_again(serve: &RunningServe, id: &str) -> Value {
+    serve.request(&format!("/api/entries/{id}/reread"), &["-X", "POST"]);
+    let started = Instant::now();
+    loop {
+        let send = serve.request("/api/sends", &[])["sends"][0].clone();
+        if send["is_reread"] == true
+            && ["done", "failed"].contains(&send["state"].as_str().expect("état"))
+        {
+            return send;
+        }
+        assert!(started.elapsed() < Duration::from_mins(1), "{send}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn only_entry(serve: &RunningServe) -> Value {
+    let library = serve.request("/api/library", &[]);
+    let entries = library["entries"].as_array().expect("Entrées");
+    assert_eq!(entries.len(), 1, "{entries:#?}");
+    entries[0].clone()
+}
+
+#[test]
+fn a_page_read_again_keeps_its_record_and_its_earlier_version() {
+    let (env, _relay, _phone) = described_sync_env("read-again", "0");
+    write_page(&env, "Le forfait coûte 10 euros.");
+    let serve = RunningServe::start(&env);
+    send_link(&serve, LIVING_PAGE);
+    let first = settled_entries(&serve).remove(0);
+    let id = first["id"].as_str().expect("identifiant");
+    serve.request(
+        &format!("/api/entries/{id}"),
+        &["-X", "PUT", "-d", r#"{"note":"pour comparer"}"#],
+    );
+    let described = || count_jobs(&env, "derive", Some("mnesie-remote-derive"));
+    assert_eq!(described(), 1);
+
+    // Seul le HTML a changé : rien n'est gardé ni demandé au modèle.
+    let send = read_again(&serve, id);
+    assert_eq!(send["state"], "done", "{send}");
+    assert_eq!(send["entry_id"], first["id"]);
+    assert_eq!(only_entry(&serve)["capture_id"], first["capture_id"]);
+    assert_eq!(described(), 1);
+
+    write_page(&env, "Le forfait coûte 15 euros.");
+    assert_eq!(read_again(&serve, id)["state"], "done");
+    let second = only_entry(&serve);
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(second["note"], "pour comparer");
+    assert_eq!(second["added_at"], first["added_at"]);
+    assert_eq!(second["text"], "Le forfait coûte 15 euros.");
+    assert_eq!(second["earlier"][0]["capture_id"], first["capture_id"]);
+    assert_eq!(second["earlier"][0]["text"], "Le forfait coûte 10 euros.");
+    assert_eq!(second["earlier"][0]["summary"], first["summary"]);
+    assert_eq!(second["earlier"].as_array().map(Vec::len), Some(1));
+    assert_eq!(described(), 2);
+
+    // Une page disparue, ou qui mène à une connexion, ne remplace rien.
+    write_page(&env, "Connecte-toi.");
+    fs::write(
+        env.bin_dir.join("page-final"),
+        "https://93.184.216.34/connexion\n",
+    )
+    .expect("redirection");
+    let send = read_again(&serve, id);
+    assert_eq!(send["error"]["code"], "web_page_moved", "{send}");
+    fs::write(env.bin_dir.join("page-error"), "").expect("panne");
+    let send = read_again(&serve, id);
+    assert_eq!(send["error"]["code"], "web_navigation_failed", "{send}");
+    assert_eq!(only_entry(&serve), second);
+}
+
+#[test]
+fn a_page_is_read_again_from_the_phone() {
+    let (env, _relay, phone) = described_sync_env("read-again-phone", "0");
+    write_page(&env, "Le forfait coûte 10 euros.");
+    let share = json!({"v": 1, "type": "share", "text": LIVING_PAGE});
+    phone.send(&env, "envoi-1", &share);
+    let received = sync_until(&env, &phone, "envoi-1", "done");
+    let id = last_status(&received)["record_id"].clone();
+    let reread = json!({"v": 1, "type": "reread", "record_id": id});
+
+    write_page(&env, "Le forfait coûte 15 euros.");
+    phone.send(&env, "relecture-1", &reread);
+    let received = sync_until(&env, &phone, "relecture-1", "done");
+    assert_eq!(last_status(&received)["is_reread"], true);
+    assert_eq!(last_status(&received)["record_id"], id);
+    let record = &of_type(&received, "record").pop().expect("fiche relue")["record"];
+    assert_eq!(record["text"], "Le forfait coûte 15 euros.");
+    assert_eq!(record["earlier"][0]["text"], "Le forfait coûte 10 euros.");
+
+    fs::write(env.bin_dir.join("page-error"), "").expect("panne");
+    phone.send(&env, "relecture-2", &reread);
+    let received = sync_until(&env, &phone, "relecture-2", "failed");
+    assert_eq!(
+        last_status(&received)["error"],
+        "Cette page n'existe pas ou plus (404)."
+    );
+
+    // Un reel n'est pas une page.
+    share_reel(&env, &phone, "envoi-2");
+    let received = sync_until(&env, &phone, "envoi-2", "done");
+    let reel = last_status(&received)["record_id"].clone();
+    let reread = json!({"v": 1, "type": "reread", "record_id": reel});
+    phone.send(&env, "relecture-3", &reread);
+    let received = sync_until(&env, &phone, "relecture-3", "failed");
+    assert_eq!(
+        last_status(&received)["error"],
+        "Seule une page web peut être relue."
+    );
+}
