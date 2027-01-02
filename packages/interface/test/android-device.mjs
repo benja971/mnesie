@@ -356,7 +356,8 @@ try {
   // Changer la taille de l'écran cache un instant l'app, qui envoie alors la note déjà écrite.
   let unfinished;
   do {
-    unfinished = await relay.next();
+    unfinished = await deliveredByAndroid();
+    console.log(`  note de ${unfinished.note?.length} caractères sur ${written.length}`);
     assert.deepEqual([unfinished.type, unfinished.share_id], ['annotate', second.id]);
   } while (unfinished.note !== written);
 
